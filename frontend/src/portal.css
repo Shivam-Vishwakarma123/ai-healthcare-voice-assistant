@@ -193,6 +193,7 @@
 
 .chat-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px;
   margin-top: 11px;
@@ -450,5 +451,13 @@
   .chat-actions {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .voice-layout .voice-card {
+    padding: 20px 14px;
+  }
+
+  .voice-layout .chat-card {
+    padding: 16px 12px;
   }
 }

@@ -261,7 +261,7 @@ class PatientVital(Base):
     patient_user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     bp_systolic: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bp_diastolic: Mapped[int | None] = mapped_column(Integer, nullable=True)
     heart_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)

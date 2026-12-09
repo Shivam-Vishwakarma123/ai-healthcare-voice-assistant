@@ -106,3 +106,18 @@ def test_routine_symptoms_and_specialty_inference():
     res_gen = evaluate_triage("Feeling tired and mild fatigue after studying late")
     assert res_gen.urgency == "routine"
     assert res_gen.emergency_warning is None
+
+
+def test_gibberish_input_returns_insufficient_information():
+    """Verify unintelligible gibberish inputs return insufficient_information without breaking normal inputs."""
+    from app.services.triage_service import is_unintelligible_input
+
+    for bad in ("XVXXCCVXCCVXCV", "asdfghjkl", "???", "123456"):
+        assert is_unintelligible_input(bad) is True
+        res = evaluate_triage(bad)
+        assert res.urgency == "insufficient_information"
+        assert res.category == "insufficient_information"
+
+    for normal in ("fever", "hello", "sar dard", "बुखार", "mild headache"):
+        assert is_unintelligible_input(normal) is False
+

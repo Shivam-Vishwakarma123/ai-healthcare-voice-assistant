@@ -37,7 +37,7 @@ from app.services.speech_to_text import (
     speech_provider_available,
     transcribe_audio,
 )
-from app.services.triage_service import TriageResult, evaluate_triage
+from app.services.triage_service import TriageResult, evaluate_triage, is_unintelligible_input
 
 router = APIRouter(prefix="/assistant", tags=["AI assistant"])
 
@@ -758,6 +758,32 @@ async def chat(
             conversation_id=conversation.id if conversation else None,
         )
 
+    if triage.urgency == "insufficient_information" and is_unintelligible_input(latest_user_text):
+        reply = (
+            "I couldn't understand that message clearly enough to provide health information. "
+            "Please describe your symptoms or health question clearly in English, Hindi, or Hinglish "
+            "(for example: mild headache since morning, fever, or help with appointments). "
+            "This assistant provides general educational guidance only and is not a medical diagnosis."
+        )
+        if conversation:
+            conversation.urgency_level = triage.urgency
+            conversation.category = triage.category
+            db.add(
+                AssistantMessage(
+                    conversation_id=conversation.id,
+                    role="assistant",
+                    content=reply,
+                    structured_data={"urgency": triage.urgency, "insufficient_information": True},
+                )
+            )
+            db.commit()
+        return ChatResponse(
+            reply=reply,
+            urgency=triage.urgency,
+            insufficient_reference_material=True,
+            conversation_id=conversation.id if conversation else None,
+        )
+
     if is_personal_treatment_request(latest_user_text):
         reply = (
             "I can’t recommend a prescription medicine or personal dosage. A qualified clinician or pharmacist "
@@ -950,6 +976,17 @@ async def chat(
             ) from exc
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, message) from exc
     except LLMProviderError as exc:
+        if "circuit breaker" in str(exc).lower():
+            logger.warning("AI provider circuit breaker open: %s", exc)
+            if local_provider:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    f"Cannot connect to local AI. Start it with `docker compose up -d ollama`, then download the model with `docker compose exec ollama ollama pull {settings.llm_model}`. If it is already running, wait for Docker to report it healthy and retry.",
+                ) from exc
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "AI provider is temporarily unavailable due to repeated upstream failures. Please retry shortly.",
+            ) from exc
         logger.warning("Configured AI provider returned invalid structured content: %s", exc)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Configured AI provider returned an invalid response.") from exc
     except ValueError as exc:

@@ -338,6 +338,8 @@
 
 .cv-chip-group {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   background: var(--cv-surface-soft, #f1f5f9);
   border: 1px solid var(--cv-border-soft, #ebf2ee);
@@ -770,6 +772,7 @@
 
 .cv-record-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;

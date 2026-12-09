@@ -423,7 +423,7 @@ export function AmbientScribe({
         </div>
 
         {/* Input Mode Selector */}
-        <div style={{ display: "flex", gap: "10px", marginTop: "16px", borderBottom: "1px solid var(--cv-border)", paddingBottom: "10px" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", marginTop: "16px", borderBottom: "1px solid var(--cv-border)", paddingBottom: "10px" }}>
           <button
             type="button"
             className={`cv-btn ${inputMode === "text" ? "cv-btn-primary" : "cv-btn-ghost"}`}
@@ -501,11 +501,12 @@ export function AmbientScribe({
               )}
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.85rem", color: "var(--cv-text-muted)" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", fontSize: "0.85rem", color: "var(--cv-text-muted)" }}>
               <span>— {isHindi ? "या ऑडियो फ़ाइल अपलोड करें:" : "Or upload consultation audio recording:"} —</span>
               <input
                 type="file"
                 accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg"
+                style={{ maxWidth: "100%" }}
                 onChange={(e) => {
                   if (e.target.files?.[0]) setSelectedFile(e.target.files[0]);
                 }}
@@ -771,7 +772,7 @@ export function AmbientScribe({
       {patientGuide && (
         <div className="cv-patient-guide-modal" style={{ marginTop: "24px" }}>
           <div className="cv-guide-card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--cv-border)", paddingBottom: "10px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px", borderBottom: "1px solid var(--cv-border)", paddingBottom: "10px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <span style={{ fontSize: "20px" }}>📖</span>
                 <h3 style={{ margin: 0 }}>{patientGuide.title}</h3>
