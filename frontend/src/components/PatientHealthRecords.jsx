@@ -623,7 +623,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                             fontSize: "11px",
                             fontWeight: "700",
                             background: filterType === f.id ? "var(--cv-accent)" : "var(--cv-surface-muted)",
-                            color: filterType === f.id ? "#ffffff" : "var(--cv-text-muted)",
+                            color: filterType === f.id ? "var(--cv-accent-fg)" : "var(--cv-text-muted)",
                           }}
                         >
                           {counts[f.id] || 0}
@@ -1940,7 +1940,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                                   return (
                                     <tr key={pIdx} style={{ borderTop: "1px solid var(--cv-border-soft)" }}>
                                       <td style={{ padding: "8px 12px", fontWeight: "600", color: "var(--cv-text-primary)" }}>{param.name}</td>
-                                      <td style={{ padding: "8px 12px", fontWeight: "700", color: param.status === "ABNORMAL" ? "#dc2626" : "var(--cv-text-primary)" }}>{param.value}</td>
+                                      <td style={{ padding: "8px 12px", fontWeight: "700", color: param.status === "ABNORMAL" ? "var(--cv-danger-text)" : "var(--cv-text-primary)" }}>{param.value}</td>
                                       <td style={{ padding: "8px 12px", color: "var(--cv-text-muted)" }}>{param.reference_range}</td>
                                       <td style={{ padding: "8px 12px" }}>
                                         <span className={`cv-badge ${statusClass}`} style={{ fontSize: "10px", padding: "2px 6px" }}>
@@ -2034,7 +2034,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
 
               {/* Protocol Monitor Rules Matrix */}
               <div style={{ display: "grid", gap: "16px" }}>
-                <div className="record-card" style={{ borderLeft: "4px solid #0284c7" }}>
+                <div className="record-card" style={{ borderLeft: "4px solid var(--cv-info)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                       <span style={{ fontSize: "18px" }}>🫁</span>
@@ -2052,7 +2052,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   </div>
                 </div>
 
-                <div className="record-card" style={{ borderLeft: "4px solid #dc2626" }}>
+                <div className="record-card" style={{ borderLeft: "4px solid var(--cv-danger)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                       <span style={{ fontSize: "18px" }}>🦟</span>
@@ -2070,7 +2070,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   </div>
                 </div>
 
-                <div className="record-card" style={{ borderLeft: "4px solid #f59e0b" }}>
+                <div className="record-card" style={{ borderLeft: "4px solid var(--cv-warning)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                       <span style={{ fontSize: "18px" }}>🍬</span>
@@ -2085,7 +2085,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   </p>
                 </div>
 
-                <div className="record-card" style={{ borderLeft: "4px solid #7c3aed" }}>
+                <div className="record-card" style={{ borderLeft: "4px solid var(--cv-purple)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                       <span style={{ fontSize: "18px" }}>💧</span>
@@ -2145,7 +2145,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                                 {v.bp_systolic}/{v.bp_diastolic} mmHg
                               </td>
                               <td style={{ padding: "8px 12px" }}>{v.heart_rate} bpm</td>
-                              <td style={{ padding: "8px 12px", fontWeight: "600", color: v.spo2 < 94 ? "#dc2626" : "var(--cv-text-primary)" }}>
+                              <td style={{ padding: "8px 12px", fontWeight: "600", color: v.spo2 < 94 ? "var(--cv-danger-text)" : "var(--cv-text-primary)" }}>
                                 {v.spo2}%
                               </td>
                               <td style={{ padding: "8px 12px" }}>{v.temperature_f}°F</td>
@@ -2195,7 +2195,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   {isHindi ? "सक्रिय दीर्घकालिक स्थितियां (Chronic Conditions)" : "Active Chronic Conditions & Clinical Diagnoses"}
                 </h4>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
-                  <div className="record-card" style={{ padding: "12px 16px", borderLeft: "4px solid #0284c7" }}>
+                  <div className="record-card" style={{ padding: "12px 16px", borderLeft: "4px solid var(--cv-info)" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
                       <strong style={{ color: "var(--cv-text-primary)", fontSize: "14px" }}>Essential (Primary) Hypertension</strong>
                       <span className="cv-badge cv-badge-routine">ICD-10 I10</span>
@@ -2204,7 +2204,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                       Onset: 2 years ago • Managed with Telmisartan 40mg daily • BP well-controlled
                     </div>
                   </div>
-                  <div className="record-card" style={{ padding: "12px 16px", borderLeft: "4px solid #10b981" }}>
+                  <div className="record-card" style={{ padding: "12px 16px", borderLeft: "4px solid var(--cv-success)" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
                       <strong style={{ color: "var(--cv-text-primary)", fontSize: "14px" }}>Type 2 Diabetes Mellitus</strong>
                       <span className="cv-badge cv-badge-routine">ICD-10 E11</span>
@@ -2544,7 +2544,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                     <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "var(--cv-text-secondary)", marginBottom: "6px" }}>
                       {isHindi ? "गाइड भाषा चुनें" : "Guide Language"}
                     </label>
-                    <div style={{ display: "flex", gap: "8px" }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                       <button
                         type="button"
                         className={`cv-btn cv-btn-sm ${guideLang === "en" ? "cv-btn-primary" : "cv-btn-outline"}`}
@@ -2607,7 +2607,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                         Attending: <strong>Dr. {careGuide.attending_doctor || "Clinician"}</strong> • Generated {formatDate(careGuide.generated_at)}
                       </div>
                     </div>
-                    <div style={{ display: "flex", gap: "8px" }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                       <button
                         type="button"
                         className="cv-btn cv-btn-sm cv-btn-outline"
@@ -2825,13 +2825,13 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
 
               {/* Emergency Hotlines Row */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px" }}>
-                <div className="record-card" style={{ borderLeft: "4px solid #dc2626" }}>
-                  <div style={{ fontSize: "11px", fontWeight: "800", color: "#dc2626", textTransform: "uppercase" }}>National Emergency Hotline</div>
+                <div className="record-card" style={{ borderLeft: "4px solid var(--cv-danger)" }}>
+                  <div style={{ fontSize: "11px", fontWeight: "800", color: "var(--cv-danger-text)", textTransform: "uppercase" }}>National Emergency Hotline</div>
                   <div style={{ fontSize: "24px", fontWeight: "900", color: "var(--cv-text-primary)", margin: "4px 0" }}>112</div>
                   <div style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>Ambulance, Police, and Fire Services nationwide</div>
                 </div>
-                <div className="record-card" style={{ borderLeft: "4px solid #0284c7" }}>
-                  <div style={{ fontSize: "11px", fontWeight: "800", color: "#0284c7", textTransform: "uppercase" }}>Tele-MANAS Mental Health</div>
+                <div className="record-card" style={{ borderLeft: "4px solid var(--cv-info)" }}>
+                  <div style={{ fontSize: "11px", fontWeight: "800", color: "var(--cv-info-text)", textTransform: "uppercase" }}>Tele-MANAS Mental Health</div>
                   <div style={{ fontSize: "24px", fontWeight: "900", color: "var(--cv-text-primary)", margin: "4px 0" }}>14416</div>
                   <div style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>24/7 Toll-free mental health psychological support</div>
                 </div>
@@ -3083,7 +3083,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
               {/* Section 7: Allergy & Safety Alerts */}
               {(selectedRecordModal.warnings?.length > 0 || selectedRecordModal.redFlags?.length > 0) && (
                 <div className="cv-detail-section cv-print-section">
-                  <h4 className="cv-detail-section-title" style={{ color: "#dc2626" }}>
+                  <h4 className="cv-detail-section-title" style={{ color: "var(--cv-danger-text)" }}>
                     <span className="cv-section-icon" aria-hidden="true">⚠️</span>
                     <span>{isHindi ? "एलर्जी और क्लिनिकल सुरक्षा चेतावनी" : "Allergy Screen & Clinical Safety Alerts"}</span>
                   </h4>
@@ -3092,7 +3092,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                       <div key={idx} style={{ marginBottom: "4px" }}>• {w}</div>
                     ))}
                     {selectedRecordModal.redFlags?.map((rf, idx) => (
-                      <div key={idx} style={{ color: "#b91c1c", fontWeight: "600", marginBottom: "4px" }}>🚨 RED FLAG: {rf}</div>
+                      <div key={idx} style={{ color: "var(--cv-danger-text)", fontWeight: "600", marginBottom: "4px" }}>🚨 RED FLAG: {rf}</div>
                     ))}
                   </div>
                 </div>
@@ -3282,7 +3282,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                         padding: "10px 14px",
                         borderRadius: "12px",
                         background: isAssistant ? "var(--cv-surface-soft)" : "var(--cv-accent)",
-                        color: isAssistant ? "var(--cv-text-primary)" : "#ffffff",
+                        color: isAssistant ? "var(--cv-text-primary)" : "var(--cv-accent-fg)",
                         fontSize: "13px",
                         lineHeight: "1.5",
                         whiteSpace: "pre-wrap",

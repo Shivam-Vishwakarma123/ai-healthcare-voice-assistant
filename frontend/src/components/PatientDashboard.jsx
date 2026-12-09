@@ -53,8 +53,8 @@ const METRIC_CONFIGS = {
     label: "Blood Pressure",
     unit: "mmHg",
     series: [
-      { key: "bp_systolic", label: "Systolic", color: "#006E51", normalMin: 90, normalMax: 120 },
-      { key: "bp_diastolic", label: "Diastolic", color: "#0284C7", normalMin: 60, normalMax: 80 },
+      { key: "bp_systolic", label: "Systolic", color: "var(--cv-accent, #047857)", normalMin: 90, normalMax: 120 },
+      { key: "bp_diastolic", label: "Diastolic", color: "var(--cv-info, #0284c7)", normalMin: 60, normalMax: 80 },
     ],
     yMin: 50,
     yMax: 180,
@@ -64,7 +64,7 @@ const METRIC_CONFIGS = {
     label: "Heart Rate",
     unit: "bpm",
     series: [
-      { key: "heart_rate", label: "Pulse Rate", color: "#D97706", normalMin: 60, normalMax: 100 },
+      { key: "heart_rate", label: "Pulse Rate", color: "var(--cv-warning, #d97706)", normalMin: 60, normalMax: 100 },
     ],
     yMin: 40,
     yMax: 130,
@@ -74,7 +74,7 @@ const METRIC_CONFIGS = {
     label: "Oxygen Saturation (SpO2)",
     unit: "%",
     series: [
-      { key: "spo2", label: "Oxygen Saturation", color: "#0284C7", normalMin: 95, normalMax: 100 },
+      { key: "spo2", label: "Oxygen Saturation", color: "var(--cv-info, #0284c7)", normalMin: 95, normalMax: 100 },
     ],
     yMin: 88,
     yMax: 100,
@@ -84,7 +84,7 @@ const METRIC_CONFIGS = {
     label: "Blood Glucose",
     unit: "mg/dL",
     series: [
-      { key: "blood_glucose", label: "Glucose Level", color: "#7C3AED", normalMin: 70, normalMax: 99 },
+      { key: "blood_glucose", label: "Glucose Level", color: "var(--cv-purple, #7c3aed)", normalMin: 70, normalMax: 99 },
     ],
     yMin: 60,
     yMax: 160,
@@ -94,7 +94,7 @@ const METRIC_CONFIGS = {
     label: "Body Weight",
     unit: "kg",
     series: [
-      { key: "weight_kg", label: "Weight", color: "#059669", normalMin: 50, normalMax: 85 },
+      { key: "weight_kg", label: "Weight", color: "var(--cv-success, #047857)", normalMin: 50, normalMax: 85 },
     ],
     yMin: 50,
     yMax: 95,
@@ -832,8 +832,8 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                   >
                     <defs>
                       <linearGradient id="vitals-corridor-gradient" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#006E51" stopOpacity="0.12" />
-                        <stop offset="100%" stopColor="#006E51" stopOpacity="0.04" />
+                        <stop offset="0%" stopColor="var(--cv-accent)" stopOpacity="0.16" />
+                        <stop offset="100%" stopColor="var(--cv-accent)" stopOpacity="0.04" />
                       </linearGradient>
                     </defs>
 
@@ -851,20 +851,20 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                       y1={topY0}
                       x2={padLeft + plotW}
                       y2={topY0}
-                      stroke="#006E51"
+                      stroke="var(--cv-accent)"
                       strokeWidth="1"
                       strokeDasharray="4 4"
-                      opacity="0.4"
+                      opacity="0.45"
                     />
                     <line
                       x1={padLeft}
                       y1={botY0}
                       x2={padLeft + plotW}
                       y2={botY0}
-                      stroke="#006E51"
+                      stroke="var(--cv-accent)"
                       strokeWidth="1"
                       strokeDasharray="4 4"
-                      opacity="0.4"
+                      opacity="0.45"
                     />
 
                     {/* Y-Axis Gridlines & Tick Labels */}
@@ -943,7 +943,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                                 cx={pt.x}
                                 cy={pt.y}
                                 r={isHovered ? "6" : "4"}
-                                fill="#ffffff"
+                                fill="var(--cv-surface)"
                                 stroke={s.color}
                                 strokeWidth={isHovered ? "3" : "2"}
                                 className="cv-chart-point"
@@ -966,7 +966,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                         y1={padTop}
                         x2={getX(hoveredVitalIndex, filteredVitals.length)}
                         y2={padTop + plotH}
-                        stroke="#006E51"
+                        stroke="var(--cv-accent)"
                         strokeWidth="1.5"
                         strokeDasharray="4 4"
                         opacity="0.75"
@@ -1159,7 +1159,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               </div>
               <div className="cv-stat-item">
                 <span className="cv-stat-label">{isHindi ? "रुझान दिशा" : "Trajectory"}</span>
-                <span className="cv-stat-val" style={{ color: selectedLabTrend.direction === "improving" ? "#006E51" : "inherit" }}>
+                <span className="cv-stat-val" style={{ color: selectedLabTrend.direction === "improving" ? "var(--cv-accent-text)" : "inherit" }}>
                   {selectedLabTrend.direction === "improving" ? "🟢 Improving" : "🔵 Stable"}
                 </span>
               </div>
@@ -1243,7 +1243,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                       <path
                         d={pathD}
                         fill="none"
-                        stroke="#006E51"
+                        stroke="var(--cv-accent)"
                         strokeWidth="2.5"
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -1258,8 +1258,8 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                             cx={getX(i, history.length)}
                             cy={getY(pt.value)}
                             r={isHovered ? "6" : "4.5"}
-                            fill="#ffffff"
-                            stroke="#006E51"
+                            fill="var(--cv-surface)"
+                            stroke="var(--cv-accent)"
                             strokeWidth={isHovered ? "3" : "2"}
                             className="cv-chart-point"
                             tabIndex={0}
@@ -1560,7 +1560,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                   </div>
 
                   {rx.allergy_warnings?.length > 0 && (
-                    <div style={{ fontSize: "11px", color: "#b45309", background: "#fffbeb", padding: "6px 8px", borderRadius: "4px" }}>
+                    <div style={{ fontSize: "11px", color: "var(--cv-warning-text)", background: "var(--cv-warning-surface)", border: "1px solid var(--cv-warning-border)", padding: "6px 8px", borderRadius: "4px" }}>
                       ⚠️ {rx.allergy_warnings[0]}
                     </div>
                   )}
@@ -1789,8 +1789,9 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                   padding: "8px 12px",
                   borderRadius: "6px",
                   fontSize: "12px",
-                  background: modalFeedback.type === "success" ? "#dcfce7" : "#fee2e2",
-                  color: modalFeedback.type === "success" ? "#15803d" : "#b91c1c",
+                  background: modalFeedback.type === "success" ? "var(--cv-success-surface)" : "var(--cv-danger-surface)",
+                  color: modalFeedback.type === "success" ? "var(--cv-success-text)" : "var(--cv-danger-text)",
+                  border: `1px solid ${modalFeedback.type === "success" ? "var(--cv-success-border)" : "var(--cv-danger-border)"}`,
                 }}
                 role="status"
               >

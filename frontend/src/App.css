@@ -1,18 +1,18 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700;800&display=swap');
 
-/* Core Healthcare Design Tokens */
+/* Core Healthcare Design Tokens (aligned with healthcare.css) */
 :root {
-  --primary-color: #006E51;
-  --primary-color-hover: #00563F;
-  --primary-color-light: #E6F4F0;
-  --primary-color-contrast: #FFFFFF;
-  --secondary-color: #A5D6A7;
-  --secondary-color-dark: #2E7D32;
+  --primary-color: #047857;
+  --primary-color-hover: #065f46;
+  --primary-color-light: #d1fae5;
+  --primary-color-contrast: #ffffff;
+  --secondary-color: #6ee7b7;
+  --secondary-color-dark: #064e3b;
   --accent-color: var(--primary-color);
-  --background-color: #F8FAFC;
-  --surface-color: #FFFFFF;
-  --border-color: #D1E0D9;
-  --text-color: #0F172A;
+  --background-color: #f6fbf9;
+  --surface-color: #ffffff;
+  --border-color: #d0e2db;
+  --text-color: #0b1f1a;
 
   --space-xs: 4px;
   --space-sm: 8px;
@@ -26,17 +26,17 @@
 }
 
 html[data-theme="dark"] {
-  --primary-color: #34D399;
-  --primary-color-hover: #10B981;
-  --primary-color-light: #064E3B;
-  --primary-color-contrast: #042F2E;
-  --secondary-color: #A5D6A7;
-  --secondary-color-dark: #1E4620;
+  --primary-color: #10b981;
+  --primary-color-hover: #34d399;
+  --primary-color-light: rgba(16, 185, 129, 0.16);
+  --primary-color-contrast: #042318;
+  --secondary-color: #6ee7b7;
+  --secondary-color-dark: #064e3b;
   --accent-color: var(--primary-color);
-  --background-color: #0A1412;
-  --surface-color: #101E19;
-  --border-color: #234239;
-  --text-color: #F8FAFC;
+  --background-color: #0b1116;
+  --surface-color: #121a23;
+  --border-color: #263545;
+  --text-color: #f1f5f9;
 }
 
 /* Base Reset & Core Typography */
@@ -48,7 +48,7 @@ body {
   margin: 0;
   background: var(--cv-bg);
   color: var(--cv-text-primary);
-  font-family: "DM Sans", sans-serif;
+  font-family: var(--cv-font-sans, Inter, system-ui, sans-serif);
 }
 
 button,
@@ -318,6 +318,7 @@ button {
 
 .voice-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 14px;

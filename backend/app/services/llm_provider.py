@@ -354,8 +354,9 @@ class BaseLLMProvider:
 
         if not models and self.name == "ollama":
             try:
+                tags_base = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
                 resp = await client.get(
-                    f"{self.base_url}/api/tags",
+                    f"{tags_base}/api/tags",
                     timeout=httpx.Timeout(4.0, connect=2.0),
                 )
                 if resp.status_code == 200:
@@ -398,19 +399,24 @@ class BaseLLMProvider:
                 "error": str(exc),
             }
 
-    # Returns prioritized fallback model chain (primary -> default -> fallback -> alternative).
+    # Returns prioritized fallback model chain (configured model -> primary -> fallback -> alternative).
     def get_fallback_models(self) -> list[str]:
-        """Deterministic model fallback chain: primary -> fallback -> alternative."""
+        """Deterministic model fallback chain: configured model -> primary -> fallback -> alternative."""
         candidates = [
-            settings.llm_primary_model,
             self.model,
+            settings.llm_primary_model,
             settings.llm_fallback_model,
             settings.llm_alternative_model,
         ]
         chain: list[str] = []
         for m in candidates:
-            if m and m not in chain:
-                chain.append(m)
+            if not m or m in chain:
+                continue
+            if self.name == "ollama":
+                cap = MODEL_CATALOG.get(m)
+                if cap is not None and not cap.is_local:
+                    continue
+            chain.append(m)
         return chain
 
     @property
@@ -496,7 +502,7 @@ class BaseLLMProvider:
 
                 if response.status_code not in {408, 429, 500, 502, 503, 504} or attempt == self.retry_limit:
                     if response.is_error:
-                        if response.status_code >= 500 and model_idx < len(models_to_try) - 1:
+                        if (response.status_code >= 500 or response.status_code == 404) and model_idx < len(models_to_try) - 1:
                             logger.warning(
                                 "Model %s returned HTTP %d. Falling back to %s.",
                                 target_model,
@@ -579,8 +585,45 @@ class BaseLLMProvider:
         except ValueError:
             try:
                 parsed = parse_model_json_content(content)
+            except LLMProviderError as parse_exc:
+                # If a small model ignored json_schema and returned plain prose (not broken JSON),
+                # wrap it into `reply` when `reply` is the schema's sole field so safety filters still run.
+                stripped = content.lstrip()
+                if (
+                    "{" not in content
+                    and not stripped.startswith("[")
+                    and list(schema.model_fields) == ["reply"]
+                ):
+                    try:
+                        return schema.model_validate({"reply": content.strip()[:4000]})
+                    except Exception:
+                        pass
+                raise LLMProviderError(
+                    "AI provider returned content that did not match the required response schema.",
+                    provider=self.name,
+                    model=self.model,
+                    retryable=False,
+                ) from parse_exc
+
+            try:
                 return schema.model_validate(parsed)
             except Exception as exc:
+                if isinstance(parsed, dict) and "reply" in schema.model_fields:
+                    candidate: dict[str, Any] | None = None
+                    if isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
+                        candidate = {k: v for k, v in parsed.items() if k in schema.model_fields}
+                    elif "reply" not in parsed:
+                        for alias in ("response", "answer", "message", "text", "content"):
+                            val = parsed.get(alias)
+                            if isinstance(val, str) and val.strip():
+                                candidate = {k: v for k, v in parsed.items() if k in schema.model_fields}
+                                candidate["reply"] = val.strip()
+                                break
+                    if candidate is not None:
+                        try:
+                            return schema.model_validate(candidate)
+                        except Exception:
+                            pass
                 raise LLMProviderError(
                     "AI provider returned content that did not match the required response schema.",
                     provider=self.name,
@@ -645,20 +688,60 @@ def validate_chat_completion_response(payload: Any) -> str:
     return cleaned
 
 
-# Parses JSON objects from model response strings, handling markdown fences and brackets.
+# Extracts the first balanced JSON object block while respecting quoted strings.
+def _extract_first_json_object(text: str) -> str | None:
+    start = text.find("{")
+    if start == -1:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start : idx + 1]
+    return None
+
+
+# Parses JSON objects from model response strings, handling markdown fences, trailing commas, and wrapper prose.
 def parse_model_json_content(content: str) -> dict[str, Any]:
     text = strip_markdown_fences(content)
+    fence_match = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
+    if fence_match:
+        text = fence_match.group(1).strip()
     if text.startswith("```"):
         text = text.strip("`\n ")
         if text.lower().startswith("json"):
             text = text[4:].lstrip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if match:
-            try:
-                return json.loads(match.group(0))
-            except json.JSONDecodeError:
-                pass
-        raise LLMProviderError("AI provider returned malformed JSON. Expected a structured response.") from exc
+
+    candidates = [text]
+    extracted = _extract_first_json_object(text)
+    if extracted and extracted not in candidates:
+        candidates.append(extracted)
+
+    for candidate in candidates:
+        repaired = re.sub(r",\s*([}\]])", r"\1", candidate)
+        for attempt in (candidate, repaired):
+            for strict in (True, False):
+                try:
+                    parsed = json.loads(attempt, strict=strict)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except json.JSONDecodeError:
+                    continue
+
+    raise LLMProviderError("AI provider returned malformed JSON. Expected a structured response.")

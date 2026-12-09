@@ -260,3 +260,42 @@ def test_provider_circuit_breaker_blocks_execution_when_open(monkeypatch):
     finally:
         provider.circuit_breaker.reset()
 
+
+def test_ollama_fallback_chain_excludes_cloud_only_models(monkeypatch):
+    monkeypatch.setattr(settings, "llm_model", "llama3.2:1b-instruct-q4_K_M")
+    monkeypatch.setattr(settings, "llm_primary_model", "gpt-6-astra")
+    chain = OllamaProvider().get_fallback_models()
+    assert chain[0] == "llama3.2:1b-instruct-q4_K_M"
+    assert "gpt-6-astra" not in chain
+
+
+def test_complete_structured_handles_prose_aliases_and_extra_fields():
+    from app.services.llm_provider import parse_model_json_content
+
+    class Answer(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        reply: str
+
+    parsed = parse_model_json_content('Here is the JSON:\n```json\n{"reply": "Stay hydrated.",}\n```')
+    assert parsed == {"reply": "Stay hydrated."}
+
+    responses = [
+        '{"reply": "Rest and drink fluids.", "disclaimer": "Educational only"}',
+        '{"response": "Monitor symptoms and consult a clinician."}',
+        'General self-care includes rest and adequate hydration.',
+    ]
+
+    async def run_case(content: str) -> Answer:
+        def handler(request):
+            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]}, request=request)
+
+        provider = OpenAICompatibleProvider()
+        provider.circuit_breaker.reset()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await provider.complete_structured(client, [{"role": "user", "content": "headache"}], Answer)
+
+    for raw in responses:
+        res = asyncio.run(run_case(raw))
+        assert isinstance(res.reply, str) and len(res.reply) > 0
+
+

@@ -208,6 +208,37 @@ def _infer_specialty(lower: str) -> str:
     return "General Medicine"
 
 
+# Detects unintelligible, symbol-only, or random keyboard-mash inputs that cannot be clinically evaluated.
+def is_unintelligible_input(value: str) -> bool:
+    raw = (value or "").strip()
+    if not raw:
+        return True
+    alnum = [ch for ch in raw if ch.isalnum()]
+    if len(alnum) < 2:
+        return True
+    # Preserve non-Latin scripts (e.g., Devanagari Hindi) without ASCII heuristics.
+    if any(ord(ch) > 127 and ch.isalpha() for ch in raw):
+        return False
+    letters = [ch for ch in raw if ch.isalpha()]
+    if not letters:
+        return True
+    tokens = re.findall(r"[A-Za-z]+", raw)
+    if not tokens:
+        return True
+    if len(tokens) <= 2 and all(len(set(tok.lower())) == 1 and len(tok) >= 4 for tok in tokens):
+        return True
+    vowels = set("aeiouyAEIOUY")
+    long_tokens = [tok for tok in tokens if len(tok) >= 4]
+    if long_tokens and all(not any(ch in vowels for ch in tok) for tok in long_tokens):
+        return True
+    if len(tokens) <= 2 and all(len(tok) >= 6 for tok in tokens):
+        total_chars = sum(len(tok) for tok in tokens)
+        vowel_count = sum(1 for tok in tokens for ch in tok if ch in vowels)
+        if vowel_count / total_chars < 0.15:
+            return True
+    return False
+
+
 # Evaluates patient inputs against clinical red flags and returns emergency triage guidance.
 def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool = False, chronic_condition: bool = False) -> TriageResult:
     lower = _normalise_text(text)
@@ -215,7 +246,7 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
     reported = _extract_symptoms(lower)
     specialty = _infer_specialty(lower)
 
-    # Check for truly ambiguous or insufficient inputs
+    # Check for truly ambiguous, unintelligible, or insufficient inputs
     is_vague_input = (
         len(lower.strip()) <= 30
         and not flags
@@ -225,14 +256,19 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
             "feeling bad", "not feeling well", "tabiyat kharab",
         }
     )
-    if is_vague_input:
+    is_unclear_gibberish = not flags and not reported and is_unintelligible_input(text)
+    if is_vague_input or is_unclear_gibberish:
         return TriageResult(
             urgency="insufficient_information",
             urgency_level="insufficient_information",
             category="insufficient_information",
-            summary="The reported symptom description is too brief to safely evaluate clinical urgency.",
+            summary=(
+                "I could not understand the message clearly enough to evaluate clinical urgency."
+                if is_unclear_gibberish
+                else "The reported symptom description is too brief to safely evaluate clinical urgency."
+            ),
             guidance=(
-                "Please describe what you are experiencing in more detail: which part of the body is affected, "
+                "Please describe what you are experiencing clearly in English, Hindi, or Hinglish: which part of the body is affected, "
                 "how long it has been going on, whether there is fever or severe pain, and if there are any emergency signs."
             ),
             emergency_numbers=["112", "108"],
