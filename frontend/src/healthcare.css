@@ -1911,13 +1911,16 @@ body.cv-menu-open {
   .cv-appointment-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.625rem;
     width: 100%;
   }
 
   .cv-appointment-actions .cv-button {
     width: 100%;
     min-width: 0;
-    padding-inline: 8px;
+    height: auto;
+    padding-inline: 10px;
     white-space: normal;
   }
 }
@@ -1972,6 +1975,7 @@ body.cv-menu-open {
 }
 
 .cv-hospital-card > div {
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -3085,9 +3089,10 @@ body.cv-menu-open {
   }
 
   .cv-public-nav > .cv-button {
-    min-height: 38px;
-    padding: 8px 12px;
-    font-size: 11px;
+    min-height: 42px;
+    height: auto;
+    padding: 8px 14px;
+    font-size: 12px;
   }
 
   .cv-public-feature-grid {
@@ -4093,22 +4098,29 @@ body.cv-menu-open {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-top: 16px;
+  gap: 0.625rem;
+  margin-top: 1rem;
   width: 100%;
   min-width: 0;
 }
 
 .cv-card-actions > * {
-  flex: 1 1 140px;
+  flex: 1 1 132px;
   min-width: 0;
+  height: auto;
+}
+
+.cv-card-actions > .cv-button,
+.cv-card-actions > .cv-btn {
+  min-height: 44px;
+  height: auto;
 }
 
 .cv-card-actions-stacked {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 16px;
+  gap: 0.625rem;
+  margin-top: 1rem;
   width: 100%;
 }
 
@@ -4116,11 +4128,15 @@ body.cv-menu-open {
 @media (max-width: 480px) {
   .cv-card-actions {
     flex-direction: column;
-    gap: 8px;
+    align-items: stretch;
+    gap: 0.625rem;
   }
 
   .cv-card-actions > * {
+    flex: 0 0 auto;
     width: 100%;
+    align-self: stretch;
+    height: auto;
   }
 
   .cv-modal {
@@ -4455,12 +4471,27 @@ body.cv-menu-open {
 .cv-doctor-card {
   border: 1px solid var(--cv-border);
   background: var(--cv-surface);
-  border-radius: 12px;
-  padding: 12px 14px;
+  border-radius: 14px;
+  padding: 18px;
   box-shadow: var(--cv-shadow-sm);
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.cv-doctor-card > .cv-card-actions,
+.cv-doctor-card > .cv-button {
+  margin-top: auto;
+  padding-top: 12px;
+  flex: 0 0 auto;
+  height: auto;
+}
+
+.cv-doctor-card > .cv-button {
+  padding-top: 0.55rem;
+  margin-top: 14px;
+  width: 100%;
 }
 
 .cv-doctor-card-header {
@@ -4579,19 +4610,28 @@ body.cv-menu-open {
 }
 
 .cv-btn-sm {
-  min-height: 32px;
-  padding: 5px 12px;
+  min-height: 38px;
+  padding: 6px 12px;
   font-size: 12px;
   border-radius: 8px;
   gap: 6px;
 }
 
 .cv-btn-xs {
-  min-height: 26px;
-  padding: 3px 8px;
+  min-height: 36px;
+  padding: 5px 10px;
   font-size: 11px;
-  border-radius: 6px;
-  gap: 4px;
+  border-radius: 7px;
+  gap: 5px;
+}
+
+@media (max-width: 1023px) {
+  .cv-btn-sm,
+  .cv-btn-xs {
+    min-height: 42px;
+    padding: 0.5rem 0.85rem;
+    white-space: normal;
+  }
 }
 
 /* Button Variants */
@@ -5147,7 +5187,13 @@ body.cv-menu-open {
 .health-records-filter-strip .cv-btn {
   white-space: nowrap;
   flex-shrink: 0;
-  min-height: 32px;
+  min-height: 38px;
+}
+
+@media (max-width: 1023px) {
+  .health-records-filter-strip .cv-btn {
+    min-height: 42px;
+  }
 }
 
 /* Responsive Toolbar */
@@ -5203,6 +5249,7 @@ body.cv-menu-open {
   }
 
   .health-records-search-input {
+    min-width: 0;
     max-width: 100%;
     width: 100%;
   }
@@ -6108,8 +6155,8 @@ body.cv-menu-open {
   .cv-modal-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: stretch;
-    gap: 8px;
+    align-items: start;
+    gap: 0.625rem;
     margin-top: 8px;
     padding-top: 8px;
   }
