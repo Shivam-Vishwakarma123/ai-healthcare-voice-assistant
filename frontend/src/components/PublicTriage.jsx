@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { apiRequest } from "../services/api";
+import { useToast } from "./ToastProvider";
+import { InlineSpinner, ThinkingIndicator } from "./Loaders";
 
 // Public unauthenticated triage widget running deterministic red-flag evaluations on patient symptom input.
 export default function PublicTriage({ language = "en", onNavigate }) {
+  const toast = useToast();
   const [symptoms, setSymptoms] = useState("");
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -23,7 +26,9 @@ export default function PublicTriage({ language = "en", onNavigate }) {
       });
       setResult(triage);
     } catch (requestError) {
-      setError(requestError.message);
+      const msg = requestError.message || (hi ? "लक्षण मूल्यांकन विफल रहा।" : "Symptom check could not be completed.");
+      setError(msg);
+      toast(msg, "error", { language });
     } finally {
       setBusy(false);
     }
@@ -68,6 +73,7 @@ export default function PublicTriage({ language = "en", onNavigate }) {
           type="submit"
           disabled={busy || symptoms.trim().length < 2}
         >
+          {busy && <InlineSpinner />}
           {busy
             ? hi
               ? "जाँच हो रही है…"
@@ -77,6 +83,13 @@ export default function PublicTriage({ language = "en", onNavigate }) {
             : "Get safety guidance →"}
         </button>
       </form>
+      {busy && (
+        <ThinkingIndicator
+          variant="dots"
+          stage={hi ? "लक्षणों और आपातकालीन संकेतों की जाँच हो रही है…" : "Screening symptoms for urgent red flags…"}
+          subtext={hi ? "नियम-आधारित सुरक्षा मार्गदर्शन" : "Deterministic clinical safety evaluation"}
+        />
+      )}
       {error && (
         <div className="notice error cv-triage-error" role="alert">
           {error}

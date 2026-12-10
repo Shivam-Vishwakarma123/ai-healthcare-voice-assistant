@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import Modal from "./Modal";
 import { formatMoney, apiRequest } from "../services/api";
+import { InlineSpinner } from "./Loaders";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
@@ -202,18 +203,18 @@ export default function AppointmentReceiptModal({
         <div className="cv-modal-actions cv-no-print" style={{ display: "flex", gap: "10px", marginTop: "16px", flexWrap: "wrap" }}>
           <button
             className="cv-button cv-button-primary"
-            style={{ flex: 1, minWidth: "160px" }}
+            style={{ flex: "1 1 160px", minWidth: 0 }}
             type="button"
             disabled={downloading}
             onClick={handleDownloadPdf}
             title={hi ? "सत्यापित PDF रसीद डाउनलोड करें" : "Download verified PDF receipt"}
           >
-            📥 {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "PDF रसीद डाउनलोड" : "Download PDF receipt")}
+            {downloading ? <InlineSpinner /> : "📥"} {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "PDF रसीद डाउनलोड" : "Download PDF receipt")}
           </button>
 
           <button
             className="cv-button cv-button-secondary"
-            style={{ flex: 1, minWidth: "140px" }}
+            style={{ flex: "1 1 140px", minWidth: 0 }}
             type="button"
             onClick={handlePrint}
             title={hi ? "रसीद प्रिंट करें" : "Print receipt"}
@@ -223,7 +224,7 @@ export default function AppointmentReceiptModal({
 
           <button
             className="cv-button cv-button-quiet"
-            style={{ flex: "0 0 100px" }}
+            style={{ flex: "1 1 100px", minWidth: 0 }}
             type="button"
             onClick={onClose}
           >

@@ -381,7 +381,7 @@ export function AmbientScribe({
 
       {/* Encounter Configuration Section */}
       <div className="cv-scribe-config-card">
-        <div className="cv-form-row" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
+        <div className="cv-form-row" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: "12px" }}>
           <div>
             <label className="cv-label">{isHindi ? "सौंपा गया मरीज *" : "Assigned Patient *"}</label>
             <select
@@ -523,7 +523,7 @@ export function AmbientScribe({
             className="cv-btn cv-btn-primary"
             onClick={handleGenerateSOAP}
             disabled={processing || isRecording}
-            style={{ minWidth: "220px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
+            style={{ minWidth: "min(100%, 220px)", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
           >
             {processing ? (
               <>
@@ -734,7 +734,7 @@ export function AmbientScribe({
                     className="cv-btn cv-btn-primary"
                     onClick={handleFinalizeNote}
                     disabled={processing}
-                    style={{ minWidth: "220px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
+                    style={{ minWidth: "min(100%, 220px)", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
                   >
                     <span>🛡️</span>
                     <span>{isHindi ? "हस्ताक्षर करें व अंतिम रूप दें" : "Sign & Finalize Clinical Note"}</span>

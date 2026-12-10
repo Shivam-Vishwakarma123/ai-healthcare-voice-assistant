@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Billing from "./components/Billing";
 import AdminManagement from "./components/AdminManagement";
 import VoiceAssistant from "./components/VoiceAssistant";
 import { PatientHealthRecords } from "./components/PatientHealthRecords";
 import { DoctorWorkspace } from "./components/DoctorWorkspace";
 import { DPDPPrivacyCenter } from "./components/DPDPPrivacyCenter";
+import { InlineSpinner, PageLoader, TopProgressBar } from "./components/Loaders";
 import {
   AppointmentsPage,
   CareDirectoryPage,
@@ -87,6 +88,8 @@ export default function App() {
   const [accountLoading, setAccountLoading] = useState(Boolean(!isPasswordResetPath && storageGet("ahva_token")));
   const [busy, setBusy] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const sidebarRef = useRef(null);
+  const hamburgerRef = useRef(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [authMode, setAuthMode] = useState(() => (
@@ -237,9 +240,44 @@ export default function App() {
 
   useEffect(() => {
     if (!mobileMenuOpen) return undefined;
-    const onKeyDown = (event) => { if (event.key === "Escape") setMobileMenuOpen(false); };
+    const prevFocus = document.activeElement;
+    const sidebar = sidebarRef.current;
+    const focusables = () =>
+      sidebar
+        ? [...sidebar.querySelectorAll("button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex='-1'])")]
+            .filter((el) => el.offsetParent !== null)
+        : [];
+    const initial = focusables()[0];
+    initial?.focus();
+
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+        return;
+      }
+      if (event.key === "Tab" && sidebar) {
+        const list = focusables();
+        if (!list.length) return;
+        const first = list[0];
+        const last = list[list.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (hamburgerRef.current && typeof hamburgerRef.current.focus === "function") {
+        hamburgerRef.current.focus();
+      } else if (prevFocus && typeof prevFocus.focus === "function") {
+        prevFocus.focus();
+      }
+    };
   }, [mobileMenuOpen]);
 
   // Toggles the mobile responsive hamburger navigation menu drawer open or closed.
@@ -421,10 +459,10 @@ export default function App() {
   if (!token || !user) {
     if (token && accountLoading) {
       return (
-        <div className="cv-app-shell cv-loading-screen" role="status">
-          <div className="cv-account-loading">
-            <span className="cv-spinner" aria-hidden="true" />
-            <p>{language === "hi" ? "सत्र लोड हो रहा है…" : "Loading session…"}</p>
+        <div className="cv-app-shell cv-loading-screen">
+          <TopProgressBar active label={language === "hi" ? "सत्र लोड हो रहा है…" : "Loading session…"} />
+          <div className="cv-content" style={{ width: "min(1120px, 100%)", margin: "0 auto" }}>
+            <PageLoader label={language === "hi" ? "सत्र लोड हो रहा है…" : "Loading session…"} metricCount={4} rowCount={3} />
           </div>
         </div>
       );
@@ -472,10 +510,11 @@ export default function App() {
 
   return (
     <div className="cv-app-shell">
+      <TopProgressBar active={accountLoading || busy} label={isHindi ? "डेटा लोड हो रहा है…" : "Loading workspace…"} />
       {mobileMenuOpen && (
         <div className="cv-menu-backdrop" onClick={closeMobileMenu} role="presentation" aria-hidden="true" />
       )}
-      <aside id="cv-sidebar" className={`cv-sidebar ${mobileMenuOpen ? "open" : ""}`} role="navigation" aria-label={isHindi ? "मुख्य नेविगेशन" : "Main navigation"}>
+      <aside ref={sidebarRef} id="cv-sidebar" className={`cv-sidebar ${mobileMenuOpen ? "open" : ""}`} role="navigation" aria-label={isHindi ? "मुख्य नेविगेशन" : "Main navigation"}>
         <div className="cv-sidebar-head">
           <a className="cv-brand" href="#home" onClick={(event) => { event.preventDefault(); handleNavClick(homePage); }}>
             <span className="cv-brand-mark" aria-hidden="true">✚</span>
@@ -512,6 +551,7 @@ export default function App() {
         <header className="cv-topbar">
           <div className="cv-topbar-left">
             <button
+              ref={hamburgerRef}
               type="button"
               className="cv-hamburger"
               onClick={toggleMobileMenu}
@@ -537,7 +577,7 @@ export default function App() {
           </div>
         </header>
         <div className="cv-content">
-          {accountLoading ? <div className="cv-account-loading" role="status"><span className="cv-spinner" />{isHindi ? "आपका खाता लोड हो रहा है…" : "Loading your account…"}</div> : (
+          {accountLoading ? <PageLoader label={isHindi ? "आपका खाता लोड हो रहा है…" : "Loading your account…"} metricCount={4} rowCount={3} /> : (
             <>
               {page === "Overview" && (user?.role === "patient"
                 ? <DashboardPage user={user} patient={patients[0]} token={token} onNavigate={setPage} language={language} />
@@ -642,7 +682,7 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
             {isResetConfirm && !resetToken && <p className="cv-error" role="alert">{hi ? "रीसेट लिंक में टोकन नहीं है। कृपया नया लिंक माँगें।" : "The reset link has no token. Please request a new link."}</p>}
             {(isLogin || isRegister || isResetConfirm || isBootstrap) && <label>{isResetConfirm ? (hi ? "नया पासवर्ड" : "New password") : (hi ? "पासवर्ड" : "Password")}<input type="password" autoComplete={isLogin ? "current-password" : "new-password"} required minLength={isBootstrap ? 12 : isRegister || isResetConfirm ? 10 : 1} maxLength={128} value={auth.password} onChange={(event) => setAuth({ ...auth, password: event.target.value })} placeholder={isLogin ? "Enter your password" : isBootstrap ? "12+ characters with upper/lowercase, number, and symbol" : (hi ? "कम से कम 10 अक्षर" : "At least 10 characters")} /></label>}
             {isBootstrap && <label>{hi ? "पासवर्ड की पुष्टि करें" : "Confirm password"}<input type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={auth.password_confirmation} onChange={(event) => setAuth({ ...auth, password_confirmation: event.target.value })} /></label>}
-            <button className="cv-button cv-button-primary cv-full" disabled={busy || (isBootstrap && !bootstrapStatus.setup_available) || (isResetConfirm && !resetToken)}>{busy ? (hi ? "कृपया प्रतीक्षा करें…" : "Please wait…") : isRegister ? (hi ? "खाता बनाएँ" : "Create account") : isBootstrap ? (hi ? "व्यवस्थापक सेटअप करें" : "Set up administrator") : isResetRequest ? (hi ? "रीसेट निर्देश भेजें" : "Send reset instructions") : isResetConfirm ? (hi ? "पासवर्ड बदलें" : "Change password") : (hi ? "साइन इन करें" : "Sign in")} <span aria-hidden="true">→</span></button>
+            <button className="cv-button cv-button-primary cv-full" disabled={busy || (isBootstrap && !bootstrapStatus.setup_available) || (isResetConfirm && !resetToken)}>{busy && <InlineSpinner />}{busy ? (hi ? "कृपया प्रतीक्षा करें…" : "Please wait…") : isRegister ? (hi ? "खाता बनाएँ" : "Create account") : isBootstrap ? (hi ? "व्यवस्थापक सेटअप करें" : "Set up administrator") : isResetRequest ? (hi ? "रीसेट निर्देश भेजें" : "Send reset instructions") : isResetConfirm ? (hi ? "पासवर्ड बदलें" : "Change password") : (hi ? "साइन इन करें" : "Sign in")} {!busy && <span aria-hidden="true">→</span>}</button>
             {isLogin && <p className="cv-auth-switch"><button type="button" onClick={() => { setError(""); setNotice(""); setMode("forgot-password"); }}>{hi ? "पासवर्ड भूल गए?" : "Forgot password?"}</button></p>}
             {(isLogin || isRegister) ? <p className="cv-auth-switch">{isRegister ? (hi ? "पहले से खाता है?" : "Already have an account?") : (hi ? "CareVoice में नए हैं?" : "New to CareVoice?")} <button type="button" onClick={() => { setError(""); setMode(isRegister ? "login" : "register"); }}>{isRegister ? (hi ? "साइन इन" : "Sign in") : (hi ? "खाता बनाएँ" : "Create account")}</button></p> : <p className="cv-auth-switch"><button type="button" onClick={() => { setError(""); setNotice(""); setMode("login"); }}>{hi ? "साइन इन पर वापस जाएँ" : "Back to sign in"}</button></p>}
             <div className="cv-auth-emergency"><strong>{hi ? "आपातकाल?" : "Is this an emergency?"}</strong><span>{hi ? "112 या 108 पर कॉल करें।" : "Call 112 or 108 now."}</span></div>

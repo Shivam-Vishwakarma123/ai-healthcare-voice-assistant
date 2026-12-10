@@ -10,6 +10,15 @@ import { createIdempotencyKey, formatAppointmentDatePart, formatAppointmentDateT
 import { getAppointmentPaymentAction, getAppointmentPaymentState } from "../services/appointmentPayments";
 import NotificationContactForm from "./NotificationContactForm";
 import { PatientDashboard } from "./PatientDashboard";
+import { useToast } from "./ToastProvider";
+import {
+  InlineSpinner,
+  PageLoader,
+  SkeletonDirectoryGrid,
+  SkeletonLoader,
+  SkeletonRowList,
+  TopProgressBar,
+} from "./Loaders";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
@@ -39,9 +48,13 @@ export function EmptyState({ icon = "◇", title, description, action }) {
   );
 }
 
-// Accessible loading spinner with localized textual status message.
+// Accessible loading placeholder with shimmer skeleton.
 function LoadingState({ label = "Loading…" }) {
-  return <div className="cv-loading" role="status"><span className="cv-spinner" aria-hidden="true" />{label}</div>;
+  return (
+    <div className="cv-loading" role="status" style={{ display: "block", minHeight: "auto" }}>
+      <SkeletonLoader lines={3} label={label} />
+    </div>
+  );
 }
 
 function localizeMatchReason(reason, language) {
@@ -196,6 +209,7 @@ export function TriagePage({ language = "en", token, onNavigate }) {
 
 // Real-time activity notifications feed tracking appointments, billing receipts, and contact channels.
 export function NotificationsPage({ token, user, onUserUpdated, language = "en" }) {
+  const toast = useToast();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -208,7 +222,9 @@ export function NotificationsPage({ token, user, onUserUpdated, language = "en" 
       const response = await apiRequest("/patients/notifications", token);
       setNotifications(Array.isArray(response?.items) ? response.items : []);
     } catch (err) {
-      setError(err?.message || (hi ? "सूचनाएँ लोड नहीं हो सकीं।" : "Could not load notifications."));
+      const msg = err?.message || (hi ? "सूचनाएँ लोड नहीं हो सकीं।" : "Could not load notifications.");
+      setError(msg);
+      toast(msg, "error", { language, action: { label: hi ? "पुनः प्रयास" : "Retry", onClick: loadNotifications } });
     } finally {
       setLoading(false);
     }
@@ -224,6 +240,7 @@ export function NotificationsPage({ token, user, onUserUpdated, language = "en" 
 
   return (
     <>
+      <TopProgressBar active={loading} label={hi ? "सूचनाएँ लोड हो रही हैं…" : "Refreshing notifications…"} />
       <ScreenTitle
         title={hi ? "सूचनाएँ" : "Notifications"}
         description={hi ? "आपकी देखभाल, अपॉइंटमेंट और बिलिंग से जुड़े वास्तविक समय के अपडेट।" : "Real-time updates, reminders, and activity receipts for your care."}
@@ -234,6 +251,7 @@ export function NotificationsPage({ token, user, onUserUpdated, language = "en" 
             onClick={loadNotifications}
             disabled={loading}
           >
+            {loading && <InlineSpinner />}
             {loading ? (hi ? "लोड हो रहा है…" : "Refreshing…") : (hi ? "ताज़ा करें" : "Refresh")}
           </button>
         }
@@ -246,7 +264,7 @@ export function NotificationsPage({ token, user, onUserUpdated, language = "en" 
         </div>
 
         {loading ? (
-          <LoadingState label={hi ? "सूचनाएँ लोड हो रही हैं…" : "Loading notifications…"} />
+          <SkeletonRowList count={3} />
         ) : error ? (
           <div className="cv-provider-inline-error" role="alert">
             <p>{error}</p>
@@ -347,6 +365,7 @@ export function DashboardPage({ user, patient, token, onNavigate, language = "en
 
   return (
     <>
+      <TopProgressBar active={loading} label={hi ? "डैशबोर्ड लोड हो रहा है…" : "Loading dashboard…"} />
       <ScreenTitle
         eyebrow={staffView ? (hi ? "क्लिनिक कार्यक्षेत्र" : "CARE TEAM WORKSPACE") : (hi ? "आपका स्वास्थ्य" : "YOUR HEALTH")}
         title={staffView ? (hi ? "देखभाल संचालन" : "Care operations") : (hi ? "आपका स्वास्थ्य, एक नज़र में" : "Your health, in focus")}
@@ -355,7 +374,7 @@ export function DashboardPage({ user, patient, token, onNavigate, language = "en
           : (hi ? `${firstName}, आपके केयर पोर्टल में आपका स्वागत है।` : `Welcome back, ${firstName}. Your care, organized in one place.`)}
         action={<button className="cv-button cv-button-primary" onClick={() => onNavigate("Symptom check")}>{hi ? "लक्षण जाँचें" : "Check symptoms"} <span aria-hidden="true">→</span></button>}
       />
-      {loading ? <LoadingState label={hi ? "आपका डैशबोर्ड लोड हो रहा है…" : "Loading your dashboard…"} /> : (
+      {loading ? <PageLoader label={hi ? "आपका डैशबोर्ड लोड हो रहा है…" : "Loading your dashboard…"} metricCount={4} rowCount={3} /> : (
         <>
           <div className="cv-metrics" aria-label={staffView ? "Care operations summary" : "Patient overview"}>
             {staffView ? (
@@ -402,6 +421,7 @@ export function DashboardPage({ user, patient, token, onNavigate, language = "en
 
 // Healthcare provider management console for editing biography, publishing schedules, and managing qualifications.
 export function ProviderDashboardPage({ user, token, onUserUpdated, language = "en", onNavigate }) {
+  const toast = useToast();
   const hi = language === "hi";
   const [dashboard, setDashboard] = useState(null);
   const [reviewQueue, setReviewQueue] = useState({ hospitals: [], doctors: [], qualifications: [] });
@@ -507,8 +527,9 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, language = "
       a.click();
       a.remove();
       window.URL.revokeObjectURL(objUrl);
+      toast(hi ? "इनवॉइस PDF डाउनलोड हुआ।" : "Invoice PDF downloaded.", "success", { language });
     } catch (err) {
-      alert(`Invoice download failed: ${err.message}`);
+      toast(err?.message || (hi ? "इनवॉइस डाउनलोड नहीं हो सका।" : "Invoice download failed."), "error", { language });
     }
   }
 
@@ -518,10 +539,12 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, language = "
     setNotice("");
     try {
       const result = await action();
-      setNotice(typeof successMessage === "function" ? successMessage(result) : successMessage);
+      const msg = typeof successMessage === "function" ? successMessage(result) : successMessage;
+      toast(msg, "success", { language });
       await loadDashboard();
     } catch (reason) {
-      setError(reason?.message || "The change could not be saved.");
+      const msg = reason?.message || (hi ? "बदलाव सेव नहीं हो सका।" : "The change could not be saved.");
+      toast(msg, "error", { language });
     } finally {
       setSaving(false);
     }
@@ -642,6 +665,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, language = "
 
   return (
     <>
+      <TopProgressBar active={loading || saving} label={hi ? "प्रदाता कार्यक्षेत्र लोड हो रहा है…" : "Updating provider workspace…"} />
       <ScreenTitle
         eyebrow={hi ? "प्रदाता कार्यक्षेत्र" : "PROVIDER WORKSPACE"}
         title={user?.role === "doctor" ? (hi ? "डॉक्टर डैशबोर्ड" : "Clinician dashboard") : user?.role?.startsWith("hospital_") ? (hi ? "अस्पताल डैशबोर्ड" : "Hospital dashboard") : (hi ? "प्लेटफ़ॉर्म प्रशासन" : "Platform administration")}
@@ -650,7 +674,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, language = "
       {error && <InlineError message={error} onRetry={loadDashboard} />}
       {notice && <div className="cv-success" role="status">{notice}</div>}
       {["doctor", "hospital_staff"].includes(user?.role) && <NotificationContactForm token={token} user={user} onUpdated={onUserUpdated} language={language} />}
-      {loading ? <LoadingState /> : !dashboard ? <EmptyState title="Workspace unavailable" description="No dashboard data was returned." /> : (
+      {loading ? <PageLoader label={hi ? "कार्यक्षेत्र लोड हो रहा है…" : "Loading workspace…"} metricCount={4} rowCount={3} /> : !dashboard ? <EmptyState title="Workspace unavailable" description="No dashboard data was returned." /> : (
         <div className="cv-provider-dashboard">
           {dashboard.role === "doctor" && dashboard.doctor && (
             <>
@@ -911,7 +935,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, language = "
                   {/* Facility Invoices & Billing Desk Ledger */}
                   {invoices.length > 0 && (
                     <section className="cv-card" style={{ marginTop: "1.5rem" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "1rem" }}>
                         <div>
                           <h2 style={{ margin: 0, fontSize: "1.2rem" }}>
                             ₹ {hi ? "अस्पताल बिलिंग लेज़र" : "Hospital Facility Invoices Ledger"}
@@ -1029,6 +1053,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, language = "
 
 // Searchable directory of verified doctors and hospitals with AI matching and slot booking workflows.
 export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, language = "en", canBook = true }) {
+  const toast = useToast();
   const [doctors, setDoctors] = useState([]);
   const [hospitals, setHospitals] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1218,6 +1243,7 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
         throw new Error(hi ? "सर्वर ने बुकिंग की पुष्टि नहीं की।" : "The server did not confirm the appointment booking.");
       }
       setNotice(hi ? "अपॉइंटमेंट बुक हो गया है।" : "Your appointment was booked successfully.");
+      toast(hi ? "अपॉइंटमेंट सफलतापूर्वक बुक हो गया।" : "Appointment booked successfully.", "success", { language });
       setSelectedDoctor(null);
       setScheduledFor("");
       setNotes("");
@@ -1225,7 +1251,9 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
       if (onAppointmentBooked) onAppointmentBooked(createdAppointment);
       else onNavigate("Appointments");
     } catch (reason) {
-      setBookingError(reason?.message || (hi ? "अपॉइंटमेंट बुक नहीं हो पाया।" : "The appointment could not be booked."));
+      const msg = reason?.message || (hi ? "अपॉइंटमेंट बुक नहीं हो पाया।" : "The appointment could not be booked.");
+      setBookingError(msg);
+      toast(msg, "error", { language });
     } finally {
       setSaving(false);
     }
@@ -1233,6 +1261,7 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
 
   return (
     <>
+      <TopProgressBar active={loading || recommendationBusy || saving} label={hi ? "केयर डायरेक्टरी लोड हो रही है…" : "Loading care directory…"} />
       <ScreenTitle title={hi ? "देखभाल खोजें" : "Find care"} description={hi ? "डॉक्टर और अस्पतालों की लाइव डायरेक्टरी ब्राउज़ करें।" : "Browse the live doctor and hospital directory. Bookings are sent to the clinic API."} />
       {directoryError && <InlineError message={directoryError} onRetry={() => loadDirectory()} />}
       {bookingError && !selectedDoctor && <InlineError message={bookingError} />}
@@ -1254,7 +1283,7 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
           <label>{hi ? "विशेषज्ञता" : "Specialty"}<input value={recommendationInput.specialty} onChange={(event) => setRecommendationInput({ ...recommendationInput, specialty: event.target.value })} /></label>
           <label>{hi ? "परामर्श प्रकार" : "Consultation type"}<select value={recommendationInput.consultation_type} onChange={(event) => setRecommendationInput({ ...recommendationInput, consultation_type: event.target.value })}><option value="">{hi ? "कोई भी" : "Any"}</option><option value="in_person">{hi ? "व्यक्तिगत" : "In person"}</option><option value="online">{hi ? "ऑनलाइन" : "Online"}</option><option value="phone">{hi ? "फ़ोन पर" : "Phone"}</option></select></label>
         </div>
-        <button className="cv-button cv-button-secondary" disabled={recommendationBusy}>{recommendationBusy ? (hi ? "खोज रहे हैं…" : "Finding matches…") : (hi ? "मिलान देखें" : "Show matches")}</button>
+        <button className="cv-button cv-button-secondary" disabled={recommendationBusy}>{recommendationBusy && <InlineSpinner />}{recommendationBusy ? (hi ? "खोज रहे हैं…" : "Finding matches…") : (hi ? "मिलान देखें" : "Show matches")}</button>
         <p className="cv-subtle">{hi ? "मिलान केवल सत्यापित प्रोफ़ाइल के प्रकाशित मानदंडों पर आधारित हैं। यह निदान या डॉक्टर की गुणवत्ता रेटिंग नहीं है।" : "Matches use only verified profiles and the criteria you provide. They are not a diagnosis or provider-quality ratings."}</p>
       </form>
       {recommendationError && <InlineError message={recommendationError} onRetry={() => getRecommendations()} />}
@@ -1273,7 +1302,7 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
           >{hi ? "प्रोफ़ाइल देखें" : "View profile"}</button>
         </article>)}</div>
       </section>}
-      {loading ? <LoadingState label={hi ? "केयर डायरेक्टरी लोड हो रही है…" : "Loading the care directory…"} /> : (
+      {loading ? <div className="cv-section"><SkeletonDirectoryGrid count={4} /></div> : (
         <>
           {directoryError ? null : <section className="cv-section">
             <div className="cv-section-heading"><div><span className="eyebrow">{hi ? "चिकित्सक" : "CLINICIANS"}</span><h2>{hi ? "डॉक्टर" : "Doctors"}</h2></div><span className="cv-count">{directoryTotals.doctors}</span></div>
@@ -1332,20 +1361,28 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
       {selectedDoctor && (
         <div className="cv-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setSelectedDoctor(null); }}>
           <section ref={bookDialogRef} className="cv-dialog" role="dialog" aria-modal="true" aria-labelledby="cv-book-title" aria-describedby="cv-book-description">
-            <button className="cv-dialog-close" type="button" aria-label={hi ? "बंद करें" : "Close"} disabled={saving} onClick={() => setSelectedDoctor(null)}>×</button>
-            <span className="eyebrow">{hi ? "अपॉइंटमेंट" : "APPOINTMENT"}</span>
-            <h2 id="cv-book-title">{hi ? "अपॉइंटमेंट बुक करें" : "Book a visit"}</h2>
-            <p id="cv-book-description" className="cv-subtle">{selectedDoctor.full_name} · {selectedDoctor.specialty}</p>
-            <p className="cv-subtle">{selectedDoctor.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")} · {hi ? "परामर्श शुल्क" : "Consultation fee"}: <strong>{formatMoney(selectedDoctor.fee_minor)}</strong>. {hi ? "अभी अग्रिम भुगतान आवश्यक नहीं है; क्लिनिक बाद में इनवॉइस जारी कर सकता है।" : "No advance payment is required for booking; the clinic may issue an invoice afterward."}</p>
-            {selectedDoctor.schedules?.length ? <div className="cv-subtle">{selectedDoctor.schedules.filter((item) => item.is_active).map((item) => <p key={item.id}>{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][item.day_of_week]} · {item.starts_at.slice(0, 5)}–{item.ends_at.slice(0, 5)} ({item.timezone})</p>)}</div> : <p className="cv-subtle">{hi ? "डॉक्टर की समय-सारणी उपलब्ध नहीं है।" : "No published schedule is available."}</p>}
-            {bookingError && <InlineError message={bookingError} />}
-            <form className="cv-form" onSubmit={bookVisit}>
-              <label>{hi ? "परामर्श का प्रकार" : "Consultation type"}<select value={consultationType} onChange={(event) => { setConsultationType(event.target.value); setScheduledFor(""); }}>{(selectedDoctor.consultation_types || ["in_person"]).map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}</select></label>
-              <AppointmentSlotPicker token={token} doctorId={selectedDoctor.id} consultationType={consultationType} value={scheduledFor} onChange={setScheduledFor} language={language} />
-              <label>{hi ? "नोट (वैकल्पिक)" : "Note (optional)"}<textarea rows={3} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={hi ? "क्लिनिक के लिए संदेश" : "A short note for the clinic"} /></label>
-              <p className="cv-subtle">{hi ? "समय भारतीय मानक समय (IST) में दिखाए गए हैं।" : "Times are shown in Indian Standard Time (IST). Your booking is confirmed only after the clinic API succeeds."}</p>
-              <button className="cv-button cv-button-primary cv-full" disabled={saving || !scheduledFor}>{saving ? (hi ? "भेजा जा रहा है…" : "Submitting…") : (hi ? "अपॉइंटमेंट की पुष्टि करें" : "Confirm appointment")}</button>
-            </form>
+            <div className="cv-dialog-header">
+              <div>
+                <span className="eyebrow">{hi ? "अपॉइंटमेंट" : "APPOINTMENT"}</span>
+                <h2 id="cv-book-title">{hi ? "अपॉइंटमेंट बुक करें" : "Book a visit"}</h2>
+                <p id="cv-book-description" className="cv-subtle" style={{ margin: 0 }}>{selectedDoctor.full_name} · {selectedDoctor.specialty}</p>
+              </div>
+              <button className="cv-dialog-close" type="button" aria-label={hi ? "बंद करें" : "Close"} disabled={saving} onClick={() => setSelectedDoctor(null)}>×</button>
+            </div>
+            <div className="cv-dialog-body">
+              <p className="cv-subtle">{selectedDoctor.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")} · {hi ? "परामर्श शुल्क" : "Consultation fee"}: <strong>{formatMoney(selectedDoctor.fee_minor)}</strong>. {hi ? "अभी अग्रिम भुगतान आवश्यक नहीं है; क्लिनिक बाद में इनवॉइस जारी कर सकता है।" : "No advance payment is required for booking; the clinic may issue an invoice afterward."}</p>
+              {selectedDoctor.schedules?.length ? <div className="cv-subtle">{selectedDoctor.schedules.filter((item) => item.is_active).map((item) => <p key={item.id}>{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][item.day_of_week]} · {item.starts_at.slice(0, 5)}–{item.ends_at.slice(0, 5)} ({item.timezone})</p>)}</div> : <p className="cv-subtle">{hi ? "डॉक्टर की समय-सारणी उपलब्ध नहीं है।" : "No published schedule is available."}</p>}
+              {bookingError && <InlineError message={bookingError} />}
+              <form id="cv-book-visit-form" className="cv-form" onSubmit={bookVisit}>
+                <label>{hi ? "परामर्श का प्रकार" : "Consultation type"}<select value={consultationType} onChange={(event) => { setConsultationType(event.target.value); setScheduledFor(""); }}>{(selectedDoctor.consultation_types || ["in_person"]).map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}</select></label>
+                <AppointmentSlotPicker token={token} doctorId={selectedDoctor.id} consultationType={consultationType} value={scheduledFor} onChange={setScheduledFor} language={language} />
+                <label>{hi ? "नोट (वैकल्पिक)" : "Note (optional)"}<textarea rows={3} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={hi ? "क्लिनिक के लिए संदेश" : "A short note for the clinic"} /></label>
+                <p className="cv-subtle">{hi ? "समय भारतीय मानक समय (IST) में दिखाए गए हैं।" : "Times are shown in Indian Standard Time (IST). Your booking is confirmed only after the clinic API succeeds."}</p>
+              </form>
+            </div>
+            <div className="cv-dialog-footer">
+              <button className="cv-button cv-button-primary cv-full" type="submit" form="cv-book-visit-form" disabled={saving || !scheduledFor}>{saving && <InlineSpinner />}{saving ? (hi ? "भेजा जा रहा है…" : "Submitting…") : (hi ? "अपॉइंटमेंट की पुष्टि करें" : "Confirm appointment")}</button>
+            </div>
           </section>
         </div>
       )}
@@ -1363,6 +1400,7 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
 
 // Appointment lifecycle view managing visit scheduling, rescheduling, cancellations, slips, and payment flows.
 export function AppointmentsPage({ token, language = "en", user, patient, recentAppointment, onNavigate }) {
+  const toast = useToast();
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1404,7 +1442,9 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
       }
       onNavigate?.("Billing", { invoiceId, action: appointment.invoice_status === "paid" ? "receipt" : "pay" });
     } catch (reason) {
-      setError(reason?.message || (hi ? "भुगतान इनवॉइस नहीं बनाया जा सका।" : "The consultation invoice could not be prepared."));
+      const msg = reason?.message || (hi ? "भुगतान इनवॉइस नहीं बनाया जा सका।" : "The consultation invoice could not be prepared.");
+      setError(msg);
+      toast(msg, "error", { language });
     } finally {
       setPaymentStartId(null);
     }
@@ -1425,8 +1465,11 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
     try {
       const updated = await apiRequest(`/providers/appointments/${appointment.id}/cancel`, token, { method: "PATCH" });
       setAppointments((current) => current.map((item) => item.id === updated.id ? updated : item));
+      toast(hi ? "अपॉइंटमेंट रद्द कर दिया गया।" : "Appointment cancelled.", "info", { language });
     } catch (reason) {
-      setError(reason?.message || (hi ? "अपॉइंटमेंट रद्द नहीं हो पाया।" : "The appointment could not be cancelled."));
+      const msg = reason?.message || (hi ? "अपॉइंटमेंट रद्द नहीं हो पाया।" : "The appointment could not be cancelled.");
+      setError(msg);
+      toast(msg, "error", { language });
     } finally {
       setCancellingId(null);
     }
@@ -1438,9 +1481,12 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
     try {
       const updated = await apiRequest(`/providers/appointments/${appointment.id}/confirm`, token, { method: "POST" });
       setAppointments((current) => current.map((item) => item.id === updated.id ? updated : item));
-      await loadAppointmentHistory(updated.id);
+      toast(hi ? "अपॉइंटमेंट की पुष्टि हो गई।" : "Appointment confirmed.", "success", { language });
+      await loadAppointmentHistory(updated);
     } catch (reason) {
-      setError(reason?.message || (hi ? "अपॉइंटमेंट की पुष्टि नहीं हो सकी।" : "The appointment could not be confirmed."));
+      const msg = reason?.message || (hi ? "अपॉइंटमेंट की पुष्टि नहीं हो सकी।" : "The appointment could not be confirmed.");
+      setError(msg);
+      toast(msg, "error", { language });
     } finally {
       setConfirmingId(null);
     }
@@ -1461,8 +1507,9 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
       a.click();
       a.remove();
       window.URL.revokeObjectURL(objUrl);
+      toast(hi ? "अपॉइंटमेंट स्लिप डाउनलोड हुई।" : "Appointment slip PDF downloaded.", "success", { language });
     } catch (err) {
-      alert(`Could not download appointment slip: ${err.message}`);
+      toast(err?.message || (hi ? "स्लिप डाउनलोड नहीं हो सकी।" : "Could not download appointment slip."), "error", { language });
     }
   }
 
@@ -1474,7 +1521,9 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
       const events = await apiRequest(`/providers/appointments/${appointment.id}/history`, token);
       setHistoryById((current) => ({ ...current, [appointment.id]: events }));
     } catch (reason) {
-      setError(reason?.message || (hi ? "इतिहास लोड नहीं हो सका।" : "Appointment history could not be loaded."));
+      const msg = reason?.message || (hi ? "इतिहास लोड नहीं हो सका।" : "Appointment history could not be loaded.");
+      setError(msg);
+      toast(msg, "error", { language });
     } finally {
       setHistoryLoadingId(null);
     }
@@ -1505,8 +1554,11 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
       setSelectedRescheduleAppointment(null);
       setRescheduleTime("");
       setRescheduleReason("");
+      toast(hi ? "अपॉइंटमेंट का समय सफलतापूर्वक बदला गया।" : "Appointment rescheduled.", "success", { language });
     } catch (reason) {
-      setError(reason?.message || (hi ? "अपॉइंटमेंट का समय नहीं बदल सका।" : "The appointment could not be rescheduled."));
+      const msg = reason?.message || (hi ? "अपॉइंटमेंट का समय नहीं बदल सका।" : "The appointment could not be rescheduled.");
+      setError(msg);
+      toast(msg, "error", { language });
     } finally {
       setRescheduleBusy(false);
     }
@@ -1545,10 +1597,10 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
             📄 {hi ? "स्लिप (PDF)" : "Slip (PDF)"}
           </button>
           {user?.role === "patient" && ["paid", "refunded", "partially_refunded"].includes(paymentState) && <button className="cv-button cv-button-quiet" type="button" onClick={() => setSelectedReceiptAppointment(appointment)}>{paymentState === "paid" ? (hi ? "रसीद देखें" : "View receipt") : (hi ? "विवरण देखें" : "View details")}</button>}
-          {appointment.status === "scheduled" && canConfirm && <button className="cv-button cv-button-quiet" disabled={confirmingId === appointment.id} onClick={() => confirmAppointment(appointment)}>{confirmingId === appointment.id ? (hi ? "पुष्टि हो रही है…" : "Confirming…") : (hi ? "पुष्टि करें" : "Confirm")}</button>}
+          {appointment.status === "scheduled" && canConfirm && <button className="cv-button cv-button-quiet" disabled={confirmingId === appointment.id} onClick={() => confirmAppointment(appointment)}>{confirmingId === appointment.id && <InlineSpinner />}{confirmingId === appointment.id ? (hi ? "पुष्टि हो रही है…" : "Confirming…") : (hi ? "पुष्टि करें" : "Confirm")}</button>}
           {["scheduled", "confirmed"].includes(appointment.status) && new Date(appointment.scheduled_for) >= new Date() && <button className="cv-button cv-button-quiet" disabled={rescheduleBusy} onClick={() => { setSelectedRescheduleAppointment(appointment); setRescheduleTime(""); setRescheduleType(appointment.consultation_type); setError(""); }}>{hi ? "समय बदलें" : "Reschedule"}</button>}
-          {["scheduled", "confirmed"].includes(appointment.status) && new Date(appointment.scheduled_for) >= new Date() && <button className="cv-button cv-button-quiet" disabled={cancellingId === appointment.id} onClick={() => cancelAppointment(appointment)}>{cancellingId === appointment.id ? (hi ? "रद्द हो रहा है…" : "Cancelling…") : (hi ? "रद्द करें" : "Cancel")}</button>}
-          <button className="cv-button cv-button-quiet" disabled={historyLoadingId === appointment.id} onClick={() => loadAppointmentHistory(appointment)}>{historyLoadingId === appointment.id ? (hi ? "इतिहास…" : "Loading history…") : (hi ? "इतिहास" : "History")}</button>
+          {["scheduled", "confirmed"].includes(appointment.status) && new Date(appointment.scheduled_for) >= new Date() && <button className="cv-button cv-button-quiet" disabled={cancellingId === appointment.id} onClick={() => cancelAppointment(appointment)}>{cancellingId === appointment.id && <InlineSpinner />}{cancellingId === appointment.id ? (hi ? "रद्द हो रहा है…" : "Cancelling…") : (hi ? "रद्द करें" : "Cancel")}</button>}
+          <button className="cv-button cv-button-quiet" disabled={historyLoadingId === appointment.id} onClick={() => loadAppointmentHistory(appointment)}>{historyLoadingId === appointment.id && <InlineSpinner />}{historyLoadingId === appointment.id ? (hi ? "इतिहास…" : "Loading history…") : (hi ? "इतिहास" : "History")}</button>
         </div>
       </article>
     );
@@ -1557,9 +1609,10 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
 
   return (
     <>
-      <ScreenTitle title={hi ? "अपॉइंटमेंट" : "Appointments"} description={hi ? "IST में मुलाक़ातें देखें, बदलें और उनका इतिहास जाँचें।" : "View, manage, and review appointments. All appointment times are shown in IST."} action={<button className="cv-button cv-button-quiet" type="button" onClick={loadAppointments} disabled={loading}>{hi ? "स्थिति रीफ़्रेश करें" : "Refresh status"}</button>} />
+      <TopProgressBar active={loading || Boolean(paymentStartId || confirmingId || cancellingId || rescheduleBusy)} label={hi ? "अपॉइंटमेंट लोड हो रहे हैं…" : "Updating appointments…"} />
+      <ScreenTitle title={hi ? "अपॉइंटमेंट" : "Appointments"} description={hi ? "IST में मुलाक़ातें देखें, बदलें और उनका इतिहास जाँचें।" : "View, manage, and review appointments. All appointment times are shown in IST."} action={<button className="cv-button cv-button-quiet" type="button" onClick={loadAppointments} disabled={loading}>{loading && <InlineSpinner />}{hi ? "स्थिति रीफ़्रेश करें" : "Refresh status"}</button>} />
       {error && <InlineError message={error} onRetry={loadAppointments} />}
-      {loading ? <LoadingState label={hi ? "अपॉइंटमेंट लोड हो रहे हैं…" : "Loading appointments…"} /> : error && appointments.length === 0 ? null : (
+      {loading ? <div className="cv-card"><SkeletonRowList count={3} /></div> : error && appointments.length === 0 ? null : (
         <>
           <section className="cv-card"><div className="cv-card-heading"><div><span className="eyebrow">{hi ? "आगे की योजना" : "PLAN AHEAD"}</span><h2>{hi ? "आगामी मुलाक़ातें" : "Upcoming visits"}</h2></div><span className="cv-count">{upcoming.length}</span></div>{listItems(upcoming, hi ? "कोई आगामी अपॉइंटमेंट नहीं" : "No upcoming appointments", hi ? "केयर डायरेक्टरी से डॉक्टर खोजें और बुक करें।" : "Find a clinician in the care directory and book a visit.")}</section>
           <section className="cv-card"><div className="cv-card-heading"><div><span className="eyebrow">{hi ? "पिछली मुलाक़ातें" : "PAST CARE"}</span><h2>{hi ? "अपॉइंटमेंट इतिहास" : "Appointment history"}</h2></div><span className="cv-count">{history.length}</span></div>{listItems(history, hi ? "अभी कोई इतिहास नहीं" : "No appointment history", hi ? "आपके पुराने या रद्द अपॉइंटमेंट यहाँ दिखेंगे।" : "Past and cancelled appointments will appear here.")}</section>
@@ -1623,7 +1676,7 @@ export function ProfilePage({ profile, setProfile, patient, busy, onSave, onDele
             <label>{hi ? "आयु" : "Age"}<input type="number" required min="0" max="120" value={profile.age} onChange={(event) => update("age", event.target.value)} /></label>
             <label>{hi ? "लिंग" : "Gender"}<select value={profile.gender} onChange={(event) => update("gender", event.target.value)}><option value="prefer_not_to_say">{hi ? "बताना नहीं चाहते" : "Prefer not to say"}</option><option value="female">{hi ? "महिला" : "Female"}</option><option value="male">{hi ? "पुरुष" : "Male"}</option><option value="other">{hi ? "अन्य" : "Other"}</option></select></label>
           </div>
-          <button className="cv-button cv-button-primary cv-full" disabled={busy}>{busy ? (hi ? "सेव हो रहा है…" : "Saving…") : patient ? (hi ? "बदलाव सेव करें" : "Save changes") : (hi ? "प्रोफ़ाइल बनाएँ" : "Create patient profile")}</button>
+          <button className="cv-button cv-button-primary cv-full" disabled={busy}>{busy && <InlineSpinner />}{busy ? (hi ? "सेव हो रहा है…" : "Saving…") : patient ? (hi ? "बदलाव सेव करें" : "Save changes") : (hi ? "प्रोफ़ाइल बनाएँ" : "Create patient profile")}</button>
           {patient && <button className="cv-button cv-button-danger cv-full" type="button" onClick={onDelete}>{hi ? "प्रोफ़ाइल हटाएँ" : "Delete profile"}</button>}
         </form>
         <div className="cv-form">

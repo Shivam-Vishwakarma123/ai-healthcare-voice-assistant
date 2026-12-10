@@ -3,6 +3,7 @@ import { apiRequest } from "../services/api";
 import AdminUserRow, { requiresPlatformAdminDemotionConfirmation } from "./AdminUserRow";
 import NotificationContactForm from "./NotificationContactForm";
 import { useToast } from "./ToastProvider";
+import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
 
 // Formats aggregate metric counts applying DPDP low-cell-count suppression (<5) to protect privacy.
 function countLabel(metric) {
@@ -240,13 +241,14 @@ export default function AdminManagement({
 
   return (
     <div className="cv-admin-management">
+      <TopProgressBar active={loading || busyId !== null} label={hi ? "प्रशासन डेटा लोड हो रहा है…" : "Loading administration…"} />
       <div className="cv-admin-heading">
         <div><span className="eyebrow">{hi ? "प्रशासन" : "ADMINISTRATION"}</span><h2>{hi ? "प्रशासन कार्यक्षेत्र" : "Administration workspace"}</h2>
           <p>{hi ? "डेटा सीधे डेटाबेस से है। कोई डेमो रिकॉर्ड शामिल नहीं है।" : "Live database data only. Demo records are not included."}</p>
         </div>
-        <button className="cv-button cv-button-quiet" onClick={load} disabled={loading}>{hi ? "रीफ़्रेश" : "Refresh"}</button>
+        <button className="cv-button cv-button-quiet" onClick={load} disabled={loading}>{loading && <InlineSpinner />}{hi ? "रीफ़्रेश" : "Refresh"}</button>
       </div>
-      {loading && <div className="cv-loading" role="status">{hi ? "प्रशासन डेटा लोड हो रहा है…" : "Loading administration data…"}</div>}
+      {loading && <div className="cv-loading" role="status" style={{ display: "block", minHeight: "auto" }}><PageLoader label={hi ? "प्रशासन डेटा लोड हो रहा है…" : "Loading administration data…"} metricCount={4} rowCount={4} /></div>}
       {data && (
         <>
           <NotificationContactForm token={token} user={currentUser} onUpdated={onUserUpdated} language={language} />
@@ -298,7 +300,7 @@ export default function AdminManagement({
                 <label>{hi ? "पासवर्ड की पुष्टि" : "Confirm password"}<input required type="password" minLength={12} maxLength={128} autoComplete="new-password" value={accountForm.password_confirmation} onChange={(event) => setAccountForm({ ...accountForm, password_confirmation: event.target.value })} /></label>
               </div>
               <p className="cv-subtle">{hi ? "पासवर्ड में बड़े/छोटे अक्षर, अंक और विशेष चिह्न शामिल हों।" : "Use uppercase and lowercase letters, a number, and a special character. Share the temporary password securely."}</p>
-              <button className="cv-button cv-button-primary" type="submit" disabled={busyId === "create-account" || !data.hospitals.length}>{busyId === "create-account" ? (hi ? "खाता बनाया जा रहा है…" : "Creating account…") : (hi ? "खाता बनाएँ" : "Create account")}</button>
+              <button className="cv-button cv-button-primary" type="submit" disabled={busyId === "create-account" || !data.hospitals.length}>{busyId === "create-account" && <InlineSpinner />}{busyId === "create-account" ? (hi ? "खाता बनाया जा रहा है…" : "Creating account…") : (hi ? "खाता बनाएँ" : "Create account")}</button>
             </form>
           </AdminSection>
 
