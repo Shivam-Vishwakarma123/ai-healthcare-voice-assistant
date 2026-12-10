@@ -465,6 +465,10 @@ async def create_refund(
     record_audit(db, request, "billing.refund_submitted", actor=user, hospital_id=invoice.hospital_id, resource_type="refund", resource_id=refund.id)
     db.commit()
     db.refresh(refund)
+    patient_user = db.get(User, invoice.owner_user_id)
+    refund_event = "billing.refund.processed" if refund.status == "processed" else "billing.refund.requested"
+    if patient_user is not None:
+        notify_user(db, patient_user, refund_event, hospital_id=invoice.hospital_id)
     return refund
 
 
@@ -618,6 +622,7 @@ def create_patient_appointment_invoice(
             return invoice
         raise HTTPException(status.HTTP_409_CONFLICT, "The consultation invoice could not be created safely.") from exc
     db.refresh(invoice)
+    notify_user(db, user, "billing.invoice.created", hospital_id=invoice.hospital_id)
     return invoice
 
 
@@ -829,6 +834,15 @@ def complete_demo_checkout(
     db.refresh(invoice)
     if payload.outcome == "success":
         notify_user(db, user, "billing.payment.captured", hospital_id=invoice.hospital_id)
+        if invoice.hospital_id is not None:
+            for staff_user in db.scalars(
+                select(User).where(
+                    User.hospital_id == invoice.hospital_id,
+                    User.role == "hospital_staff",
+                    User.is_active.is_(True),
+                )
+            ).all():
+                notify_user(db, staff_user, "billing.payment.captured", hospital_id=invoice.hospital_id)
     return DemoPaymentResult(
         invoice_id=invoice.id,
         invoice_number=invoice.invoice_number,
@@ -916,6 +930,15 @@ async def verify_checkout(payload: CheckoutVerify, request: Request, db: Session
         "billing.payment.captured",
         hospital_id=invoice.hospital_id,
     )
+    if invoice.hospital_id is not None:
+        for staff_user in db.scalars(
+            select(User).where(
+                User.hospital_id == invoice.hospital_id,
+                User.role == "hospital_staff",
+                User.is_active.is_(True),
+            )
+        ).all():
+            notify_user(db, staff_user, "billing.payment.captured", hospital_id=invoice.hospital_id)
     return invoice
 
 

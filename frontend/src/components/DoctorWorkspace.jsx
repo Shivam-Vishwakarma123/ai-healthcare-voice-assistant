@@ -1,12 +1,46 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../services/api";
 import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
 import { AmbientScribe } from "./AmbientScribe";
+import Modal from "./Modal";
 import { useToast } from "./ToastProvider";
-import { PageLoader, SkeletonLoader, TopProgressBar } from "./Loaders";
+import { InlineSpinner, PageLoader, SkeletonLoader, TopProgressBar } from "./Loaders";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
+
+function detectLiveDrugAllergyConflicts(items, allergies) {
+  if (!items?.length || !allergies?.length) return [];
+  const classAliases = {
+    penicillin: ["penicillin", "amoxicillin", "ampicillin", "augmentin", "piperacillin"],
+    nsaid: ["nsaid", "ibuprofen", "aspirin", "diclofenac", "naproxen", "ketorolac"],
+    sulfa: ["sulfa", "sulfamethoxazole", "cotrimoxazole", "bactrim", "sulfasalazine"],
+    cephalosporin: ["cephalosporin", "cefixime", "ceftriaxone", "cefuroxime", "cephalexin"],
+  };
+  const conflicts = [];
+  for (const item of items) {
+    const med = (item.medication_name || "").trim().toLowerCase();
+    if (!med) continue;
+    for (const allergy of allergies) {
+      const allergen = (allergy.allergen_or_condition || "").trim().toLowerCase();
+      if (!allergen) continue;
+      let matched = med.includes(allergen) || allergen.includes(med);
+      if (!matched) {
+        for (const terms of Object.values(classAliases)) {
+          if (terms.some((t) => allergen.includes(t)) && terms.some((t) => med.includes(t))) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched) {
+        conflicts.push(`${item.medication_name} ↔ ${allergy.allergen_or_condition} (${allergy.severity})`);
+      }
+    }
+  }
+  return Array.from(new Set(conflicts));
+}
 
 // Clinician workstation managing assigned patients, ambient encounters, clinical notes, prescriptions, and protocol evaluations.
 export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
@@ -85,42 +119,54 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
   });
   const [savingRx, setSavingRx] = useState(false);
   const [activeAllergies, setActiveAllergies] = useState([]);
+  const [patientReports, setPatientReports] = useState([]);
+  const [patientDocuments, setPatientDocuments] = useState([]);
+  const [reviewingId, setReviewingId] = useState(null);
+  const [signConfirmTarget, setSignConfirmTarget] = useState(null);
+  const [lastSignedRx, setLastSignedRx] = useState(null);
 
-  useEffect(() => {
-    loadWorkspace();
-  }, [token]);
-
-  // Loads doctor profile metadata, facility affiliation, assigned patients list, and pending AI assessments.
-  async function loadWorkspace() {
+  const loadWorkspace = useCallback(async () => {
     if (!token) return;
     setLoading(true);
     setError("");
     try {
       const data = await apiRequest("/records/doctor/workspace", token);
       setWorkspace(data);
-      if (data?.assigned_patients?.length > 0 && !selectedPatientId) {
-        setSelectedPatientId(data.assigned_patients[0].patient_user_id);
-        setNoteForm((prev) => ({ ...prev, patient_user_id: data.assigned_patients[0].patient_user_id }));
-        setRxForm((prev) => ({ ...prev, patient_user_id: data.assigned_patients[0].patient_user_id }));
+      const firstPid = selectedPatientId || data?.assigned_patients?.[0]?.patient_user_id;
+      if (firstPid && !selectedPatientId) {
+        setSelectedPatientId(firstPid);
+        setNoteForm((prev) => ({ ...prev, patient_user_id: firstPid }));
+        setRxForm((prev) => ({ ...prev, patient_user_id: firstPid }));
+        loadPatientDetails(firstPid);
       }
     } catch (err) {
       setError(err.message || "Failed to load doctor workspace.");
     } finally {
       setLoading(false);
     }
-  }
+  }, [token, selectedPatientId]);
 
-  // Fetches comprehensive longitudinal record overview and active allergies for a selected patient.
+  useEffect(() => {
+    loadWorkspace();
+  }, [token]);
+
+  useAutoRefresh(loadWorkspace, 30000, Boolean(token));
+
+  // Fetches comprehensive longitudinal record overview, allergies, and assessment reports for a selected patient.
   async function loadPatientDetails(patientId) {
     setSelectedPatientId(patientId);
     setOverviewLoading(true);
     try {
-      const [overviewData, allergyData] = await Promise.all([
+      const [overviewData, allergyData, reportsData, docsData] = await Promise.all([
         apiRequest(`/records/overview?patient_user_id=${patientId}`, token),
         apiRequest(`/records/allergies?patient_user_id=${patientId}`, token).catch(() => []),
+        apiRequest(`/records/reports?patient_user_id=${patientId}`, token).catch(() => []),
+        apiRequest(`/records/documents?patient_user_id=${patientId}`, token).catch(() => []),
       ]);
       setPatientOverview(overviewData);
       setActiveAllergies(allergyData || []);
+      setPatientReports(Array.isArray(reportsData) ? reportsData : []);
+      setPatientDocuments(Array.isArray(docsData) ? docsData : []);
       setNoteForm((prev) => ({ ...prev, patient_user_id: patientId }));
       setRxForm((prev) => ({ ...prev, patient_user_id: patientId }));
     } catch (err) {
@@ -375,6 +421,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
 
       if (finalize) {
         await apiRequest(`/records/prescriptions/${created.id}/finalize`, token, { method: "POST" });
+        setLastSignedRx({ id: created.id, prescription_number: created.prescription_number });
         const msg = `✅ Prescription ${created.prescription_number} finalized and signed.`;
         setNotice(msg);
         toast(msg, "success", { language });
@@ -391,16 +438,40 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
     }
   }
 
-  // Marks an AI-generated assessment report as reviewed and acknowledged by attending clinician.
-  async function handleReviewReport(reportId) {
+  // Marks an AI-generated assessment report as reviewed (or generates one from conversation then reviews).
+  async function handleReviewReport(reportId, fallbackAssessment = null) {
+    const busyKey = reportId || `conv-${fallbackAssessment?.id}`;
+    setReviewingId(busyKey);
     try {
-      await apiRequest(`/records/reports/${reportId}/review`, token, { method: "POST" });
-      const msg = "✅ AI Assessment marked as reviewed by attending doctor.";
+      let targetReportId = reportId;
+      if (!targetReportId && fallbackAssessment) {
+        const existingReports = await apiRequest(`/records/reports?patient_user_id=${fallbackAssessment.patient_user_id}`, token).catch(() => []);
+        const match = (existingReports || []).find((r) => r.conversation_id === fallbackAssessment.id);
+        if (match?.report_id) {
+          targetReportId = match.report_id;
+        } else {
+          const generated = await apiRequest("/records/reports/generate", token, {
+            method: "POST",
+            body: JSON.stringify({
+              patient_user_id: Number(fallbackAssessment.patient_user_id),
+              conversation_id: Number(fallbackAssessment.id),
+              report_type: "symptom_assessment",
+            }),
+          });
+          targetReportId = generated.report_id;
+        }
+      }
+      if (!targetReportId) throw new Error("Assessment report ID unavailable.");
+      await apiRequest(`/records/reports/${targetReportId}/review`, token, { method: "POST" });
+      const msg = isHindi ? "✅ AI आकलन डॉक्टर द्वारा समीक्षित चिह्नित किया गया।" : "✅ AI Assessment marked as reviewed by attending doctor.";
       setNotice(msg);
       toast(msg, "success", { language });
+      if (selectedPatientId) loadPatientDetails(selectedPatientId);
       loadWorkspace();
     } catch (err) {
       toast(`Review failed: ${err.message}`, "error", { language });
+    } finally {
+      setReviewingId(null);
     }
   }
 
@@ -441,6 +512,16 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
 
       {error && <div className="cv-alert cv-alert-danger">{error}</div>}
       {notice && <div className="cv-alert cv-alert-success">{notice}</div>}
+
+      {activeAllergies.length > 0 && (
+        <div className="cv-sticky-allergy-banner" role="alert">
+          <span aria-hidden="true">🚨</span>
+          <div>
+            <strong>{isHindi ? "सक्रिय एलर्जी चेतावनी:" : "ACTIVE ALLERGY ALERT:"}</strong>{" "}
+            {activeAllergies.map((a) => `${a.allergen_or_condition} (${a.severity})`).join(" · ")}
+          </div>
+        </div>
+      )}
 
       {/* Navigation Sub-Tabs */}
       <div style={{ display: "flex", gap: "0.5rem", borderBottom: "1px solid var(--border-color)", paddingBottom: "0.5rem", marginBottom: "1.5rem", overflowX: "auto" }}>
@@ -907,7 +988,10 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
 
                 {noteForm.is_ai_draft && (
                   <div className="cv-alert cv-alert-warning" style={{ fontSize: "0.85rem", marginBottom: "1rem" }}>
-                    <b>AI-Generated Draft:</b> Clinician oversight required. Review and verify all observations before signing.
+                    <span className="cv-badge cv-badge-draft-pill" style={{ marginRight: "0.5rem" }}>
+                      {isHindi ? "AI ड्राफ़्ट — चिकित्सक समीक्षा आवश्यक" : "AI Draft — Clinician Review Required"}
+                    </span>
+                    {isHindi ? "हस्ताक्षर करने से पहले सभी क्लिनिकल विवरण सत्यापित करें।" : "Review and verify all clinical observations before electronically signing."}
                   </div>
                 )}
 
@@ -984,9 +1068,10 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                   </button>
                   <button
                     className="cv-btn cv-btn-primary"
-                    onClick={() => handleSaveNote(true)}
+                    onClick={() => setSignConfirmTarget({ type: "note" })}
                     disabled={savingNote || !noteForm.chief_complaint}
                   >
+                    {savingNote && <InlineSpinner />}
                     ✍️ Finalize & Electronically Sign Note
                   </button>
                 </div>
@@ -1326,6 +1411,18 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                             value={item.frequency}
                             onChange={(e) => handleMedicineChange(idx, "frequency", e.target.value)}
                           />
+                          <div className="cv-preset-chips" role="group" aria-label={isHindi ? "खुराक आवृत्ति विकल्प" : "Dosage frequency presets"}>
+                            {["1-0-1", "1-1-1", "0-0-1", "SOS"].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className={`cv-preset-chip ${item.frequency === preset ? "active" : ""}`}
+                                onClick={() => handleMedicineChange(idx, "frequency", preset)}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </div>
 
@@ -1440,19 +1537,47 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                   )}
                 </div>
 
+                {(() => {
+                  const liveConflicts = detectLiveDrugAllergyConflicts(rxForm.items, activeAllergies);
+                  if (!liveConflicts.length) return null;
+                  return (
+                    <div className="cv-alert cv-alert-danger" style={{ marginTop: "0.9rem" }} role="alert">
+                      <strong>🚨 {isHindi ? "दवा-एलर्जी टकराव चेतावनी:" : "LIVE DRUG–ALLERGY CONFLICT DETECTED:"}</strong>
+                      <ul style={{ margin: "4px 0 0", paddingLeft: "20px" }}>
+                        {liveConflicts.map((msg) => <li key={msg}>{msg}</li>)}
+                      </ul>
+                    </div>
+                  );
+                })()}
+
+                {lastSignedRx && (
+                  <div className="cv-alert cv-alert-success" style={{ marginTop: "0.9rem", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                    <span>✅ {isHindi ? `पर्चा ${lastSignedRx.prescription_number} हस्ताक्षरित हो गया है।` : `Signed Rx ${lastSignedRx.prescription_number} is finalized.`}</span>
+                    <button
+                      type="button"
+                      className="cv-btn cv-btn-xs cv-btn-primary cv-btn-download"
+                      onClick={() => downloadBinary(`/records/prescriptions/${lastSignedRx.id}/pdf`, `rx-${lastSignedRx.prescription_number}.pdf`)}
+                    >
+                      📄 {isHindi ? "हस्ताक्षरित Rx PDF डाउनलोड करें" : "Download Signed Rx PDF"}
+                    </button>
+                  </div>
+                )}
+
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "0.8rem", marginTop: "1.2rem" }}>
                   <button
                     className="cv-btn cv-btn-secondary"
                     onClick={() => handleSavePrescription(false)}
                     disabled={savingRx || !selectedPatientId}
                   >
+                    {savingRx && <InlineSpinner />}
                     💾 Save Draft
                   </button>
                   <button
                     className="cv-btn cv-btn-primary"
-                    onClick={() => handleSavePrescription(true)}
+                    onClick={() => setSignConfirmTarget({ type: "rx" })}
                     disabled={savingRx || !selectedPatientId}
                   >
+                    {savingRx && <InlineSpinner />}
                     ✍️ Finalize & Sign Prescription (Rx)
                   </button>
                 </div>
@@ -1484,6 +1609,14 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                           </div>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
                             <span className={`cv-badge ${badge.className}`}>{badge.icon} {badge.label}</span>
+                            <button
+                              className="cv-btn cv-btn-xs cv-btn-secondary"
+                              disabled={reviewingId === `conv-${a.id}`}
+                              onClick={() => handleReviewReport(null, a)}
+                            >
+                              {reviewingId === `conv-${a.id}` && <InlineSpinner />}
+                              ✓ {isHindi ? "समीक्षित चिह्नित करें" : "Mark Reviewed"}
+                            </button>
                             <button
                               className="cv-btn cv-btn-xs cv-btn-primary"
                               onClick={() => {
@@ -1544,7 +1677,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                         <h3 style={{ margin: "0 0 8px 0" }}>Patient Profile Overview</h3>
                         <div><b>Name:</b> {patientOverview.full_name}</div>
                         <div><b>Email:</b> {patientOverview.email}</div>
-                        <div><b>Gender:</b> {patientOverview.gender || "N/A"} | <b>Age:</b> {patientOverview.age || "N/A"}</div>
+                        <div><b>Gender:</b> {patientOverview.gender || "Not recorded"} | <b>Age:</b> {patientOverview.age ?? "Profile pending"}</div>
                       </div>
                       <button
                         className="cv-btn cv-btn-sm cv-btn-secondary cv-btn-download"
@@ -1559,6 +1692,57 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                         <b>⚠️ Allergies:</b> {patientOverview.allergies.map((a) => `${a.allergen_or_condition} (${a.severity})`).join("; ")}
                       </div>
                     )}
+                  </div>
+
+                  <div className="cv-card" style={{ padding: "1.2rem" }}>
+                    <h3>Uploaded Diagnostic Documents ({patientDocuments.length})</h3>
+                    {patientDocuments.length ? patientDocuments.map((doc) => (
+                      <div key={doc.id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border-color)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                        <div>
+                          <b>{doc.title}</b> ({doc.document_type}) · {doc.mime_type} · {new Date(doc.created_at).toLocaleDateString()}
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                          <button
+                            type="button"
+                            className="cv-btn cv-btn-xs cv-btn-outline cv-btn-download"
+                            onClick={() => downloadBinary(`/records/documents/${doc.id}/download`, doc.original_filename || `document-${doc.id}.pdf`)}
+                          >
+                            📥 Download Document
+                          </button>
+                          <button
+                            type="button"
+                            className="cv-btn cv-btn-xs cv-btn-ghost cv-btn-download"
+                            onClick={() => downloadBinary(`/records/documents/${doc.id}/summary/pdf`, `diagnostic-summary-${doc.id}.pdf`)}
+                          >
+                            📄 Summary PDF
+                          </button>
+                        </div>
+                      </div>
+                    )) : <p className="cv-subtle">{isHindi ? "मरीज ने अभी कोई दस्तावेज़ अपलोड नहीं किया है।" : "No uploaded diagnostic documents for this patient yet."}</p>}
+                  </div>
+
+                  <div className="cv-card" style={{ padding: "1.2rem" }}>
+                    <h3>AI Triage & Submitted Assessment Reports ({patientReports.length})</h3>
+                    {patientReports.length ? patientReports.map((rep) => (
+                      <div key={rep.report_id || rep.id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border-color)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                        <div>
+                          <b>{rep.title}</b> ({rep.status}) · {rep.urgency_level}
+                        </div>
+                        {rep.status !== "reviewed" ? (
+                          <button
+                            type="button"
+                            className="cv-btn cv-btn-xs cv-btn-primary"
+                            disabled={reviewingId === rep.report_id}
+                            onClick={() => handleReviewReport(rep.report_id)}
+                          >
+                            {reviewingId === rep.report_id && <InlineSpinner />}
+                            ✓ {isHindi ? "समीक्षित चिह्नित करें" : "Mark Reviewed"}
+                          </button>
+                        ) : (
+                          <span className="cv-badge cv-badge-signed-pill">✓ {isHindi ? "समीक्षित" : "Reviewed"}</span>
+                        )}
+                      </div>
+                    )) : <p className="cv-subtle">{isHindi ? "कोई औपचारिक आकलन रिपोर्ट नहीं है।" : "No formal assessment reports recorded for this patient yet."}</p>}
                   </div>
 
                   <div className="cv-card" style={{ padding: "1.2rem" }}>
@@ -1617,6 +1801,50 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
           )}
         </>
       )}
+
+      <Modal
+        isOpen={Boolean(signConfirmTarget)}
+        onClose={() => { if (!savingNote && !savingRx) setSignConfirmTarget(null); }}
+        title={
+          signConfirmTarget?.type === "note"
+            ? (isHindi ? "क्लिनिकल नोट इलेक्ट्रॉनिक हस्ताक्षर पुष्टि" : "Confirm Electronic Signature — Clinical Note")
+            : (isHindi ? "प्रिस्क्रिप्शन (Rx) हस्ताक्षर पुष्टि" : "Confirm Electronic Signature — Prescription (Rx)")
+        }
+        size="small"
+        language={language}
+      >
+        <div className="cv-form">
+          <div className="cv-alert cv-alert-warning" role="note">
+            {isHindi
+              ? "अंतिम रूप देने के बाद यह रिकॉर्ड लॉक हो जाएगा और रोगी के स्वास्थ्य रिकॉर्ड में दिखाई देगा। कृपया सुनिश्चित करें कि आपने सभी खुराक और एलर्जी चेतावनियों की समीक्षा की है।"
+              : "Signing permanently locks this record and releases it to the patient's Health Records. Confirm you have verified all findings, doses, and allergy alerts."}
+          </div>
+          <div className="cv-card-actions">
+            <button
+              type="button"
+              className="cv-button cv-button-quiet"
+              disabled={savingNote || savingRx}
+              onClick={() => setSignConfirmTarget(null)}
+            >
+              {isHindi ? "रद्द करें" : "Cancel"}
+            </button>
+            <button
+              type="button"
+              className="cv-button cv-button-primary"
+              disabled={savingNote || savingRx}
+              onClick={async () => {
+                const target = signConfirmTarget?.type;
+                setSignConfirmTarget(null);
+                if (target === "note") await handleSaveNote(true);
+                else if (target === "rx") await handleSavePrescription(true);
+              }}
+            >
+              {(savingNote || savingRx) && <InlineSpinner />}
+              {isHindi ? "हस्ताक्षर करें और अंतिम रूप दें" : "Confirm & Electronically Sign"}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

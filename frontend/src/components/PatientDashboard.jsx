@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest } from "../services/api";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { formatAppointmentDatePart, formatAppointmentDateTime } from "../services/appointments";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
@@ -185,8 +186,8 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
         apiRequest("/records/insights", token),
         apiRequest("/providers/appointments", token),
         apiRequest("/records/timeline", token),
-        apiRequest("/records/prescriptions?include_drafts=true", token),
-        apiRequest("/records/notes?include_drafts=true", token),
+        apiRequest("/records/prescriptions", token),
+        apiRequest("/records/notes", token),
         apiRequest("/records/documents", token),
         apiRequest("/records/allergies", token),
       ]);
@@ -224,6 +225,9 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
   useEffect(() => {
     loadDashboardData();
   }, [token]);
+
+  const autoRefreshFn = useCallback(() => loadDashboardData(true), [token]);
+  const { lastUpdated } = useAutoRefresh(autoRefreshFn, 30000, Boolean(token));
 
   useEffect(() => {
     if (!showLogModal) return undefined;
@@ -444,7 +448,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               </span>
               <span className="cv-patient-badge">
                 <span>👤</span>
-                <span>{patient?.gender || "Male"}, {patient?.age || 32}y</span>
+                <span>{patient ? `${patient.gender}, ${patient.age}y` : (isHindi ? "प्रोफ़ाइल अपूर्ण" : "Profile setup pending")}</span>
               </span>
               <span className="cv-patient-badge synthetic" title="Synthetic development data">
                 <span>🛡️</span>
@@ -452,7 +456,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               </span>
               <span className="cv-patient-badge">
                 <span>⏱️</span>
-                <span>{isHindi ? "सिंक किया गया" : "Synced"} {formatDate(new Date())}</span>
+                <span>{isHindi ? "अंतिम अपडेट" : "Last updated"} {new Intl.DateTimeFormat(isHindi ? "hi-IN" : "en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(lastUpdated)} IST</span>
               </span>
             </div>
           </div>
@@ -486,6 +490,21 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             </button>
           </div>
         </div>
+
+        {/* Non-blocking onboarding prompt when demographic Health Profile is missing */}
+        {user?.role === "patient" && !patient && !loading && (
+          <div className="cv-alert cv-alert-warning" role="region" aria-label={isHindi ? "प्रोफ़ाइल पूरा करें" : "Complete Health Profile"} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+            <div>
+              <strong>{isHindi ? "अपनी स्वास्थ्य प्रोफ़ाइल पूरी करें:" : "Complete your Health Profile:"}</strong>{" "}
+              {isHindi
+                ? "आयु और लिंग की जानकारी जोड़ने से डॉक्टरों और देखभाल टीम को बेहतर संदर्भ मिलता है।"
+                : "Add your age and gender so clinicians and care coordinators have complete visit context."}
+            </div>
+            <button type="button" className="cv-button cv-button-secondary" onClick={() => onNavigate("Profile")}>
+              {isHindi ? "प्रोफ़ाइल पूरी करें →" : "Complete profile →"}
+            </button>
+          </div>
+        )}
 
         {/* Clinical Status Summary Banner */}
         <div

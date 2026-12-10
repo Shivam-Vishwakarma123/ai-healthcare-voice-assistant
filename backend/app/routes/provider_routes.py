@@ -550,7 +550,7 @@ def update_doctor_verification(
     record_audit(db, request, "doctor.verification.update", actor=user, hospital_id=doctor.hospital_id, resource_type="doctor", resource_id=doctor.id, details={"verification_status": payload.verification_status})
     db.commit()
     db.refresh(doctor)
-    doctor_user = db.scalar(select(User).where(User.doctor_id == doctor.id))
+    doctor_user = db.scalar(select(User).where(User.doctor_id == doctor.id, User.is_active.is_(True)))
     if doctor_user is not None:
         notify_user(
             db,
@@ -558,6 +558,17 @@ def update_doctor_verification(
             "provider.verification.updated",
             hospital_id=doctor.hospital_id,
         )
+    if doctor.hospital_id is not None:
+        hospital_admins = db.scalars(
+            select(User).where(User.hospital_id == doctor.hospital_id, User.role == "hospital_admin", User.is_active.is_(True))
+        ).all()
+        for admin_user in hospital_admins:
+            notify_user(
+                db,
+                admin_user,
+                "provider.verification.updated",
+                hospital_id=doctor.hospital_id,
+            )
     return _doctor_read(doctor, db.get(Hospital, doctor.hospital_id))
 
 
@@ -615,6 +626,15 @@ def update_qualification_verification(
     )
     db.commit()
     db.refresh(qualification)
+    doctor_obj = db.get(Doctor, qualification.doctor_id)
+    doctor_user = db.scalar(select(User).where(User.doctor_id == qualification.doctor_id, User.is_active.is_(True)))
+    if doctor_user is not None:
+        notify_user(
+            db,
+            doctor_user,
+            "provider.verification.updated",
+            hospital_id=doctor_obj.hospital_id if doctor_obj else None,
+        )
     return qualification
 
 
@@ -636,7 +656,16 @@ def provider_review_queue(
         .order_by(Doctor.full_name.asc())
     ).all()
     qualifications = db.execute(
-        select(DoctorQualification.id, DoctorQualification.doctor_id, DoctorQualification.degree, DoctorQualification.institution)
+        select(
+            DoctorQualification.id,
+            DoctorQualification.doctor_id,
+            DoctorQualification.degree,
+            DoctorQualification.institution,
+            Doctor.full_name.label("doctor_name"),
+            Hospital.name.label("hospital_name"),
+        )
+        .join(Doctor, Doctor.id == DoctorQualification.doctor_id)
+        .join(Hospital, Hospital.id == Doctor.hospital_id, isouter=True)
         .where(DoctorQualification.verification_status == "pending")
         .order_by(DoctorQualification.id.asc())
     ).all()
@@ -644,7 +673,14 @@ def provider_review_queue(
         "hospitals": [_hospital_read(hospital).model_dump() for hospital in hospitals],
         "doctors": [_doctor_read(doctor, hospital).model_dump() for doctor, hospital in doctors],
         "qualifications": [
-            {"id": item.id, "doctor_id": item.doctor_id, "degree": item.degree, "institution": item.institution}
+            {
+                "id": item.id,
+                "doctor_id": item.doctor_id,
+                "doctor_name": item.doctor_name,
+                "hospital_name": item.hospital_name,
+                "degree": item.degree,
+                "institution": item.institution,
+            }
             for item in qualifications
         ],
     }
@@ -661,16 +697,44 @@ def _request_fingerprint(operation: str, values: dict) -> str:
 
 
 # Dispatches SMS/email transactional notification to the patient for booking, rescheduling, or cancellation.
-def _notify_appointment_patient(db: Session, appointment: Appointment, event_type: str) -> None:
+def _notify_appointment_patient(
+    db: Session,
+    appointment: Appointment,
+    event_type: str,
+    *,
+    include_staff: bool = False,
+) -> None:
     patient = db.get(User, appointment.patient_user_id)
-    if patient is None:
-        return
-    notify_user(
-        db,
-        patient,
-        event_type,
-        hospital_id=appointment.hospital_id,
-    )
+    if patient is not None:
+        notify_user(
+            db,
+            patient,
+            event_type,
+            hospital_id=appointment.hospital_id,
+        )
+    doctor_user = db.scalar(select(User).where(User.doctor_id == appointment.doctor_id, User.is_active.is_(True)))
+    if doctor_user is not None and doctor_user.id != appointment.patient_user_id:
+        notify_user(
+            db,
+            doctor_user,
+            event_type,
+            hospital_id=appointment.hospital_id,
+        )
+    if include_staff and appointment.hospital_id is not None:
+        staff_users = db.scalars(
+            select(User).where(
+                User.hospital_id == appointment.hospital_id,
+                User.role == "hospital_staff",
+                User.is_active.is_(True),
+            )
+        ).all()
+        for staff_user in staff_users:
+            notify_user(
+                db,
+                staff_user,
+                event_type,
+                hospital_id=appointment.hospital_id,
+            )
 
 
 # Enforces idempotency replay semantics when identical command parameters and idempotency key are supplied.
@@ -1006,7 +1070,7 @@ def create_appointment(
         db.commit()
         db.refresh(appointment)
         logger.info("Appointment booking completed.")
-        _notify_appointment_patient(db, appointment, "appointment.booked")
+        _notify_appointment_patient(db, appointment, "appointment.booked", include_staff=True)
     except IntegrityError as exc:
         db.rollback()
         logger.warning("Appointment booking conflicted with an existing command or slot.")

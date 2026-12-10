@@ -51,7 +51,7 @@ class UserAdminUpdate(BaseModel):
 class AccountCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     email: str
-    role: str = Field(pattern="^(doctor|hospital_admin)$")
+    role: str = Field(pattern="^(doctor|hospital_staff|hospital_admin)$")
     hospital_id: int = Field(gt=0)
     doctor_id: int | None = Field(default=None, gt=0)
     password: str = Field(min_length=12, max_length=128)
@@ -80,7 +80,7 @@ class AccountCreate(BaseModel):
     @model_validator(mode="after")
     def validate_doctor_link(self):
         if (self.role == "doctor") != (self.doctor_id is not None):
-            raise ValueError("Doctor accounts must link a doctor profile; hospital administrator accounts must not.")
+            raise ValueError("Doctor accounts must link a doctor profile; hospital staff and administrator accounts must not.")
         return self
 
 
@@ -132,10 +132,10 @@ def create_managed_account(
     user: User = Depends(get_current_user),
 ):
     hospital_id = _admin_hospital(user)
-    if user.role == "platform_admin" and payload.role != "hospital_admin":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Platform administrators may only provision hospital administrator accounts.")
-    if user.role == "hospital_admin" and payload.role != "doctor":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Hospital administrators may only create doctor accounts.")
+    if user.role == "platform_admin" and payload.role not in {"hospital_admin", "hospital_staff", "doctor"}:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Platform administrators may only provision hospital admin, hospital staff, or doctor accounts.")
+    if user.role == "hospital_admin" and payload.role not in {"doctor", "hospital_staff"}:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Hospital administrators may only create doctor or hospital staff accounts.")
     hospital = db.get(Hospital, payload.hospital_id)
     if hospital is None or (hospital_id is not None and hospital.id != hospital_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Hospital not found in your administrative scope.")
@@ -148,6 +148,9 @@ def create_managed_account(
             or not doctor.is_active
         ):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Active clinician profile not found at this hospital.")
+        existing_doctor_user = db.scalar(select(User.id).where(User.doctor_id == doctor.id))
+        if existing_doctor_user is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This clinician profile is already linked to another login account.")
     normalized_email = str(payload.email).lower()
     if db.scalar(select(User.id).where(User.email == normalized_email)) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with that email already exists.")
@@ -545,6 +548,10 @@ def list_admin_audit_logs(
 def list_admin_notification_deliveries(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    event_type: str | None = Query(default=None, max_length=80),
+    delivery_status: str | None = Query(default=None, alias="status", max_length=20),
+    since: datetime | None = Query(default=None),
+    until: datetime | None = Query(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -552,6 +559,14 @@ def list_admin_notification_deliveries(
     query = select(NotificationDelivery)
     if hospital_id is not None:
         query = query.where(NotificationDelivery.hospital_id == hospital_id)
+    if event_type:
+        query = query.where(NotificationDelivery.event_type == event_type.strip())
+    if delivery_status:
+        query = query.where(NotificationDelivery.status == delivery_status.strip())
+    if since is not None:
+        query = query.where(NotificationDelivery.created_at >= since)
+    if until is not None:
+        query = query.where(NotificationDelivery.created_at <= until)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     deliveries = db.scalars(
         query.order_by(NotificationDelivery.created_at.desc(), NotificationDelivery.id.desc())
@@ -563,10 +578,12 @@ def list_admin_notification_deliveries(
             {
                 "id": item.id,
                 "user_id": item.user_id,
+                "hospital_id": item.hospital_id,
                 "channel": item.channel,
                 "event_type": item.event_type,
                 "status": item.status,
                 "failure_code": item.failure_code,
+                "is_read": bool(getattr(item, "is_read", False)),
                 "created_at": item.created_at,
             }
             for item in deliveries

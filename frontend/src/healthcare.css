@@ -6590,6 +6590,390 @@ body.cv-menu-open {
   cursor: not-allowed;
 }
 
+/* =========================================================================
+   Phase 2-4: Notification Badges, Stepper, Day Pills, Allergy & Explorer UI
+   ========================================================================= */
+
+:is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--cv-accent);
+  outline-offset: 2px;
+}
+
+.cv-nav-badge {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--cv-green);
+  color: var(--cv-accent-fg);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.cv-bell-btn {
+  position: relative;
+  min-width: 42px;
+  min-height: 40px;
+  padding: 6px 11px;
+  font-size: 15px;
+}
+
+.cv-bell-btn.active {
+  border-color: var(--cv-accent);
+  background: var(--cv-surface-tint);
+}
+
+.cv-bell-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--cv-red);
+  color: var(--cv-danger-fg);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.cv-title-actions-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.cv-sync-meta {
+  font-size: 12px;
+  color: var(--cv-text-muted);
+  font-weight: 500;
+}
+
+.cv-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.cv-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  height: auto;
+  padding: 6px 14px;
+  border: 1px solid var(--cv-border-control);
+  border-radius: 999px;
+  background: var(--cv-surface);
+  color: var(--cv-text-body);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: normal;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cv-filter-chip:hover {
+  border-color: var(--cv-accent);
+  background: var(--cv-surface-soft);
+}
+
+.cv-filter-chip.active {
+  border-color: var(--cv-green);
+  background: var(--cv-green);
+  color: var(--cv-accent-fg);
+}
+
+.cv-notification-row.unread {
+  border-color: var(--cv-accent);
+  background: var(--cv-surface-tint);
+}
+
+.cv-notification-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.cv-notification-meta-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.cv-lifecycle-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--cv-surface-soft);
+  border: 1px solid var(--cv-border-soft);
+}
+
+.cv-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cv-text-muted);
+}
+
+.cv-step-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 800;
+  background: var(--cv-surface-muted);
+  color: var(--cv-text-muted);
+}
+
+.cv-step.done {
+  color: var(--cv-accent-strong);
+}
+
+.cv-step.done .cv-step-dot {
+  background: var(--cv-green);
+  color: var(--cv-accent-fg);
+}
+
+.cv-step.current {
+  color: var(--cv-text-primary);
+  font-weight: 700;
+}
+
+.cv-step.current .cv-step-dot {
+  border: 1.5px solid var(--cv-accent);
+  color: var(--cv-accent);
+  background: var(--cv-surface);
+}
+
+.cv-step.cancelled {
+  color: var(--cv-danger-text);
+}
+
+.cv-step.cancelled .cv-step-dot {
+  background: var(--cv-red);
+  color: var(--cv-danger-fg);
+}
+
+.cv-schedule-days-group {
+  display: grid;
+  gap: 8px;
+}
+
+.cv-field-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cv-text-secondary);
+}
+
+.cv-day-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cv-day-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 40px;
+  height: auto;
+  padding: 6px 12px;
+  border: 1px solid var(--cv-border-control);
+  border-radius: 10px;
+  background: var(--cv-surface);
+  color: var(--cv-text-body);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cv-day-pill.active {
+  border-color: var(--cv-green);
+  background: var(--cv-green);
+  color: var(--cv-accent-fg);
+}
+
+.cv-guided-step-card {
+  border: 2px solid var(--cv-accent);
+  background: var(--cv-surface-tint);
+}
+
+.cv-review-card-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--cv-border-soft);
+  border-radius: 12px;
+  background: var(--cv-surface-soft);
+}
+
+.cv-review-main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.cv-review-details {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--cv-text-muted);
+}
+
+.cv-review-details summary {
+  cursor: pointer;
+  color: var(--cv-accent-strong);
+  font-weight: 600;
+}
+
+.cv-dialog-summary-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--cv-surface-soft);
+  border: 1px solid var(--cv-border-soft);
+}
+
+.cv-dialog-summary-box > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.cv-sticky-allergy-banner {
+  position: sticky;
+  top: 70px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--cv-danger-border);
+  background: var(--cv-danger-surface);
+  color: var(--cv-danger-text);
+  font-size: 13.5px;
+  box-shadow: 0 4px 14px var(--cv-shadow-color);
+}
+
+.cv-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cv-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  height: auto;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cv-border-control);
+  background: var(--cv-surface);
+  color: var(--cv-text-body);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cv-preset-chip.active {
+  border-color: var(--cv-green);
+  background: var(--cv-green);
+  color: var(--cv-accent-fg);
+}
+
+.cv-quick-chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px 4px;
+  border-top: 1px solid var(--cv-border-soft);
+}
+
+.cv-assistant-message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.cv-admin-explorer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+}
+
+.cv-admin-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.cv-admin-summary-strip > div {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cv-border-soft);
+  background: var(--cv-surface-soft);
+  display: grid;
+  gap: 4px;
+}
+
+.cv-admin-summary-strip span {
+  font-size: 11px;
+  color: var(--cv-text-muted);
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.cv-admin-summary-strip strong {
+  font-size: 15px;
+  color: var(--cv-text-primary);
+}
+
+@media (max-width: 639px) {
+  .cv-topbar-actions .cv-session-status {
+    display: none;
+  }
+  .cv-notification-meta-actions {
+    justify-content: flex-start;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cv-top-progress-bar,
   .cv-skeleton,

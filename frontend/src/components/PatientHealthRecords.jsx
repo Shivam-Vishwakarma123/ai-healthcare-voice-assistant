@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { apiRequest } from "../services/api";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
 import Modal from "./Modal";
@@ -98,6 +99,8 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
     loadAllRecords();
   }, [token]);
 
+  useAutoRefresh(() => loadAllRecords(), 30000, Boolean(token));
+
   // Fetches timeline events, clinical notes, prescriptions, lab reports, allergies, and billing invoices.
   async function loadAllRecords() {
     if (!token) return;
@@ -107,8 +110,8 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
       const [tlData, repData, rxData, noteData, docData, algData, ovData, convData, invData] = await Promise.all([
         apiRequest("/records/timeline", token).catch(() => ({ events: [] })),
         apiRequest("/records/reports", token).catch(() => []),
-        apiRequest("/records/prescriptions?include_drafts=true", token).catch(() => []),
-        apiRequest("/records/notes?include_drafts=true", token).catch(() => []),
+        apiRequest("/records/prescriptions", token).catch(() => []),
+        apiRequest("/records/notes", token).catch(() => []),
         apiRequest("/records/documents", token).catch(() => []),
         apiRequest("/records/allergies", token).catch(() => []),
         apiRequest("/records/overview", token).catch(() => null),

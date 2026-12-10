@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest, formatMoney } from "../services/api";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import Modal from "./Modal";
 import InvoiceReceiptModal from "./InvoiceReceiptModal";
 import { useToast } from "./ToastProvider";
@@ -50,15 +51,16 @@ export default function Billing({ token, user, language = "en", target, onTarget
   const handledTargetRef = useRef(null);
   const paymentActionBusyRef = useRef(false);
   const [selectedReceipt, setSelectedReceipt] = useState(null);
+  const [refundTarget, setRefundTarget] = useState(null);
+  const [refundReason, setRefundReason] = useState("");
   const [invoiceForm, setInvoiceForm] = useState({ patient_user_id: "", appointment_id: "", description: "", amount: "" });
   const hi = language === "hi";
   const toast = useToast();
   const isStaff = ["hospital_staff", "hospital_admin", "platform_admin"].includes(user?.role);
 
   // Fetches invoices, gateway configuration, transaction logs, refunds, and billable encounters.
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
-    setLoaded(false);
     try {
       const [rows, config, paymentRows, refundRows, appointmentRows] = await Promise.all([
         apiRequest("/billing/invoices", token),
@@ -79,7 +81,7 @@ export default function Billing({ token, user, language = "en", target, onTarget
     } finally {
       setLoading(false);
     }
-  }
+  }, [token, isStaff]);
 
   useEffect(() => {
     load().catch(() =>
@@ -95,7 +97,13 @@ export default function Billing({ token, user, language = "en", target, onTarget
         },
       ),
     );
-  }, [token]);
+  }, [load]);
+
+  const { lastUpdated, refreshing, triggerRefresh } = useAutoRefresh(
+    () => load().catch(() => {}),
+    30000,
+    Boolean(token),
+  );
 
   // Creates a clinical service invoice linked to a patient account and optional appointment.
   async function createInvoice(event) {
@@ -270,21 +278,29 @@ export default function Billing({ token, user, language = "en", target, onTarget
     }
   }
 
-  // Dispatches an administrative refund request to payment service with unique idempotency key.
-  async function requestRefund(payment) {
-    const reason = window.prompt("Record the administrator-approved refund reason:");
-    if (!reason || reason.trim().length < 3) return;
+  // Opens accessible refund confirmation modal for approved facility administrators.
+  function requestRefund(payment) {
+    setRefundTarget(payment);
+    setRefundReason("");
+  }
+
+  async function submitRefundRequest(event) {
+    event.preventDefault();
+    const payment = refundTarget;
+    if (!payment || refundReason.trim().length < 3) return;
     setBusyId(`refund-${payment.id}`);
     try {
       const key = globalThis.crypto?.randomUUID?.() || `refund-${payment.id}-${Date.now()}`;
       await apiRequest("/billing/refunds", token, {
         method: "POST",
         headers: { "Idempotency-Key": key },
-        body: JSON.stringify({ payment_id: payment.id, amount_minor: payment.amount_minor, reason: reason.trim() }),
+        body: JSON.stringify({ payment_id: payment.id, amount_minor: payment.amount_minor, reason: refundReason.trim() }),
       });
       toast("Refund request submitted. Its status remains pending until Razorpay confirms it.", "info");
+      setRefundTarget(null);
+      setRefundReason("");
       await load();
-    } catch (reason) {
+    } catch {
       toast("Refund request could not be submitted. Please try again.", "error");
     } finally {
       setBusyId(null);
@@ -330,7 +346,16 @@ export default function Billing({ token, user, language = "en", target, onTarget
           <button className="primary" type="submit" disabled={creatingInvoice}>{creatingInvoice && <InlineSpinner />}{creatingInvoice ? (hi ? "बन रहा है…" : "Creating…") : (hi ? "इनवॉइस बनाएँ" : "Create invoice")}</button>
       </form>}
       <section className="card">
-          <div className="card-head"><div><span className="eyebrow">{hi ? "भुगतान इतिहास" : "PAYMENT HISTORY"}</span><h3>{hi ? "इनवॉइस" : "Invoices"}</h3></div><button type="button" className="primary" onClick={() => load().catch(() => toast(hi ? "बिलिंग जानकारी लोड नहीं हो सकी। फिर से प्रयास करें।" : "Billing information could not be loaded. Please try again.", "error"))} disabled={loading}>{loading && <InlineSpinner />}{hi ? "रीफ़्रेश करें" : "Refresh"}</button>{loaded && (paymentMode === "demo" ? <span className="pill muted-pill">{hi ? "केवल डेमो चेकआउट" : "Demo checkout only"}</span> : providerCheckoutEnabled ? <span className="pill">{providerTestMode ? (hi ? "Razorpay टेस्ट मोड तैयार" : "Razorpay Test Mode ready") : (hi ? "गेटवे चेकआउट तैयार" : "Gateway checkout ready")}</span> : <span className="pill muted-pill">{hi ? "भुगतान गेटवे सेटअप आवश्यक" : "Gateway setup required"}</span>)}</div>
+          <div className="card-head">
+            <div><span className="eyebrow">{hi ? "भुगतान इतिहास" : "PAYMENT HISTORY"}</span><h3>{hi ? "इनवॉइस" : "Invoices"}</h3></div>
+            <div className="cv-title-actions-group">
+              <span className="cv-sync-meta">
+                {hi ? "अंतिम अपडेट" : "Last updated"} {new Intl.DateTimeFormat(hi ? "hi-IN" : "en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(lastUpdated)} IST
+              </span>
+              <button type="button" className="primary" onClick={() => triggerRefresh().catch(() => toast(hi ? "बिलिंग जानकारी लोड नहीं हो सकी। फिर से प्रयास करें।" : "Billing information could not be loaded. Please try again.", "error"))} disabled={loading || refreshing}>{(loading || refreshing) && <InlineSpinner />}{hi ? "रीफ़्रेश करें" : "Refresh"}</button>
+            </div>
+            {loaded && (paymentMode === "demo" ? <span className="pill muted-pill">{hi ? "केवल डेमो चेकआउट" : "Demo checkout only"}</span> : providerCheckoutEnabled ? <span className="pill">{providerTestMode ? (hi ? "Razorpay टेस्ट मोड तैयार" : "Razorpay Test Mode ready") : (hi ? "गेटवे चेकआउट तैयार" : "Gateway checkout ready")}</span> : <span className="pill muted-pill">{hi ? "भुगतान गेटवे सेटअप आवश्यक" : "Gateway setup required"}</span>)}
+          </div>
           {loaded && paymentMode === "demo" && <div className="gateway-note" role="note">{hi ? "डेमो मोड कार्ड भुगतान नहीं खोलता। Razorpay का टेस्ट चेकआउट उपयोग करने के लिए सर्वर पर PAYMENT_MODE=test और केवल Razorpay Test Mode की कुंजियाँ सेट करें।" : "Demo mode does not open hosted checkout. To use Razorpay Test Mode checkout, set PAYMENT_MODE=test and configure only Razorpay Test Mode keys on the server."}</div>}
           {loaded && paymentMode !== "demo" && providerCheckoutEnabled && <p className="muted">{providerTestMode ? (hi ? "यह Razorpay Test Mode है। कार्ड और UPI सहित उपलब्ध भुगतान विकल्प टेस्ट खाते की Checkout सेटिंग पर निर्भर करते हैं। कोई वास्तविक राशि नहीं ली जाती।" : "Razorpay Test Mode is active. Available methods, including UPI and Cards, depend on the Test Mode account's Checkout configuration. No real payment is charged.") : (hi ? "भुगतान Razorpay के सुरक्षित होस्टेड चेकआउट में होंगे। उपलब्ध तरीके Razorpay खाते की चेकआउट सेटिंग पर निर्भर करते हैं; कार्ड या बैंक विवरण CareVoice में सेव नहीं होते।" : "Payment opens Razorpay's secure hosted checkout. Available methods follow the Razorpay account's Checkout configuration; CareVoice does not store card or bank details.")}</p>}
           {loaded && paymentMode !== "demo" && !providerCheckoutEnabled && <p className="muted">{hi ? "Razorpay चेकआउट कॉन्फ़िगर नहीं है। सर्वर की .env फ़ाइल में Test Mode की RAZORPAY_KEY_ID और RAZORPAY_KEY_SECRET सेट करें।" : "Razorpay checkout is not configured. Set Test Mode RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in the server .env file."}</p>}
@@ -394,6 +419,11 @@ export default function Billing({ token, user, language = "en", target, onTarget
                 {hi ? "रसीद देखें" : "View receipt"}
               </button>
             )}
+            {payment.status === "paid" && payment.appointment_status === "cancelled" && (
+              <span className="pill muted-pill">
+                {hi ? "रद्द विज़िट — एडमिन रिफंड समीक्षा योग्य" : "Cancelled Visit · Eligible for Admin Refund Review"}
+              </span>
+            )}
             {!["hospital_staff", "doctor", "patient"].includes(user?.role) && payment.status === "paid" && (!payment.appointment_id || payment.appointment_status === "cancelled") && (
               <button
                 className="cv-button cv-button-primary"
@@ -406,7 +436,16 @@ export default function Billing({ token, user, language = "en", target, onTarget
             )}
           </div>
         </article>)}</div> : <p className="muted">{loading ? "Loading payment history…" : "No payment attempts recorded yet."}</p>}
-        {refunds.map((refund) => <p className="muted" key={refund.id}>Refund {refund.provider_refund_id || `#${refund.id}`} · {formatMoney(refund.amount_minor, refund.currency)} · {refund.status}</p>)}
+        {refunds.length > 0 && (
+          <div style={{ marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--cv-border-soft)" }}>
+            <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.95rem" }}>{hi ? "रिफंड समीक्षा एवं स्थिति" : "Refund Reviews & Status"}</h4>
+            {refunds.map((refund) => (
+              <p className="muted" key={refund.id}>
+                Refund {refund.provider_refund_id || `#${refund.id}`} · {formatMoney(refund.amount_minor, refund.currency)} · Status: <b>{refund.status}</b> {refund.reason ? `(${refund.reason})` : ""}
+              </p>
+            ))}
+          </div>
+        )}
       </section>
 
       <InvoiceReceiptModal
@@ -466,6 +505,41 @@ export default function Billing({ token, user, language = "en", target, onTarget
             </div>
           </div>
         )}
+      </Modal>
+      <Modal
+        isOpen={Boolean(refundTarget)}
+        onClose={() => { if (!busyId) { setRefundTarget(null); setRefundReason(""); } }}
+        title={hi ? "अनुमोदित रिफंड अनुरोध" : "Request Approved Refund"}
+        size="small"
+        language={language}
+      >
+        <form className="cv-form" onSubmit={submitRefundRequest}>
+          <p className="cv-subtle">
+            {refundTarget
+              ? `${refundTarget.invoice_number} · ${formatMoney(refundTarget.amount_minor, refundTarget.currency)}`
+              : ""}
+          </p>
+          <label>
+            {hi ? "रिफंड का कारण (न्यूनतम 3 अक्षर)" : "Administrator-approved refund reason (min 3 chars)"}
+            <input
+              required
+              minLength={3}
+              maxLength={300}
+              value={refundReason}
+              onChange={(e) => setRefundReason(e.target.value)}
+              placeholder={hi ? "उदा., डुप्लिकेट शुल्क / रद्द विज़िट" : "e.g., Cancelled visit / billing adjustment"}
+            />
+          </label>
+          <div className="cv-card-actions">
+            <button type="button" className="cv-button cv-button-quiet" disabled={Boolean(busyId)} onClick={() => setRefundTarget(null)}>
+              {hi ? "रद्द करें" : "Cancel"}
+            </button>
+            <button type="submit" className="cv-button cv-button-primary" disabled={Boolean(busyId) || refundReason.trim().length < 3}>
+              {busyId && <InlineSpinner />}
+              {hi ? "रिफंड अनुरोध भेजें" : "Submit Refund Request"}
+            </button>
+          </div>
+        </form>
       </Modal>
     </>
   );
