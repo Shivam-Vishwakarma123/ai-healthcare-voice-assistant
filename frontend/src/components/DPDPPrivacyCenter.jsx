@@ -1,11 +1,14 @@
 import { useState, useEffect } from "react";
 import { apiRequest } from "../services/api";
 import { ScreenTitle } from "./PortalScreens";
+import { useToast } from "./ToastProvider";
+import { InlineSpinner, TopProgressBar } from "./Loaders";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 // Manages DPDP Act 2023 consent directives, 48-hour PIN-protected share links, FHIR exports, and data erasure.
 export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) {
+  const toast = useToast();
   const isHindi = language === "hi";
 
   // Consent Directive State
@@ -64,9 +67,13 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
           consent_anonymized_research: consentResearch,
         }),
       });
-      setConsentNotice(res.message || (isHindi ? "सहमति निर्देश सफलतापूर्वक सहेजे गए।" : "Consent directives updated under DPDP Act 2023."));
+      const msg = res.message || (isHindi ? "सहमति निर्देश सफलतापूर्वक सहेजे गए।" : "Consent directives updated under DPDP Act 2023.");
+      setConsentNotice(msg);
+      toast(msg, "success", { language });
     } catch (err) {
-      setConsentNotice(isHindi ? "सहमति सहेजने में त्रुटि।" : `Failed to update consent: ${err.message}`);
+      const msg = isHindi ? "सहमति सहेजने में त्रुटि।" : `Failed to update consent: ${err.message}`;
+      setConsentNotice(msg);
+      toast(msg, "error", { language });
     } finally {
       setSavingConsent(false);
     }
@@ -89,13 +96,15 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
         method: "DELETE",
       });
       setErasureScheduled(true);
-      setErasureNotice(
-        res.message || (isHindi
-          ? "DPDP अधिनियम 2023 के तहत सभी परामर्श वार्तालापों को 48 घंटे की सुरक्षा अवधि के बाद मिटाने के लिए निर्धारित किया गया है।"
-          : "All consultation conversations scheduled for permanent erasure under DPDP Act 2023 with a 48-hour cooling-off safety period.")
-      );
+      const msg = res.message || (isHindi
+        ? "DPDP अधिनियम 2023 के तहत सभी परामर्श वार्तालापों को 48 घंटे की सुरक्षा अवधि के बाद मिटाने के लिए निर्धारित किया गया है।"
+        : "All consultation conversations scheduled for permanent erasure under DPDP Act 2023 with a 48-hour cooling-off safety period.");
+      setErasureNotice(msg);
+      toast(msg, "warning", { language });
     } catch (err) {
-      setErasureNotice(isHindi ? `मिटाने का अनुरोध विफल: ${err.message}` : `Erasure request failed: ${err.message}`);
+      const msg = isHindi ? `मिटाने का अनुरोध विफल: ${err.message}` : `Erasure request failed: ${err.message}`;
+      setErasureNotice(msg);
+      toast(msg, "error", { language });
     } finally {
       setProcessingErasure(false);
     }
@@ -124,8 +133,11 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
       setGeneratedShare(res);
       setVerifyToken(res.share_token);
       setVerifyPin(sharePin);
+      toast(isHindi ? "48-घंटे का सुरक्षित शेयर लिंक तैयार है।" : "48-hour PIN-protected share link created.", "success", { language });
     } catch (err) {
-      setShareError(err.message || (isHindi ? "शेयर लिंक नहीं बनाया जा सका।" : "Could not generate share link."));
+      const msg = err.message || (isHindi ? "शेयर लिंक नहीं बनाया जा सका।" : "Could not generate share link.");
+      setShareError(msg);
+      toast(msg, "error", { language });
     } finally {
       setGeneratingShare(false);
     }
@@ -206,8 +218,9 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
       a.click();
       a.remove();
       window.URL.revokeObjectURL(objUrl);
+      toast(isHindi ? "HL7 FHIR R4 बंडल डाउनलोड हुआ।" : "HL7 FHIR R4 bundle exported.", "success", { language });
     } catch (err) {
-      alert(`FHIR Export error: ${err.message}`);
+      toast(err?.message || (isHindi ? "FHIR निर्यात विफल रहा।" : "FHIR export failed."), "error", { language });
     } finally {
       setExportingFHIR(false);
     }
@@ -215,6 +228,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
 
   return (
     <div className="cv-privacy-center">
+      <TopProgressBar active={savingConsent || processingErasure || generatingShare || verifying || loadingGuide || exportingFHIR} label={isHindi ? "गोपनीयता अनुरोध संसाधित हो रहा है…" : "Processing privacy action…"} />
       <ScreenTitle
         eyebrow={isHindi ? "डिजिटल व्यक्तिगत डेटा संरक्षण अधिनियम (डीपीडीपी अधिनियम 2023)" : "DIGITAL PERSONAL DATA PROTECTION (DPDP ACT 2023)"}
         title={isHindi ? "DPDP गोपनीयता व सहमति केंद्र" : "DPDP Privacy & Consent Center"}
@@ -366,7 +380,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
         </p>
 
         <div style={{ display: "flex", gap: "12px", alignItems: "flex-end", flexWrap: "wrap", margin: "16px 0" }}>
-          <div style={{ minWidth: "160px" }}>
+          <div style={{ flex: "1 1 160px", minWidth: "min(100%, 160px)" }}>
             <label className="cv-label">{isHindi ? "4-8 अंकों का पिन *" : "Numeric PIN (4-8 digits) *"}</label>
             <input
               type="text"
@@ -416,7 +430,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
             <input
               type="text"
               className="cv-input"
-              style={{ flex: "2", minWidth: "220px" }}
+              style={{ flex: "2 1 200px", minWidth: "min(100%, 200px)" }}
             placeholder={isHindi ? "शेयर टोकन यहाँ चिपकाएँ" : "Paste Share Token"}
               value={verifyToken}
               onChange={(e) => setVerifyToken(e.target.value)}
@@ -424,7 +438,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
             <input
               type="password"
               className="cv-input"
-              style={{ flex: "1", minWidth: "100px" }}
+              style={{ flex: "1 1 100px", minWidth: "min(100%, 100px)" }}
               placeholder={isHindi ? "पिन दर्ज करें" : "Enter PIN"}
               value={verifyPin}
               onChange={(e) => setVerifyPin(e.target.value)}
@@ -506,7 +520,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
 
         {patientGuide && (
           <div className="cv-guide-card" style={{ padding: "16px", background: "var(--cv-surface-soft)", borderRadius: "8px", marginTop: "12px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
               <h3 style={{ margin: 0 }}>{patientGuide.title}</h3>
               <span className="cv-badge cv-badge-routine">{patientGuide.language === "hi" ? "हिन्दी" : "English"}</span>
             </div>

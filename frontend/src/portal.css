@@ -106,7 +106,8 @@
 }
 
 .chat-message {
-  max-width: 88%;
+  max-width: min(88%, 100%);
+  min-width: 0;
   padding: 13px 15px;
   border-radius: 13px;
   background: var(--cv-surface-tint);
@@ -247,11 +248,17 @@
 
 .invoice-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) auto auto auto;
+  grid-template-columns: minmax(min(100%, 140px), 1fr) auto auto auto;
   align-items: center;
   gap: 16px;
   border-top: 1px solid var(--cv-border);
   padding: 17px 0;
+  min-width: 0;
+}
+
+.invoice-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .invoice-row .cv-card-actions {

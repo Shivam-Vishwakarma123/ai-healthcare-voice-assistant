@@ -3,11 +3,14 @@ import { apiRequest } from "../services/api";
 import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
 import { AmbientScribe } from "./AmbientScribe";
+import { useToast } from "./ToastProvider";
+import { PageLoader, SkeletonLoader, TopProgressBar } from "./Loaders";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 // Clinician workstation managing assigned patients, ambient encounters, clinical notes, prescriptions, and protocol evaluations.
 export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
+  const toast = useToast();
   const isHindi = language === "hi";
   const [activeTab, setActiveTab] = useState("overview");
   const [loading, setLoading] = useState(true);
@@ -121,7 +124,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
       setNoteForm((prev) => ({ ...prev, patient_user_id: patientId }));
       setRxForm((prev) => ({ ...prev, patient_user_id: patientId }));
     } catch (err) {
-      alert(`Could not load patient details: ${err.message}`);
+      toast(`Could not load patient details: ${err.message}`, "error", { language });
     } finally {
       setOverviewLoading(false);
     }
@@ -130,7 +133,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
   // Requests AI synthesis of a preliminary SOAP clinical encounter note for clinician review.
   async function handleAIDraftNote() {
     if (!selectedPatientId) {
-      alert("Please select a patient first.");
+      toast("Please select a patient first.", "warning", { language });
       return;
     }
     setSavingNote(true);
@@ -154,9 +157,11 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
         follow_up_instructions: draft.follow_up_instructions || "",
         is_ai_draft: true,
       });
-      setNotice("✨ AI draft note generated from encounter context. Please review and verify all details before saving.");
+      const msg = "✨ AI draft note generated from encounter context. Please review and verify all details before saving.";
+      setNotice(msg);
+      toast(msg, "info", { language });
     } catch (err) {
-      alert(`AI Draft failed: ${err.message}`);
+      toast(`AI Draft failed: ${err.message}`, "error", { language });
     } finally {
       setSavingNote(false);
     }
@@ -186,13 +191,17 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
 
       if (finalize) {
         await apiRequest(`/records/notes/${created.id}/finalize`, token, { method: "POST" });
-        setNotice("✅ Clinical note finalized and electronically signed.");
+        const msg = "✅ Clinical note finalized and electronically signed.";
+        setNotice(msg);
+        toast(msg, "success", { language });
       } else {
-        setNotice("💾 Clinical note saved as draft.");
+        const msg = "💾 Clinical note saved as draft.";
+        setNotice(msg);
+        toast(msg, "success", { language });
       }
       loadPatientDetails(selectedPatientId);
     } catch (err) {
-      alert(`Failed to save note: ${err.message}`);
+      toast(`Failed to save note: ${err.message}`, "error", { language });
     } finally {
       setSavingNote(false);
     }
@@ -201,7 +210,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
   // Generates draft prescription recommendations with automated allergy cross-reactivity checks.
   async function handleAIDraftPrescription() {
     if (!selectedPatientId) {
-      alert("Please select a patient first.");
+      toast("Please select a patient first.", "warning", { language });
       return;
     }
     setSavingRx(true);
@@ -221,11 +230,13 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
         items: draft.items || prev.items,
       }));
       if (draft.allergy_warnings?.length > 0) {
-        alert(`⚠️ ALLERGY WARNING: ${draft.allergy_warnings.join("\n")}`);
+        toast(`⚠️ ALLERGY WARNING: ${draft.allergy_warnings.join(" · ")}`, "warning", { language });
+      } else {
+        toast("✨ AI prescription draft generated. Review medicine doses and allergy warnings.", "info", { language });
       }
       setNotice("✨ AI prescription draft generated. Review medicine doses and allergy warnings.");
     } catch (err) {
-      alert(`AI Draft failed: ${err.message}`);
+      toast(`AI Draft failed: ${err.message}`, "error", { language });
     } finally {
       setSavingRx(false);
     }
@@ -271,12 +282,12 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
   // Validates proposed medications against patient allergies, contraindications, and drug interactions.
   async function handleValidatePrescription() {
     if (!selectedPatientId) {
-      alert("Please select a patient first.");
+      toast("Please select a patient first.", "warning", { language });
       return;
     }
     const medNames = rxForm.items.map((it) => it.medication_name.trim()).filter(Boolean);
     if (medNames.length === 0) {
-      alert("Please enter at least one medication name.");
+      toast("Please enter at least one medication name.", "warning", { language });
       return;
     }
     setValidatingRx(true);
@@ -293,10 +304,12 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
       });
       setRxValidation(res);
       if (res.hard_blocks?.length > 0) {
-        alert(`🚨 HARD CONTRAINDICATION DETECTED:\n${res.hard_blocks.join("\n")}`);
+        toast(`🚨 HARD CONTRAINDICATION DETECTED: ${res.hard_blocks.join(" · ")}`, "error", { language });
+      } else {
+        toast("Safety validation completed.", "success", { language });
       }
     } catch (err) {
-      alert(`Safety validation failed: ${err.message}`);
+      toast(`Safety validation failed: ${err.message}`, "error", { language });
     } finally {
       setValidatingRx(false);
     }
@@ -331,7 +344,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
       });
       setVitalsEvalResult(res);
     } catch (err) {
-      alert(`Protocol evaluation failed: ${err.message}`);
+      toast(`Protocol evaluation failed: ${err.message}`, "error", { language });
     } finally {
       setEvaluatingVitals(false);
     }
@@ -345,7 +358,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
     try {
       const validItems = rxForm.items.filter((it) => it.medication_name.trim());
       if (validItems.length === 0) {
-        alert("Please add at least one medication.");
+        toast("Please add at least one medication.", "warning", { language });
         setSavingRx(false);
         return;
       }
@@ -362,13 +375,17 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
 
       if (finalize) {
         await apiRequest(`/records/prescriptions/${created.id}/finalize`, token, { method: "POST" });
-        setNotice(`✅ Prescription ${created.prescription_number} finalized and signed.`);
+        const msg = `✅ Prescription ${created.prescription_number} finalized and signed.`;
+        setNotice(msg);
+        toast(msg, "success", { language });
       } else {
-        setNotice(`💾 Prescription draft ${created.prescription_number} saved.`);
+        const msg = `💾 Prescription draft ${created.prescription_number} saved.`;
+        setNotice(msg);
+        toast(msg, "success", { language });
       }
       loadPatientDetails(selectedPatientId);
     } catch (err) {
-      alert(`Failed to save prescription: ${err.message}`);
+      toast(`Failed to save prescription: ${err.message}`, "error", { language });
     } finally {
       setSavingRx(false);
     }
@@ -378,10 +395,12 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
   async function handleReviewReport(reportId) {
     try {
       await apiRequest(`/records/reports/${reportId}/review`, token, { method: "POST" });
-      setNotice("✅ AI Assessment marked as reviewed by attending doctor.");
+      const msg = "✅ AI Assessment marked as reviewed by attending doctor.";
+      setNotice(msg);
+      toast(msg, "success", { language });
       loadWorkspace();
     } catch (err) {
-      alert(`Review failed: ${err.message}`);
+      toast(`Review failed: ${err.message}`, "error", { language });
     }
   }
 
@@ -401,13 +420,15 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(objUrl);
+      toast("Document downloaded.", "success", { language });
     } catch (err) {
-      alert(`Download failed: ${err.message}`);
+      toast(`Download failed: ${err.message}`, "error", { language });
     }
   }
 
   return (
     <div className="doctor-workspace-container">
+      <TopProgressBar active={loading || overviewLoading || savingNote || savingRx || validatingRx || evaluatingVitals} label={isHindi ? "डॉक्टर कार्यक्षेत्र लोड हो रहा है…" : "Updating clinician workspace…"} />
       <ScreenTitle
         eyebrow="AUTHORIZED CLINICAL WORKSPACE"
         title={isHindi ? "डॉक्टर कार्यक्षेत्र" : "Doctor Clinical Workspace"}
@@ -445,14 +466,14 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
       </div>
 
       {loading ? (
-        <div style={{ padding: "2rem", textAlign: "center" }}>Loading clinician workspace…</div>
+        <PageLoader label={isHindi ? "डॉक्टर कार्यक्षेत्र लोड हो रहा है…" : "Loading clinician workspace…"} metricCount={4} rowCount={3} />
       ) : (
         <>
           {/* TAB 0: CLINICIAN OVERVIEW DASHBOARD */}
           {activeTab === "overview" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
               {/* Executive Clinical Workload KPIs */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: "1rem" }}>
                 <div className="cv-card" style={{ padding: "1.2rem", borderLeft: "4px solid var(--cv-accent)" }}>
                   <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
                     {isHindi ? "आज के अपॉइंटमेंट" : "Today's Consultations"}
@@ -839,7 +860,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                   ))}
                 </select>
 
-                {overviewLoading && <div>Loading patient records…</div>}
+                {overviewLoading && <SkeletonLoader lines={3} label="Loading patient records…" compact />}
 
                 {patientOverview && (
                   <div className="cv-card" style={{ padding: "1rem", fontSize: "0.88rem" }}>
@@ -986,7 +1007,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
               </div>
 
               {/* Protocol Evaluator Form */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "1rem" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))", gap: "1rem" }}>
                 <div>
                   <label className="cv-label">SpO2 (%)</label>
                   <input
@@ -1514,7 +1535,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
               </div>
 
               {overviewLoading ? (
-                <div>Loading patient longitudinal records…</div>
+                <SkeletonLoader lines={4} label="Loading patient longitudinal records…" />
               ) : patientOverview ? (
                 <div style={{ display: "grid", gap: "1rem" }}>
                   <div className="cv-card" style={{ padding: "1.2rem" }}>

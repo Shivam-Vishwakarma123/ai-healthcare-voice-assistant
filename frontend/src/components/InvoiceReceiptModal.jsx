@@ -1,11 +1,14 @@
 import { useState } from "react";
 import Modal from "./Modal";
 import { formatMoney } from "../services/api";
+import { useToast } from "./ToastProvider";
+import { InlineSpinner } from "./Loaders";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 // Renders an accessible modal dialog displaying invoice transaction details and authenticated PDF downloads.
 export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment, token, language = "en" }) {
+  const toast = useToast();
   const hi = language === "hi";
   const [downloading, setDownloading] = useState(false);
 
@@ -32,7 +35,7 @@ export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment,
       a.remove();
       window.URL.revokeObjectURL(objUrl);
     } catch (err) {
-      alert(`Download failed: ${err.message}`);
+      toast(err?.message || (hi ? "रसीद डाउनलोड विफल रहा।" : "Receipt download failed."), "error", { language });
     } finally {
       setDownloading(false);
     }
@@ -97,7 +100,7 @@ export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment,
               disabled={downloading}
               onClick={() => handleDownload(`/billing/receipts/${invoice.id}/pdf`, `receipt-${invoice.invoice_number}.pdf`)}
             >
-              📥 {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "सत्यापित रसीद (PDF)" : "Download Receipt (PDF)")}
+              {downloading ? <InlineSpinner /> : "📥"} {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "सत्यापित रसीद (PDF)" : "Download Receipt (PDF)")}
             </button>
           )}
           <button
@@ -107,7 +110,7 @@ export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment,
             disabled={downloading}
             onClick={() => handleDownload(`/billing/invoices/${invoice.id}/pdf`, `invoice-${invoice.invoice_number}.pdf`)}
           >
-            📄 {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "टैक्स इनवॉइस (PDF)" : "Download Invoice (PDF)")}
+            {downloading ? <InlineSpinner /> : "📄"} {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "टैक्स इनवॉइस (PDF)" : "Download Invoice (PDF)")}
           </button>
         </div>
 

@@ -3,6 +3,7 @@ import { apiRequest, formatMoney } from "../services/api";
 import Modal from "./Modal";
 import InvoiceReceiptModal from "./InvoiceReceiptModal";
 import { useToast } from "./ToastProvider";
+import { InlineSpinner, SkeletonMetricGrid, SkeletonRowList, TopProgressBar } from "./Loaders";
 import { razorpayPaymentDisplayConfig } from "../services/razorpayCheckoutConfig";
 
 let razorpaySdkPromise;
@@ -80,7 +81,21 @@ export default function Billing({ token, user, language = "en", target, onTarget
     }
   }
 
-  useEffect(() => { load().catch(() => toast(hi ? "बिलिंग जानकारी लोड नहीं हो सकी। फिर से प्रयास करें।" : "Billing information could not be loaded. Please try again.", "error")); }, [token]);
+  useEffect(() => {
+    load().catch(() =>
+      toast(
+        hi ? "बिलिंग जानकारी लोड नहीं हो सकी। फिर से प्रयास करें।" : "Billing information could not be loaded. Please try again.",
+        "error",
+        {
+          language,
+          action: {
+            label: hi ? "पुनः प्रयास" : "Retry",
+            onClick: () => load().catch(() => {}),
+          },
+        },
+      ),
+    );
+  }, [token]);
 
   // Creates a clinical service invoice linked to a patient account and optional appointment.
   async function createInvoice(event) {
@@ -293,11 +308,16 @@ export default function Billing({ token, user, language = "en", target, onTarget
 
   return (
     <>
+      <TopProgressBar active={loading || creatingInvoice || busyId !== null} label={hi ? "बिलिंग जानकारी लोड हो रही है…" : "Loading billing…"} />
       <div className="page-title"><span className="eyebrow">{hi ? "आपका खाता" : "YOUR ACCOUNT"}</span><h1>{hi ? "बिलिंग और भुगतान" : "Billing & payments"}</h1><p>{hi ? "अपने इनवॉइस देखें और बकाया राशि का सुरक्षित भुगतान करें।" : "Review your invoices and securely pay outstanding balances."}</p></div>
-      {loaded && <div className="metrics">
+      {loading && !loaded ? (
+        <SkeletonMetricGrid count={2} />
+      ) : loaded && (
+        <div className="metrics">
           <Metric label={hi ? "बकाया राशि" : "Outstanding balance"} value={formatMoney(dueMinor)} note={`${invoices.filter((item) => item.status === "unpaid").length} ${hi ? "बकाया इनवॉइस" : "unpaid invoices"}`} />
           <Metric label={hi ? "भुगतान किए गए इनवॉइस" : "Paid invoices"} value={formatMoney(paidMinor)} note={`${invoices.filter((item) => item.status === "paid").length} ${hi ? "भुगतान दर्ज" : "payments recorded"}`} />
-      </div>}
+        </div>
+      )}
       {isStaff && <form className="card form-card invoice-form" onSubmit={createInvoice}>
           <h3>{hi ? "इनवॉइस जारी करें" : "Issue an invoice"}</h3>
           <p className="muted">{hi ? "केवल क्लिनिक स्टाफ। रोगी से उनके CareVoice सेटिंग पृष्ठ पर दिखने वाली खाता ID माँगें।" : "Clinic staff only. Ask the patient for the account ID shown in their CareVoice Settings page."}</p>
@@ -307,14 +327,14 @@ export default function Billing({ token, user, language = "en", target, onTarget
             <label>{hi ? "राशि (₹)" : "Amount (₹)"}<input required type="number" min="0.01" step="0.01" readOnly={Boolean(invoiceForm.appointment_id)} value={invoiceForm.amount} onChange={(event) => setInvoiceForm({ ...invoiceForm, amount: event.target.value })} /></label>
         </div>
           <label>{hi ? "विवरण" : "Description"}<input required maxLength="240" value={invoiceForm.description} onChange={(event) => setInvoiceForm({ ...invoiceForm, description: event.target.value })} /></label>
-          <button className="primary" type="submit" disabled={creatingInvoice}>{creatingInvoice ? (hi ? "बन रहा है…" : "Creating…") : (hi ? "इनवॉइस बनाएँ" : "Create invoice")}</button>
+          <button className="primary" type="submit" disabled={creatingInvoice}>{creatingInvoice && <InlineSpinner />}{creatingInvoice ? (hi ? "बन रहा है…" : "Creating…") : (hi ? "इनवॉइस बनाएँ" : "Create invoice")}</button>
       </form>}
       <section className="card">
-          <div className="card-head"><div><span className="eyebrow">{hi ? "भुगतान इतिहास" : "PAYMENT HISTORY"}</span><h3>{hi ? "इनवॉइस" : "Invoices"}</h3></div><button type="button" className="primary" onClick={() => load().catch(() => toast(hi ? "बिलिंग जानकारी लोड नहीं हो सकी। फिर से प्रयास करें।" : "Billing information could not be loaded. Please try again.", "error"))} disabled={loading}>{hi ? "रीफ़्रेश करें" : "Refresh"}</button>{loaded && (paymentMode === "demo" ? <span className="pill muted-pill">{hi ? "केवल डेमो चेकआउट" : "Demo checkout only"}</span> : providerCheckoutEnabled ? <span className="pill">{providerTestMode ? (hi ? "Razorpay टेस्ट मोड तैयार" : "Razorpay Test Mode ready") : (hi ? "गेटवे चेकआउट तैयार" : "Gateway checkout ready")}</span> : <span className="pill muted-pill">{hi ? "भुगतान गेटवे सेटअप आवश्यक" : "Gateway setup required"}</span>)}</div>
+          <div className="card-head"><div><span className="eyebrow">{hi ? "भुगतान इतिहास" : "PAYMENT HISTORY"}</span><h3>{hi ? "इनवॉइस" : "Invoices"}</h3></div><button type="button" className="primary" onClick={() => load().catch(() => toast(hi ? "बिलिंग जानकारी लोड नहीं हो सकी। फिर से प्रयास करें।" : "Billing information could not be loaded. Please try again.", "error"))} disabled={loading}>{loading && <InlineSpinner />}{hi ? "रीफ़्रेश करें" : "Refresh"}</button>{loaded && (paymentMode === "demo" ? <span className="pill muted-pill">{hi ? "केवल डेमो चेकआउट" : "Demo checkout only"}</span> : providerCheckoutEnabled ? <span className="pill">{providerTestMode ? (hi ? "Razorpay टेस्ट मोड तैयार" : "Razorpay Test Mode ready") : (hi ? "गेटवे चेकआउट तैयार" : "Gateway checkout ready")}</span> : <span className="pill muted-pill">{hi ? "भुगतान गेटवे सेटअप आवश्यक" : "Gateway setup required"}</span>)}</div>
           {loaded && paymentMode === "demo" && <div className="gateway-note" role="note">{hi ? "डेमो मोड कार्ड भुगतान नहीं खोलता। Razorpay का टेस्ट चेकआउट उपयोग करने के लिए सर्वर पर PAYMENT_MODE=test और केवल Razorpay Test Mode की कुंजियाँ सेट करें।" : "Demo mode does not open hosted checkout. To use Razorpay Test Mode checkout, set PAYMENT_MODE=test and configure only Razorpay Test Mode keys on the server."}</div>}
           {loaded && paymentMode !== "demo" && providerCheckoutEnabled && <p className="muted">{providerTestMode ? (hi ? "यह Razorpay Test Mode है। कार्ड और UPI सहित उपलब्ध भुगतान विकल्प टेस्ट खाते की Checkout सेटिंग पर निर्भर करते हैं। कोई वास्तविक राशि नहीं ली जाती।" : "Razorpay Test Mode is active. Available methods, including UPI and Cards, depend on the Test Mode account's Checkout configuration. No real payment is charged.") : (hi ? "भुगतान Razorpay के सुरक्षित होस्टेड चेकआउट में होंगे। उपलब्ध तरीके Razorpay खाते की चेकआउट सेटिंग पर निर्भर करते हैं; कार्ड या बैंक विवरण CareVoice में सेव नहीं होते।" : "Payment opens Razorpay's secure hosted checkout. Available methods follow the Razorpay account's Checkout configuration; CareVoice does not store card or bank details.")}</p>}
           {loaded && paymentMode !== "demo" && !providerCheckoutEnabled && <p className="muted">{hi ? "Razorpay चेकआउट कॉन्फ़िगर नहीं है। सर्वर की .env फ़ाइल में Test Mode की RAZORPAY_KEY_ID और RAZORPAY_KEY_SECRET सेट करें।" : "Razorpay checkout is not configured. Set Test Mode RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in the server .env file."}</p>}
-          {loading ? <p role="status">{hi ? "इनवॉइस लोड हो रहे हैं…" : "Loading invoices…"}</p> : !loaded ? null : !invoices.length ? <div className="empty-row"><span className="empty-symbol">₹</span><div><b>{hi ? "अभी कोई इनवॉइस नहीं" : "No invoices yet"}</b><p>{hi ? "क्लिनिक द्वारा जारी इनवॉइस यहाँ दिखेंगे।" : "Invoices issued by your clinic will show here."}</p></div></div> :
+          {loading ? <SkeletonRowList count={3} variant="invoice" /> : !loaded ? null : !invoices.length ? <div className="empty-row"><span className="empty-symbol">₹</span><div><b>{hi ? "अभी कोई इनवॉइस नहीं" : "No invoices yet"}</b><p>{hi ? "क्लिनिक द्वारा जारी इनवॉइस यहाँ दिखेंगे।" : "Invoices issued by your clinic will show here."}</p></div></div> :
           <div className="invoice-list">{invoices.map((invoice) => {
             const payment = payments.find((item) => item.invoice_id === invoice.id && item.status === "paid") || payments.find((item) => item.invoice_id === invoice.id);
             const simulatedPayment = payment?.is_demo === true;
@@ -339,6 +359,7 @@ export default function Billing({ token, user, language = "en", target, onTarget
                     onClick={() => payInvoice(invoice)}
                     disabled={busyId !== null || !checkoutEnabled}
                   >
+                    {busyId === invoice.id && <InlineSpinner />}
                     {busyId === invoice.id ? (hi ? "खुल रहा है…" : "Opening…") : paymentMode === "demo" ? (hi ? "डेमो भुगतान" : "Demo payment") : (hi ? "अभी भुगतान करें" : "Pay now")}
                   </button>
                 )}

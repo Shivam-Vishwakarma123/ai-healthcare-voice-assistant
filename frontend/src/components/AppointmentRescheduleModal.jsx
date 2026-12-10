@@ -1,4 +1,5 @@
 import Modal from "./Modal";
+import { InlineSpinner } from "./Loaders";
 
 // Modal dialog allowing patients or providers to reschedule an appointment with slot availability picker.
 export default function AppointmentRescheduleModal({
@@ -87,6 +88,7 @@ export default function AppointmentRescheduleModal({
             type="submit"
             disabled={!rescheduleTime || rescheduleBusy}
           >
+            {rescheduleBusy && <InlineSpinner />}
             {rescheduleBusy
               ? (hi ? "बदल रहे हैं…" : "Rescheduling…")
               : (hi ? "नया समय पुष्टि करें" : "Confirm new time")}

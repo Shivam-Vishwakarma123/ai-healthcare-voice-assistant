@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../services/api";
 import { useToast } from "./ToastProvider";
+import { InlineSpinner, ThinkingIndicator, TopProgressBar } from "./Loaders";
 
 function assistantErrorMessage(message, hindi) {
   const detail = String(message || "");
@@ -355,6 +356,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
 
   return (
     <section className="voice-layout">
+      <TopProgressBar active={busy || transcriptionBusy} label={hi ? "सहायक प्रक्रिया चल रही है…" : "Assistant working…"} />
       <div className="card voice-card">
         <div className="voice-orb" aria-hidden="true">◉</div>
         <span className="eyebrow">{hi ? "AI वॉइस सहायक" : "AI VOICE ASSISTANT"}</span>
@@ -443,7 +445,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
           )}
           {messages.map((message, index) => (
             <article className={`chat-message ${message.role}`} key={`${index}-${message.role}`}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                 <b>{message.role === "user" ? (hi ? "आप" : "You") : "CareVoice"}</b>
                 {message.role === "assistant" && message.urgency && (
                   <span
@@ -492,7 +494,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
               {/* Expandable Clinical Evidence & Uncertainty Panel */}
               {message.role === "assistant" && message.citations?.length > 0 && (
                 <details className="chat-citations" open>
-                  <summary style={{ cursor: "pointer", fontWeight: "600", color: "var(--cv-accent-text)", marginBottom: "0.5rem", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <summary style={{ cursor: "pointer", fontWeight: "600", color: "var(--cv-accent-text)", marginBottom: "0.5rem", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
                     <span>📚 {hi ? "सत्यापित स्रोत साक्ष्य व अनिश्चितता" : "Clinical Evidence & Uncertainty"} ({message.citations.length})</span>
                     {message.retrieval_confidence !== null && message.retrieval_confidence !== undefined && (
                       <span className={`cv-badge ${message.retrieval_confidence >= 0.45 ? "cv-badge-routine" : "cv-badge-urgent"}`} style={{ fontSize: "0.75rem" }}>
@@ -571,14 +573,18 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
           ))}
 
           {transcriptionBusy && (
-            <p className="chat-empty" role="status">
-              {hi ? "आवाज़ लिखित रूप में बदली जा रही है…" : "Transcribing audio…"}
-            </p>
+            <ThinkingIndicator
+              variant="waveform"
+              stage={hi ? "आवाज़ को लिखित रूप में बदला जा रहा है…" : "Transcribing your voice input…"}
+              subtext={hi ? "सुरक्षित स्पीच-टू-टेक्स्ट प्रोसेसिंग" : "Secure speech-to-text processing"}
+            />
           )}
           {busy && (
-            <p className="chat-empty" role="status">
-              {hi ? "CareVoice जवाब तैयार कर रहा है…" : "CareVoice is synthesizing guidance…"}
-            </p>
+            <ThinkingIndicator
+              variant="waveform"
+              stage={hi ? "लक्षणों की जाँच और क्लिनिकल संदर्भ देखा जा रहा है…" : "Screening symptoms & checking clinical references…"}
+              subtext={hi ? "आपातकालीन नियम व सत्यापित स्वास्थ्य स्रोत" : "Safety triage & verified public-health sources"}
+            />
           )}
         </div>
 
@@ -635,6 +641,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
               type="submit"
               disabled={busy || transcriptionBusy || transcriptNeedsConfirmation || !draft.trim()}
             >
+              {busy && <InlineSpinner />}
               {busy
                 ? hi
                   ? "भेज रहे हैं…"

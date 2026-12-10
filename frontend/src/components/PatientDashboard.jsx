@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { apiRequest } from "../services/api";
 import { formatAppointmentDatePart, formatAppointmentDateTime } from "../services/appointments";
+import { useToast } from "./ToastProvider";
+import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
 import "../patientDashboard.css";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
@@ -103,6 +105,7 @@ const METRIC_CONFIGS = {
 };
 
 export function PatientDashboard({ user, patient, token, onNavigate, language = "en" }) {
+  const toast = useToast();
   const isHindi = language === "hi";
 
   // Data states
@@ -199,12 +202,19 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
       if (docsRes.status === "fulfilled") setDocuments(Array.isArray(docsRes.value) ? docsRes.value : []);
       if (allergiesRes.status === "fulfilled") setAllergies(Array.isArray(allergiesRes.value) ? allergiesRes.value : []);
 
-      // If overview failed, show error banner
+      // If overview failed, show error banner + toast
       if (overviewRes.status === "rejected") {
-        setError(overviewRes.reason?.message || "Failed to load clinical overview.");
+        const msg = overviewRes.reason?.message || "Failed to load clinical overview.";
+        setError(msg);
+        toast(msg, "error", {
+          language,
+          action: { label: isHindi ? "पुनः प्रयास" : "Retry", onClick: () => loadDashboardData(true) },
+        });
       }
     } catch (err) {
-      setError(err?.message || "Unable to synchronize health records.");
+      const msg = err?.message || "Unable to synchronize health records.";
+      setError(msg);
+      toast(msg, "error", { language });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -214,6 +224,15 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
   useEffect(() => {
     loadDashboardData();
   }, [token]);
+
+  useEffect(() => {
+    if (!showLogModal) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape" && !loggingBusy) setShowLogModal(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showLogModal, loggingBusy]);
 
   // Set default active lab analyte once lab trends are loaded.
   useEffect(() => {
@@ -241,8 +260,9 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
       a.click();
       a.remove();
       window.URL.revokeObjectURL(objUrl);
+      toast(isHindi ? "PDF डाउनलोड हो गया।" : "PDF downloaded.", "success", { language });
     } catch (err) {
-      alert(`Could not download file: ${err.message}`);
+      toast(err?.message || (isHindi ? "फ़ाइल डाउनलोड नहीं हो सकी।" : "Could not download file."), "error", { language });
     } finally {
       setDownloadingId(null);
     }
@@ -287,10 +307,12 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
         }));
       }
 
+      const successMsg = isHindi ? "वाइटल्स रिकॉर्ड सफलतापूर्वक सेव हो गए।" : "Vitals observation successfully recorded.";
       setModalFeedback({
-        text: isHindi ? "वाइटल्स रिकॉर्ड सफलतापूर्वक सेव हो गए।" : "Vitals observation successfully recorded.",
+        text: successMsg,
         type: "success",
       });
+      toast(successMsg, "success", { language });
 
       // Reset form and close modal after brief delay
       setTimeout(() => {
@@ -309,10 +331,12 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
         setModalFeedback({ text: "", type: "" });
       }, 1000);
     } catch (err) {
+      const errMsg = err?.message || "Failed to record observation. Please check value ranges.";
       setModalFeedback({
-        text: err?.message || "Failed to record observation. Please check value ranges.",
+        text: errMsg,
         type: "error",
       });
+      toast(errMsg, "error", { language });
     } finally {
       setLoggingBusy(false);
     }
@@ -398,6 +422,11 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
 
   return (
     <div className="cv-patient-dashboard" aria-label={isHindi ? "मरीज़ स्वास्थ्य डैशबोर्ड" : "Patient Health Dashboard"}>
+      <TopProgressBar active={loading || refreshing} label={isHindi ? "स्वास्थ्य डैशबोर्ड लोड हो रहा है…" : "Refreshing health dashboard…"} />
+      {loading ? (
+        <PageLoader label={isHindi ? "स्वास्थ्य डैशबोर्ड लोड हो रहा है…" : "Loading your health dashboard…"} metricCount={8} rowCount={3} />
+      ) : (
+      <>
       {/* ----------------------------------------------------------------------
          1. Welcome Section & Clinical Status Banner
          ---------------------------------------------------------------------- */}
@@ -436,7 +465,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               disabled={refreshing}
               aria-label={isHindi ? "डैशबोर्ड रीफ्रेश करें" : "Refresh dashboard data"}
             >
-              <span aria-hidden="true">{refreshing ? "…" : "🔄"}</span>
+              <span aria-hidden="true">{refreshing ? <InlineSpinner /> : "🔄"}</span>
               <span>{refreshing ? (isHindi ? "रिफ्रेश हो रहा है…" : "Refreshing…") : (isHindi ? "ताज़ा करें" : "Refresh")}</span>
             </button>
             <button
@@ -452,7 +481,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               disabled={downloadingId === "passport"}
               title="Download official comprehensive PDF Health Passport with QR verification"
             >
-              <span aria-hidden="true">📥</span>
+              <span aria-hidden="true">{downloadingId === "passport" ? <InlineSpinner /> : "📥"}</span>
               <span>{downloadingId === "passport" ? "Downloading…" : (isHindi ? "स्वास्थ्य पासपोर्ट PDF" : "Health Passport PDF")}</span>
             </button>
           </div>
@@ -1777,30 +1806,31 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               </button>
             </div>
 
-            <p style={{ margin: "0", fontSize: "12px", color: "var(--cv-text-muted)" }}>
-              {isHindi
-                ? "अपने होम मॉनिटर या क्लिनिकल चेकअप से प्राप्त वाइटल रीडिंग्स दर्ज करें।"
-                : "Enter resting vital signs from your home health device or recent consultation. Measurements are validated against clinical biological reference ranges."}
-            </p>
+            <div className="cv-modal-dialog-body">
+              <p style={{ margin: "0", fontSize: "12px", color: "var(--cv-text-muted)" }}>
+                {isHindi
+                  ? "अपने होम मॉनिटर या क्लिनिकल चेकअप से प्राप्त वाइटल रीडिंग्स दर्ज करें।"
+                  : "Enter resting vital signs from your home health device or recent consultation. Measurements are validated against clinical biological reference ranges."}
+              </p>
 
-            {modalFeedback.text && (
-              <div
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: "6px",
-                  fontSize: "12px",
-                  background: modalFeedback.type === "success" ? "var(--cv-success-surface)" : "var(--cv-danger-surface)",
-                  color: modalFeedback.type === "success" ? "var(--cv-success-text)" : "var(--cv-danger-text)",
-                  border: `1px solid ${modalFeedback.type === "success" ? "var(--cv-success-border)" : "var(--cv-danger-border)"}`,
-                }}
-                role="status"
-              >
-                {modalFeedback.text}
-              </div>
-            )}
+              {modalFeedback.text && (
+                <div
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: "6px",
+                    fontSize: "12px",
+                    background: modalFeedback.type === "success" ? "var(--cv-success-surface)" : "var(--cv-danger-surface)",
+                    color: modalFeedback.type === "success" ? "var(--cv-success-text)" : "var(--cv-danger-text)",
+                    border: `1px solid ${modalFeedback.type === "success" ? "var(--cv-success-border)" : "var(--cv-danger-border)"}`,
+                  }}
+                  role="status"
+                >
+                  {modalFeedback.text}
+                </div>
+              )}
 
-            <form onSubmit={handleLogVitalSubmit}>
-              <div className="cv-modal-form-grid">
+              <form id="cv-log-vitals-form" onSubmit={handleLogVitalSubmit}>
+                <div className="cv-modal-form-grid">
                 <div className="cv-form-field">
                   <label htmlFor="input-bp-systolic">Systolic BP (mmHg)</label>
                   <input
@@ -1918,28 +1948,32 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                     onChange={(e) => setVitalForm({ ...vitalForm, notes: e.target.value })}
                   />
                 </div>
-              </div>
-
-              <div className="cv-modal-actions">
-                <button
-                  type="button"
-                  className="cv-button cv-button-secondary"
-                  onClick={() => setShowLogModal(false)}
-                  disabled={loggingBusy}
-                >
-                  {isHindi ? "रद्द करें" : "Cancel"}
-                </button>
-                <button
-                  type="submit"
-                  className="cv-button cv-button-primary"
-                  disabled={loggingBusy}
-                >
-                  {loggingBusy ? (isHindi ? "सेव हो रहा है…" : "Saving…") : (isHindi ? "वाइटल्स सेव करें" : "Save Vitals")}
-                </button>
-              </div>
-            </form>
+                </div>
+              </form>
+            </div>
+            <div className="cv-modal-footer">
+              <button
+                type="button"
+                className="cv-button cv-button-secondary"
+                onClick={() => setShowLogModal(false)}
+                disabled={loggingBusy}
+              >
+                {isHindi ? "रद्द करें" : "Cancel"}
+              </button>
+              <button
+                type="submit"
+                form="cv-log-vitals-form"
+                className="cv-button cv-button-primary"
+                disabled={loggingBusy}
+              >
+                {loggingBusy && <InlineSpinner />}
+                {loggingBusy ? (isHindi ? "सेव हो रहा है…" : "Saving…") : (isHindi ? "वाइटल्स सेव करें" : "Save Vitals")}
+              </button>
+            </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

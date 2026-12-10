@@ -4,6 +4,8 @@ import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
 import Modal from "./Modal";
 import { DPDPPrivacyCenter } from "./DPDPPrivacyCenter";
+import { useToast } from "./ToastProvider";
+import { PageLoader, TopProgressBar } from "./Loaders";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
@@ -32,6 +34,7 @@ function formatDate(isoString) {
 
 // Patient health records dashboard organizing longitudinal timelines, doctor notes, prescriptions, and FHIR exports.
 export function PatientHealthRecords({ token, language = "en", onNavigate }) {
+  const toast = useToast();
   const isHindi = language === "hi";
   const [activeTab, setActiveTab] = useState("timeline");
   const [loading, setLoading] = useState(true);
@@ -136,7 +139,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
       const data = await apiRequest(`/assistant/assessments/${convId}`, token);
       setSelectedConversation(data);
     } catch (err) {
-      alert(`Could not load conversation: ${err.message}`);
+      toast(err?.message || (isHindi ? "संवाद लोड नहीं हो सका।" : "Could not load conversation."), "error", { language });
     } finally {
       setLoadingConversation(false);
     }
@@ -161,8 +164,9 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(objUrl);
+      toast(isHindi ? "फ़ाइल डाउनलोड हो गई।" : "File downloaded.", "success", { language });
     } catch (err) {
-      alert(`Could not download file: ${err.message}`);
+      toast(err?.message || (isHindi ? "फ़ाइल डाउनलोड नहीं हो सकी।" : "Could not download file."), "error", { language });
     } finally {
       setDownloadingId(null);
     }
@@ -256,8 +260,9 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(objUrl);
+      toast(isHindi ? "HL7 FHIR R4 बंडल निर्यात हो गया।" : "HL7 FHIR R4 bundle exported.", "success", { language });
     } catch (err) {
-      alert(`FHIR Export failed: ${err.message}`);
+      toast(err?.message || (isHindi ? "FHIR निर्यात विफल रहा।" : "FHIR export failed."), "error", { language });
     }
   }
 
@@ -560,12 +565,13 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
       </div>
 
       {loading ? (
-        <div style={{ padding: "48px 16px", textAlign: "center", color: "var(--cv-text-muted)" }}>
-          <div className="cv-spinner" style={{ margin: "0 auto 16px" }} />
-          <div>{isHindi ? "स्वास्थ्य रिकॉर्ड लोड हो रहे हैं…" : "Loading clinical records…"}</div>
-        </div>
+        <>
+          <TopProgressBar active label={isHindi ? "स्वास्थ्य रिकॉर्ड लोड हो रहे हैं…" : "Loading clinical records…"} />
+          <PageLoader label={isHindi ? "स्वास्थ्य रिकॉर्ड लोड हो रहे हैं…" : "Loading clinical records…"} metricCount={4} rowCount={3} layout="records" />
+        </>
       ) : (
         <>
+          <TopProgressBar active={uploading || loadingGuide || loadingConversation} label={isHindi ? "डेटा अपडेट हो रहा है…" : "Updating records…"} />
           {/* =========================================================================
               TAB 1: TIMELINE
               ========================================================================= */}
@@ -1074,7 +1080,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                     return (
                       <div key={conv.id || conv.assessment_id} className="record-card">
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px" }}>
-                          <div style={{ flex: 1, minWidth: "260px" }}>
+                          <div style={{ flex: "1 1 240px", minWidth: 0 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "6px" }}>
                               <span className={`cv-badge ${badge.className}`}>
                                 {badge.label}
@@ -1644,7 +1650,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                 )}
 
                 <form onSubmit={handleUploadDocument}>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px", marginBottom: "14px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: "14px", marginBottom: "14px" }}>
                     <div>
                       <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "var(--cv-text-secondary)", marginBottom: "6px" }}>
                         {isHindi ? "दस्तावेज़ का शीर्षक *" : "Document Title *"}
@@ -1995,7 +2001,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
               </div>
 
               {/* Vitals Summary Grid */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "14px", marginBottom: "20px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: "14px", marginBottom: "20px" }}>
                 <div className="record-card" style={{ padding: "16px", textAlign: "center" }}>
                   <div style={{ fontSize: "11px", fontWeight: "800", color: "var(--cv-text-muted)", textTransform: "uppercase" }}>Blood Oxygen (SpO2)</div>
                   <div style={{ fontSize: "28px", fontWeight: "800", color: "var(--cv-accent)", margin: "6px 0 2px" }}>97%</div>
@@ -2194,7 +2200,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                 <h4 style={{ margin: "0 0 10px", fontSize: "15px", color: "var(--cv-text-primary)" }}>
                   {isHindi ? "सक्रिय दीर्घकालिक स्थितियां (Chronic Conditions)" : "Active Chronic Conditions & Clinical Diagnoses"}
                 </h4>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "12px" }}>
                   <div className="record-card" style={{ padding: "12px 16px", borderLeft: "4px solid var(--cv-info)" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
                       <strong style={{ color: "var(--cv-text-primary)", fontSize: "14px" }}>Essential (Primary) Hypertension</strong>
@@ -2519,7 +2525,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
 
               {/* Guide Selector Controls */}
               <div className="record-card" style={{ marginBottom: "20px" }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "14px", alignItems: "flex-end" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: "14px", alignItems: "flex-end" }}>
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "var(--cv-text-secondary)", marginBottom: "6px" }}>
                       {isHindi ? "परामर्श नोट चुनें" : "Select Clinical Encounter"}
@@ -2716,7 +2722,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                             utt.lang = careGuide.language === "hi" ? "hi-IN" : "en-US";
                             window.speechSynthesis.speak(utt);
                           } else {
-                            alert("Text-to-speech is not supported by your browser.");
+                            toast(isHindi ? "आपका ब्राउज़र टेक्स्ट-टू-स्पीच का समर्थन नहीं करता।" : "Text-to-speech is not supported by your browser.", "warning", { language });
                           }
                         }}
                       >
@@ -2760,7 +2766,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   <div style={{ width: "52px", height: "52px", borderRadius: "50%", background: "var(--cv-accent-soft)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "24px" }}>
                     👨‍⚕️
                   </div>
-                  <div style={{ flex: 1, minWidth: "220px" }}>
+                  <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                       <h4 style={{ margin: 0, fontSize: "16px", color: "var(--cv-text-primary)" }}>Dr. Ayesha Khan, MD</h4>
                       <span className="cv-badge cv-badge-routine">Primary Attending Physician</span>
@@ -2775,7 +2781,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   <button
                     type="button"
                     className="cv-btn cv-btn-sm cv-btn-primary"
-                    onClick={() => alert("Follow-up appointment booking initiated. Our scheduling team will confirm your slot.")}
+                    onClick={() => onNavigate ? onNavigate("Find care") : toast("Follow-up appointment booking initiated. Our scheduling team will confirm your slot.", "info", { language })}
                   >
                     <span>📅</span>
                     <span>Book Appointment</span>
@@ -2786,7 +2792,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   <div style={{ width: "52px", height: "52px", borderRadius: "50%", background: "var(--cv-surface-soft)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "24px" }}>
                     🩺
                   </div>
-                  <div style={{ flex: 1, minWidth: "220px" }}>
+                  <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                       <h4 style={{ margin: 0, fontSize: "16px", color: "var(--cv-text-primary)" }}>Dr. Rajesh Sharma, MD, DM</h4>
                       <span className="cv-badge cv-badge-info">Consulting Cardiologist</span>
@@ -2798,7 +2804,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   <button
                     type="button"
                     className="cv-btn cv-btn-sm cv-btn-outline"
-                    onClick={() => alert("Consultation request logged.")}
+                    onClick={() => toast(isHindi ? "परामर्श रेफरल अनुरोध दर्ज किया गया।" : "Consultation referral request logged.", "success", { language })}
                   >
                     Request Referral
                   </button>
@@ -2808,7 +2814,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                   <div style={{ width: "52px", height: "52px", borderRadius: "50%", background: "var(--cv-surface-soft)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "24px" }}>
                     🏥
                   </div>
-                  <div style={{ flex: 1, minWidth: "220px" }}>
+                  <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                       <h4 style={{ margin: 0, fontSize: "16px", color: "var(--cv-text-primary)" }}>CareVoice Health Center of Excellence</h4>
                       <span className="cv-badge cv-badge-success">NABH Accredited</span>
@@ -2824,7 +2830,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
               </div>
 
               {/* Emergency Hotlines Row */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: "14px" }}>
                 <div className="record-card" style={{ borderLeft: "4px solid var(--cv-danger)" }}>
                   <div style={{ fontSize: "11px", fontWeight: "800", color: "var(--cv-danger-text)", textTransform: "uppercase" }}>National Emergency Hotline</div>
                   <div style={{ fontSize: "24px", fontWeight: "900", color: "var(--cv-text-primary)", margin: "4px 0" }}>112</div>
@@ -3237,7 +3243,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
           onClose={() => setSelectedConversation(null)}
           title={selectedConversation.symptom_summary?.slice(0, 60) || (isHindi ? "परामर्श संवाद" : "AI Consultation Transcript")}
         >
-          <div style={{ padding: "4px 0", maxHeight: "70vh", overflowY: "auto" }}>
+          <div style={{ padding: "4px 0" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", borderBottom: "1px solid var(--cv-border-soft)", paddingBottom: "10px", marginBottom: "14px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <span className={`cv-badge ${getUrgencyBadgeConfig(selectedConversation.triage_level || selectedConversation.care_urgency || "routine").className}`}>
