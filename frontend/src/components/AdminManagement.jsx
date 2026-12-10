@@ -1,9 +1,31 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../services/api";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import AdminUserRow, { requiresPlatformAdminDemotionConfirmation } from "./AdminUserRow";
+import Modal from "./Modal";
 import NotificationContactForm from "./NotificationContactForm";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
+
+function downloadExportFile(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+function toCsv(rows, columns) {
+  const escape = (val) => {
+    const s = val == null ? "" : String(val);
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  return [columns.map(escape).join(","), ...rows.map((r) => columns.map((c) => escape(r[c])).join(","))].join("\n");
+}
 
 // Formats aggregate metric counts applying DPDP low-cell-count suppression (<5) to protect privacy.
 function countLabel(metric) {
@@ -46,6 +68,11 @@ export default function AdminManagement({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [roleDrafts, setRoleDrafts] = useState({});
+  const [userSearch, setUserSearch] = useState("");
+  const [userRoleFilter, setUserRoleFilter] = useState("all");
+  const [pendingToggleAccount, setPendingToggleAccount] = useState(null);
+  const [auditFilters, setAuditFilters] = useState({ search: "", action: "", since: "", until: "", offset: 0 });
+  const [notifFilters, setNotifFilters] = useState({ search: "", event_type: "", status: "", since: "", until: "", offset: 0 });
   const [accountForm, setAccountForm] = useState({
     full_name: "",
     email: "",
@@ -70,19 +97,43 @@ export default function AdminManagement({
     setLoading(true);
     setError("");
     try {
-      const [authenticatedUser, overview, users, appointments, payments, audit, notifications, hospitals, doctors] = await Promise.all([
+      const auditParams = new URLSearchParams({ limit: "25", offset: String(auditFilters.offset || 0) });
+      if (auditFilters.action.trim()) auditParams.set("action", auditFilters.action.trim());
+      if (auditFilters.since) auditParams.set("since", new Date(`${auditFilters.since}T00:00:00+05:30`).toISOString());
+      if (auditFilters.until) auditParams.set("until", new Date(`${auditFilters.until}T23:59:59+05:30`).toISOString());
+
+      const notifParams = new URLSearchParams({ limit: "25", offset: String(notifFilters.offset || 0) });
+      if (notifFilters.event_type.trim()) notifParams.set("event_type", notifFilters.event_type.trim());
+      if (notifFilters.status) notifParams.set("status", notifFilters.status);
+      if (notifFilters.since) notifParams.set("since", new Date(`${notifFilters.since}T00:00:00+05:30`).toISOString());
+      if (notifFilters.until) notifParams.set("until", new Date(`${notifFilters.until}T23:59:59+05:30`).toISOString());
+
+      const [authenticatedUser, overview, users, appointments, payments, refunds, audit, notifications, hospitals, doctors] = await Promise.all([
         apiRequest("/auth/me", token),
         apiRequest("/admin/overview", token),
         fetchAllAdminUsers(token),
         apiRequest("/admin/appointments?limit=50", token),
         apiRequest("/admin/payments?limit=50", token),
-        apiRequest("/admin/audit-logs?limit=50", token),
-        apiRequest("/admin/notifications?limit=50", token),
+        apiRequest("/billing/refunds", token).catch(() => []),
+        apiRequest(`/admin/audit-logs?${auditParams.toString()}`, token),
+        apiRequest(`/admin/notifications?${notifParams.toString()}`, token),
         apiRequest("/admin/hospitals", token),
         apiRequest("/admin/doctors", token),
       ]);
       setCurrentUser(authenticatedUser);
-      setData({ overview, users, appointments: appointments.items, payments: payments.items, audit: audit.items, notifications: notifications.items, hospitals, doctors });
+      setData({
+        overview,
+        users,
+        appointments: appointments.items,
+        payments: payments.items,
+        refunds: Array.isArray(refunds) ? refunds : [],
+        audit: audit.items,
+        auditTotal: audit.total ?? audit.items.length,
+        notifications: notifications.items,
+        notificationsTotal: notifications.total ?? notifications.items.length,
+        hospitals,
+        doctors,
+      });
       setRoleDrafts({});
       setAccountForm((current) => ({
         ...current,
@@ -94,21 +145,18 @@ export default function AdminManagement({
     } finally {
       setLoading(false);
     }
-  }, [token, hi]);
+  }, [token, hi, auditFilters.action, auditFilters.since, auditFilters.until, auditFilters.offset, notifFilters.event_type, notifFilters.status, notifFilters.since, notifFilters.until, notifFilters.offset]);
 
   useEffect(() => { load(); }, [load]);
+  const { lastUpdated, refreshing, triggerRefresh } = useAutoRefresh(load, 30000, Boolean(token));
 
-  // Toggles user active state with last-admin protection and session invalidation triggers.
-  async function updateUser(account) {
+  function updateUser(account) {
+    setPendingToggleAccount(account);
+  }
+
+  async function confirmUpdateUser(account) {
     const isCurrentAccount = account.id === currentUser?.id;
-    if (
-      isCurrentAccount &&
-      !window.confirm(
-        "Deactivating your own account will immediately sign you out. Continue?",
-      )
-    ) {
-      return;
-    }
+    setPendingToggleAccount(null);
     setBusyId(`user-${account.id}`);
     setError("");
     setNotice("");
@@ -118,8 +166,7 @@ export default function AdminManagement({
         body: JSON.stringify({ is_active: !account.is_active }),
       });
       setNotice(hi ? "खाता अपडेट हुआ।" : "Account updated. Existing sessions were revoked where applicable.");
-      if (isCurrentAccount && !account.is_active && onSessionInvalidated) {
-        window.alert("Your account was deactivated. You will be signed out.");
+      if (isCurrentAccount && account.is_active && onSessionInvalidated) {
         onSessionInvalidated();
         return;
       }
@@ -241,12 +288,17 @@ export default function AdminManagement({
 
   return (
     <div className="cv-admin-management">
-      <TopProgressBar active={loading || busyId !== null} label={hi ? "प्रशासन डेटा लोड हो रहा है…" : "Loading administration…"} />
+      <TopProgressBar active={loading || refreshing || busyId !== null} label={hi ? "प्रशासन डेटा लोड हो रहा है…" : "Loading administration…"} />
       <div className="cv-admin-heading">
         <div><span className="eyebrow">{hi ? "प्रशासन" : "ADMINISTRATION"}</span><h2>{hi ? "प्रशासन कार्यक्षेत्र" : "Administration workspace"}</h2>
           <p>{hi ? "डेटा सीधे डेटाबेस से है। कोई डेमो रिकॉर्ड शामिल नहीं है।" : "Live database data only. Demo records are not included."}</p>
         </div>
-        <button className="cv-button cv-button-quiet" onClick={load} disabled={loading}>{loading && <InlineSpinner />}{hi ? "रीफ़्रेश" : "Refresh"}</button>
+        <div className="cv-title-actions-group">
+          <span className="cv-sync-meta">
+            {hi ? "अंतिम अपडेट" : "Last updated"} {new Intl.DateTimeFormat(hi ? "hi-IN" : "en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(lastUpdated)} IST
+          </span>
+          <button className="cv-button cv-button-quiet" onClick={() => triggerRefresh()} disabled={loading || refreshing}>{(loading || refreshing) && <InlineSpinner />}{hi ? "रीफ़्रेश" : "Refresh"}</button>
+        </div>
       </div>
       {loading && <div className="cv-loading" role="status" style={{ display: "block", minHeight: "auto" }}><PageLoader label={hi ? "प्रशासन डेटा लोड हो रहा है…" : "Loading administration data…"} metricCount={4} rowCount={4} /></div>}
       {data && (
@@ -259,41 +311,89 @@ export default function AdminManagement({
           <p className="cv-subtle">{hi ? "स्रोत: डेटाबेस · डेमो रिकॉर्ड: नहीं · 5 से कम समूह गणनाएँ गोपनीयता के लिए छिपाई गई हैं।" : "Source: database · Demo records: none · Counts below five are suppressed for privacy."}</p>
 
           <AdminSection title={hi ? "खाता और भूमिका प्रबंधन" : "User roles and account access"}>
-            {data.users.length ? <div className="cv-admin-table-wrap"><table className="cv-admin-table"><thead><tr><th>Account</th><th>Role</th><th>Hospital</th><th>Status</th><th>Action</th></tr></thead><tbody>
-              {data.users.map((account) => <AdminUserRow
-                key={account.id}
-                account={account}
-                currentUser={currentUser}
-                busy={busyId === `user-${account.id}`}
-                draft={roleDrafts[account.id]}
-                hospitals={data.hospitals}
-                doctors={data.doctors}
-                onDraftChange={(id, patch) => setRoleDrafts((drafts) => ({
-                  ...drafts,
-                  [id]: {
-                    ...(drafts[id] || {
-                      role: account.role,
-                      hospital_id: account.hospital_id || "",
-                      doctor_id: account.doctor_id || "",
-                    }),
-                    ...patch,
-                  },
-                }))}
-                onSaveRole={saveRole}
-                onToggle={updateUser}
-              />)}
-            </tbody></table></div> : <p className="cv-subtle">No managed staff accounts.</p>}
+            <div className="cv-admin-explorer-controls">
+              <input
+                type="text"
+                className="cv-input"
+                style={{ maxWidth: "300px" }}
+                placeholder={hi ? "नाम या ईमेल से खोजें…" : "Search accounts by name or email…"}
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+              />
+              <div className="cv-filter-bar" role="tablist" aria-label={hi ? "भूमिका फ़िल्टर" : "Role filters"}>
+                {["all", "doctor", "hospital_staff", "hospital_admin", ...(platformAdmin ? ["patient", "platform_admin"] : [])].map((role) => (
+                  <button
+                    key={role}
+                    type="button"
+                    role="tab"
+                    aria-selected={userRoleFilter === role}
+                    className={`cv-filter-chip ${userRoleFilter === role ? "active" : ""}`}
+                    onClick={() => setUserRoleFilter(role)}
+                  >
+                    {role === "all" ? (hi ? "सभी" : "All") : role.replaceAll("_", " ")}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {(() => {
+              const filteredUsers = data.users.filter((account) => {
+                if (userRoleFilter !== "all" && account.role !== userRoleFilter) return false;
+                if (!userSearch.trim()) return true;
+                const q = userSearch.toLowerCase();
+                return (account.full_name || "").toLowerCase().includes(q) || (account.email || "").toLowerCase().includes(q);
+              });
+              return filteredUsers.length ? <div className="cv-admin-table-wrap"><table className="cv-admin-table"><thead><tr><th>Account</th><th>Role</th><th>Hospital</th><th>Status</th><th>Action</th></tr></thead><tbody>
+                {filteredUsers.map((account) => <AdminUserRow
+                  key={account.id}
+                  account={account}
+                  currentUser={currentUser}
+                  busy={busyId === `user-${account.id}`}
+                  draft={roleDrafts[account.id]}
+                  hospitals={data.hospitals}
+                  doctors={data.doctors}
+                  onDraftChange={(id, patch) => setRoleDrafts((drafts) => ({
+                    ...drafts,
+                    [id]: {
+                      ...(drafts[id] || {
+                        role: account.role,
+                        hospital_id: account.hospital_id || "",
+                        doctor_id: account.doctor_id || "",
+                      }),
+                      ...patch,
+                    },
+                  }))}
+                  onSaveRole={saveRole}
+                  onToggle={updateUser}
+                />)}
+              </tbody></table></div> : <p className="cv-subtle">No matching staff accounts.</p>;
+            })()}
           </AdminSection>
 
-          <AdminSection title={hi ? (platformAdmin ? "अस्पताल एडमिन खाता बनाएँ" : "स्टाफ खाता बनाएँ") : (platformAdmin ? "Provision a Hospital Admin" : "Create a doctor account")}>
+          <AdminSection title={hi ? "खाता बनाएँ (भूमिका आधारित)" : (platformAdmin ? "Provision Hospital Admin, Staff, or Doctor Account" : "Provision Doctor or Hospital Staff Account")}>
             <form className="cv-form" onSubmit={createAccount}>
               <div className="cv-form-row">
                 <label>{hi ? "पूरा नाम" : "Full name"}<input required minLength={2} maxLength={120} autoComplete="name" value={accountForm.full_name} onChange={(event) => setAccountForm({ ...accountForm, full_name: event.target.value })} /></label>
                 <label>{hi ? "ईमेल" : "Email"}<input required type="email" maxLength={254} autoComplete="email" value={accountForm.email} onChange={(event) => setAccountForm({ ...accountForm, email: event.target.value })} /></label>
               </div>
-              {platformAdmin && <p className="cv-subtle">{hi ? "प्लेटफ़ॉर्म एडमिन केवल अस्पताल एडमिन खाते बना सकता है।" : "Platform administrators can provision Hospital Admin accounts only."}</p>}
-              {platformAdmin && <label>{hi ? "अस्पताल" : "Hospital"}<select required value={accountForm.hospital_id} onChange={(event) => setAccountForm({ ...accountForm, hospital_id: event.target.value, doctor_id: "" })}><option value="">Select hospital</option>{data.hospitals.map((hospital) => <option key={hospital.id} value={hospital.id}>#{hospital.id} · {hospital.name} ({hospital.verification_status})</option>)}</select></label>}
-              {!platformAdmin && <p className="cv-subtle">{hi ? `अस्पताल #${currentUser.hospital_id} के लिए डॉक्टर लॉगिन बनाया जाएगा।` : `This doctor account will be assigned to your hospital (#${currentUser.hospital_id}).`}</p>}
+              <div className="cv-form-row">
+                <label>{hi ? "खाता भूमिका" : "Account role"}
+                  <select
+                    value={accountForm.role}
+                    onChange={(event) => setAccountForm({ ...accountForm, role: event.target.value, doctor_id: event.target.value === "doctor" ? accountForm.doctor_id : "" })}
+                  >
+                    {platformAdmin && <option value="hospital_admin">{hi ? "अस्पताल एडमिन (Hospital Admin)" : "Hospital Administrator"}</option>}
+                    <option value="hospital_staff">{hi ? "अस्पताल स्टाफ (Front Desk Staff)" : "Hospital Staff (Front Desk)"}</option>
+                    <option value="doctor">{hi ? "डॉक्टर (Clinician)" : "Doctor (Clinician)"}</option>
+                  </select>
+                </label>
+                {platformAdmin ? (
+                  <label>{hi ? "अस्पताल" : "Hospital"}<select required value={accountForm.hospital_id} onChange={(event) => setAccountForm({ ...accountForm, hospital_id: event.target.value, doctor_id: "" })}><option value="">Select hospital</option>{data.hospitals.map((hospital) => <option key={hospital.id} value={hospital.id}>#{hospital.id} · {hospital.name} ({hospital.verification_status})</option>)}</select></label>
+                ) : (
+                  <label>{hi ? "असाइन अस्पताल" : "Assigned hospital"}<input readOnly value={`Hospital #${currentUser.hospital_id}`} /></label>
+                )}
+              </div>
+              {platformAdmin && <p className="cv-subtle">{hi ? "प्लेटफ़ॉर्म एडमिन किसी भी अस्पताल के लिए एडमिन, स्टाफ या डॉक्टर खाता बना सकता है।" : "Platform administrators may provision Hospital Admin, Hospital Staff, or Doctor accounts for any hospital."}</p>}
+              {!platformAdmin && <p className="cv-subtle">{hi ? `खाता आपके अस्पताल (#${currentUser.hospital_id}) तक ही सीमित रहेगा।` : `Hospital administrators may provision Doctor or Hospital Staff accounts scoped strictly to Hospital #${currentUser.hospital_id}.`}</p>}
               {accountForm.role === "doctor" && <label>{hi ? "चिकित्सक प्रोफ़ाइल" : "Clinician profile"}<select required value={accountForm.doctor_id} onChange={(event) => setAccountForm({ ...accountForm, doctor_id: event.target.value })}><option value="">Select clinician</option>{data.doctors.filter((doctor) => Number(doctor.hospital_id) === Number(accountForm.hospital_id) && doctor.is_active).map((doctor) => <option key={doctor.id} value={doctor.id}>#{doctor.id} · {doctor.full_name} — {doctor.specialty}</option>)}</select></label>}
               <div className="cv-form-row">
                 <label>{hi ? "पासवर्ड (12+ अक्षर)" : "Password (12+ characters)"}<input required type="password" minLength={12} maxLength={128} autoComplete="new-password" value={accountForm.password} onChange={(event) => setAccountForm({ ...accountForm, password: event.target.value })} /></label>
@@ -318,25 +418,130 @@ export default function AdminManagement({
             </tbody></table></div> : <p className="cv-subtle">No appointments in this scope.</p>}
           </AdminSection>
 
-          <AdminSection title={hi ? "भुगतान स्थिति" : "Payment status (read-only)"}>
+          <AdminSection title={hi ? "भुगतान एवं रिफंड सारांश" : "Payments & Refund Review Summary"}>
+            {(() => {
+              const paidPayments = data.payments.filter((p) => p.payment_status === "paid");
+              const paidTotal = paidPayments.reduce((sum, p) => sum + (p.amount_minor || 0), 0);
+              const pendingOrFailed = data.payments.filter((p) => p.payment_status !== "paid").length;
+              return (
+                <div className="cv-admin-summary-strip">
+                  <div><span>{hi ? "प्राप्त भुगतान" : "Captured Payments"}</span><strong>{paidPayments.length} ({new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(paidTotal / 100)})</strong></div>
+                  <div><span>{hi ? "अन्य / लंबित" : "Pending / Failed"}</span><strong>{pendingOrFailed}</strong></div>
+                  <div><span>{hi ? "रिफंड अनुरोध" : "Refund Reviews"}</span><strong>{data.refunds?.length || 0}</strong></div>
+                </div>
+              );
+            })()}
             {data.payments.length ? <div className="cv-admin-table-wrap"><table className="cv-admin-table"><thead><tr><th>Invoice</th><th>Amount</th><th>Invoice status</th><th>Payment status</th><th>Issue</th></tr></thead><tbody>
               {data.payments.map((payment) => <tr key={payment.id}><td>{payment.invoice_number}</td><td>{new Intl.NumberFormat("en-IN", { style: "currency", currency: payment.currency }).format(payment.amount_minor / 100)}</td><td>{payment.invoice_status}</td><td>{payment.payment_status}</td><td>{payment.failure_code || "—"}</td></tr>)}
             </tbody></table></div> : <p className="cv-subtle">No payment records in this scope.</p>}
+            {data.refunds?.length > 0 && (
+              <div className="cv-notification-list" style={{ marginTop: "0.75rem" }}>
+                {data.refunds.map((rf) => (
+                  <div key={rf.id} className="cv-review-row">
+                    <span><strong>Refund #{rf.id}</strong> ({rf.provider_refund_id || "pending"}) · {new Intl.NumberFormat("en-IN", { style: "currency", currency: rf.currency || "INR" }).format((rf.amount_minor || 0) / 100)} · Status: <b>{rf.status}</b></span>
+                  </div>
+                ))}
+              </div>
+            )}
           </AdminSection>
 
-          <AdminSection title={hi ? "ऑडिट लॉग" : "Audit log (privacy-limited)"}>
-            {data.audit.length ? <div className="cv-admin-table-wrap"><table className="cv-admin-table"><thead><tr><th>Time</th><th>Action</th><th>Actor ID</th><th>Resource</th></tr></thead><tbody>
-              {data.audit.map((entry) => <tr key={entry.id}><td>{new Date(entry.created_at).toLocaleString()}</td><td>{entry.action}</td><td>{entry.actor_user_id ?? "—"}</td><td>{entry.resource_type || "—"} {entry.resource_id || ""}</td></tr>)}
-            </tbody></table></div> : <p className="cv-subtle">No audit records in this scope.</p>}
+          <AdminSection title={hi ? "ऑडिट लॉग एक्सप्लोरर" : "Audit log explorer (privacy-limited)"}>
+            {(() => {
+              const filteredAudit = data.audit.filter((entry) => {
+                if (!auditFilters.search.trim()) return true;
+                const q = auditFilters.search.toLowerCase();
+                return (
+                  (entry.action || "").toLowerCase().includes(q) ||
+                  (entry.resource_type || "").toLowerCase().includes(q) ||
+                  String(entry.actor_user_id || "").includes(q)
+                );
+              });
+              return (
+                <>
+                  <div className="cv-admin-explorer-controls">
+                    <input type="text" className="cv-input" style={{ maxWidth: "220px" }} placeholder={hi ? "खोजें…" : "Search visible rows…"} value={auditFilters.search} onChange={(e) => setAuditFilters({ ...auditFilters, search: e.target.value })} />
+                    <input type="text" className="cv-input" style={{ maxWidth: "200px" }} placeholder={hi ? "Action (उदा. auth.login)" : "Exact action filter…"} value={auditFilters.action} onChange={(e) => setAuditFilters({ ...auditFilters, action: e.target.value, offset: 0 })} />
+                    <input type="date" className="cv-input" style={{ maxWidth: "155px" }} aria-label={hi ? "शुरुआती तारीख" : "Audit since date"} value={auditFilters.since} onChange={(e) => setAuditFilters({ ...auditFilters, since: e.target.value, offset: 0 })} />
+                    <input type="date" className="cv-input" style={{ maxWidth: "155px" }} aria-label={hi ? "अंतिम तारीख" : "Audit until date"} value={auditFilters.until} onChange={(e) => setAuditFilters({ ...auditFilters, until: e.target.value, offset: 0 })} />
+                    <button type="button" className="cv-button cv-button-quiet" onClick={() => downloadExportFile(toCsv(filteredAudit, ["id", "created_at", "action", "actor_user_id", "resource_type", "resource_id"]), "carevoice-audit-logs.csv", "text/csv;charset=utf-8")}>{hi ? "CSV निर्यात" : "Export CSV"}</button>
+                    <button type="button" className="cv-button cv-button-quiet" onClick={() => downloadExportFile(JSON.stringify(filteredAudit, null, 2), "carevoice-audit-logs.json", "application/json")}>{hi ? "JSON निर्यात" : "Export JSON"}</button>
+                  </div>
+                  {filteredAudit.length ? <div className="cv-admin-table-wrap"><table className="cv-admin-table"><thead><tr><th>Time</th><th>Action</th><th>Actor ID</th><th>Resource</th></tr></thead><tbody>
+                    {filteredAudit.map((entry) => <tr key={entry.id}><td>{new Date(entry.created_at).toLocaleString()}</td><td>{entry.action}</td><td>{entry.actor_user_id ?? "—"}</td><td>{entry.resource_type || "—"} {entry.resource_id || ""}</td></tr>)}
+                  </tbody></table></div> : <p className="cv-subtle">No audit records match current filters.</p>}
+                  <div className="cv-directory-pagination">
+                    <button type="button" className="cv-button cv-button-quiet" disabled={auditFilters.offset === 0} onClick={() => setAuditFilters((f) => ({ ...f, offset: Math.max(0, f.offset - 25) }))}>{hi ? "पिछला" : "Previous"}</button>
+                    <span>{hi ? "पृष्ठ" : "Page"} {Math.floor(auditFilters.offset / 25) + 1} · {data.auditTotal} {hi ? "रिकॉर्ड" : "total"}</span>
+                    <button type="button" className="cv-button cv-button-quiet" disabled={auditFilters.offset + 25 >= data.auditTotal} onClick={() => setAuditFilters((f) => ({ ...f, offset: f.offset + 25 }))}>{hi ? "अगला" : "Next"}</button>
+                  </div>
+                </>
+              );
+            })()}
           </AdminSection>
 
-          <AdminSection title={hi ? "सूचना वितरण" : "Notification delivery outcomes"}>
-            {data.notifications.length ? <div className="cv-admin-table-wrap"><table className="cv-admin-table"><thead><tr><th>Time</th><th>Event</th><th>Channel</th><th>Outcome</th></tr></thead><tbody>
-              {data.notifications.map((item) => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.event_type}</td><td>{item.channel}</td><td>{item.status}{item.failure_code ? ` · ${item.failure_code}` : ""}</td></tr>)}
-            </tbody></table></div> : <p className="cv-subtle">No notification delivery attempts have been recorded.</p>}
+          <AdminSection title={hi ? "सूचना वितरण एक्सप्लोरर" : "Notification delivery explorer"}>
+            {(() => {
+              const filteredNotifs = data.notifications.filter((item) => {
+                if (!notifFilters.search.trim()) return true;
+                const q = notifFilters.search.toLowerCase();
+                return (item.event_type || "").toLowerCase().includes(q) || (item.channel || "").toLowerCase().includes(q) || (item.status || "").toLowerCase().includes(q);
+              });
+              return (
+                <>
+                  <div className="cv-admin-explorer-controls">
+                    <input type="text" className="cv-input" style={{ maxWidth: "200px" }} placeholder={hi ? "खोजें…" : "Search visible rows…"} value={notifFilters.search} onChange={(e) => setNotifFilters({ ...notifFilters, search: e.target.value })} />
+                    <input type="text" className="cv-input" style={{ maxWidth: "200px" }} placeholder={hi ? "Event type" : "Exact event_type…"} value={notifFilters.event_type} onChange={(e) => setNotifFilters({ ...notifFilters, event_type: e.target.value, offset: 0 })} />
+                    <select className="cv-select" style={{ maxWidth: "150px" }} value={notifFilters.status} onChange={(e) => setNotifFilters({ ...notifFilters, status: e.target.value, offset: 0 })}>
+                      <option value="">{hi ? "सभी स्थितियाँ" : "All statuses"}</option>
+                      <option value="delivered">delivered</option>
+                      <option value="sent">sent</option>
+                      <option value="failed">failed</option>
+                    </select>
+                    <input type="date" className="cv-input" style={{ maxWidth: "155px" }} aria-label={hi ? "सूचना शुरुआती तारीख" : "Notifications since date"} value={notifFilters.since} onChange={(e) => setNotifFilters({ ...notifFilters, since: e.target.value, offset: 0 })} />
+                    <input type="date" className="cv-input" style={{ maxWidth: "155px" }} aria-label={hi ? "सूचना अंतिम तारीख" : "Notifications until date"} value={notifFilters.until} onChange={(e) => setNotifFilters({ ...notifFilters, until: e.target.value, offset: 0 })} />
+                    <button type="button" className="cv-button cv-button-quiet" onClick={() => downloadExportFile(toCsv(filteredNotifs, ["id", "created_at", "event_type", "channel", "status", "failure_code", "user_id"]), "carevoice-notifications.csv", "text/csv;charset=utf-8")}>{hi ? "CSV निर्यात" : "Export CSV"}</button>
+                    <button type="button" className="cv-button cv-button-quiet" onClick={() => downloadExportFile(JSON.stringify(filteredNotifs, null, 2), "carevoice-notifications.json", "application/json")}>{hi ? "JSON निर्यात" : "Export JSON"}</button>
+                  </div>
+                  {filteredNotifs.length ? <div className="cv-admin-table-wrap"><table className="cv-admin-table"><thead><tr><th>Time</th><th>Event</th><th>Channel</th><th>Outcome</th></tr></thead><tbody>
+                    {filteredNotifs.map((item) => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.event_type}</td><td>{item.channel}</td><td>{item.status}{item.failure_code ? ` · ${item.failure_code}` : ""}</td></tr>)}
+                  </tbody></table></div> : <p className="cv-subtle">No notification delivery attempts match current filters.</p>}
+                  <div className="cv-directory-pagination">
+                    <button type="button" className="cv-button cv-button-quiet" disabled={notifFilters.offset === 0} onClick={() => setNotifFilters((f) => ({ ...f, offset: Math.max(0, f.offset - 25) }))}>{hi ? "पिछला" : "Previous"}</button>
+                    <span>{hi ? "पृष्ठ" : "Page"} {Math.floor(notifFilters.offset / 25) + 1} · {data.notificationsTotal} {hi ? "रिकॉर्ड" : "total"}</span>
+                    <button type="button" className="cv-button cv-button-quiet" disabled={notifFilters.offset + 25 >= data.notificationsTotal} onClick={() => setNotifFilters((f) => ({ ...f, offset: f.offset + 25 }))}>{hi ? "अगला" : "Next"}</button>
+                  </div>
+                </>
+              );
+            })()}
           </AdminSection>
         </>
       )}
+
+      <Modal
+        isOpen={Boolean(pendingToggleAccount)}
+        onClose={() => setPendingToggleAccount(null)}
+        title={pendingToggleAccount?.is_active ? (hi ? "खाता निष्क्रिय करें" : "Deactivate Account") : (hi ? "खाता सक्रिय करें" : "Activate Account")}
+        size="small"
+        language={language}
+      >
+        <div className="cv-form">
+          <p className="cv-subtle">
+            {pendingToggleAccount?.id === currentUser?.id
+              ? (hi ? "अपना स्वयं का खाता निष्क्रिय करने पर आप तुरंत साइन आउट हो जाएंगे।" : "Deactivating your own account will immediately sign you out.")
+              : pendingToggleAccount?.is_active
+              ? (hi ? `क्या आप ${pendingToggleAccount?.full_name} (${pendingToggleAccount?.email}) को निष्क्रिय करना चाहते हैं?` : `Deactivate ${pendingToggleAccount?.full_name} (${pendingToggleAccount?.email}) and revoke active sessions?`)
+              : (hi ? `क्या आप ${pendingToggleAccount?.full_name} (${pendingToggleAccount?.email}) को पुनः सक्रिय करना चाहते हैं?` : `Re-activate ${pendingToggleAccount?.full_name} (${pendingToggleAccount?.email})?`)}
+          </p>
+          <div className="cv-card-actions">
+            <button type="button" className="cv-button cv-button-quiet" onClick={() => setPendingToggleAccount(null)}>
+              {hi ? "रद्द करें" : "Cancel"}
+            </button>
+            <button type="button" className="cv-button cv-button-primary" onClick={() => confirmUpdateUser(pendingToggleAccount)}>
+              {pendingToggleAccount?.is_active ? (hi ? "निष्क्रिय करें" : "Confirm Deactivate") : (hi ? "सक्रिय करें" : "Confirm Activate")}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

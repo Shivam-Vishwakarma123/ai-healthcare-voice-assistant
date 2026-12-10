@@ -1,10 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import Billing from "./components/Billing";
-import AdminManagement from "./components/AdminManagement";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import VoiceAssistant from "./components/VoiceAssistant";
-import { PatientHealthRecords } from "./components/PatientHealthRecords";
-import { DoctorWorkspace } from "./components/DoctorWorkspace";
-import { DPDPPrivacyCenter } from "./components/DPDPPrivacyCenter";
 import { InlineSpinner, PageLoader, TopProgressBar } from "./components/Loaders";
 import {
   AppointmentsPage,
@@ -19,11 +14,24 @@ import {
 } from "./components/PortalScreens";
 import PublicTriage from "./components/PublicTriage";
 import { useToast } from "./components/ToastProvider";
+import { useAutoRefresh } from "./hooks/useAutoRefresh";
 import { apiRequest, readCachedUser } from "./services/api";
 import { applyTheme, persistThemePreference, readThemePreference } from "./services/theme";
 import "./App.css";
 import "./portal.css";
 import "./healthcare.css";
+
+const Billing = lazy(() => import("./components/Billing"));
+const AdminManagement = lazy(() => import("./components/AdminManagement"));
+const DoctorWorkspace = lazy(() =>
+  import("./components/DoctorWorkspace").then((mod) => ({ default: mod.DoctorWorkspace })),
+);
+const PatientHealthRecords = lazy(() =>
+  import("./components/PatientHealthRecords").then((mod) => ({ default: mod.PatientHealthRecords })),
+);
+const DPDPPrivacyCenter = lazy(() =>
+  import("./components/DPDPPrivacyCenter").then((mod) => ({ default: mod.DPDPPrivacyCenter })),
+);
 
 const emptyProfile = { full_name: "", email: "", age: "", gender: "prefer_not_to_say" };
 const navigation = [
@@ -84,6 +92,9 @@ export default function App() {
   const [patients, setPatients] = useState([]);
   const [recentAppointment, setRecentAppointment] = useState(null);
   const [billingRequest, setBillingRequest] = useState(null);
+  const [bookingDoctorPrefill, setBookingDoctorPrefill] = useState(null);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [profile, setProfile] = useState(emptyProfile);
   const [accountLoading, setAccountLoading] = useState(Boolean(!isPasswordResetPath && storageGet("ahva_token")));
   const [busy, setBusy] = useState(false);
@@ -116,6 +127,40 @@ export default function App() {
     toast(notice, "success");
     setNotice("");
   }, [notice, toast]);
+
+  const refreshNavBadges = useCallback(async () => {
+    if (!token || !user) return;
+    try {
+      const notifPage = await apiRequest("/notifications/me?limit=1", token);
+      if (typeof notifPage?.unread_count === "number") {
+        setUnreadNotifications(notifPage.unread_count);
+      }
+    } catch {
+      // Non-critical background badge refresh
+    }
+    if (user?.role === "platform_admin") {
+      try {
+        const queue = await apiRequest("/providers/review-queue", token);
+        const totalPending =
+          (queue?.hospitals?.length || 0) +
+          (queue?.doctors?.length || 0) +
+          (queue?.qualifications?.length || 0);
+        setPendingReviewCount(totalPending);
+      } catch {
+        // Non-critical badge refresh
+      }
+    }
+  }, [token, user]);
+
+  useEffect(() => {
+    if (token && user) refreshNavBadges();
+    else {
+      setUnreadNotifications(0);
+      setPendingReviewCount(0);
+    }
+  }, [token, user, refreshNavBadges]);
+
+  useAutoRefresh(refreshNavBadges, 30000, Boolean(token && user));
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -501,8 +546,8 @@ export default function App() {
     : [
         ...(isDoctor ? [{ id: "Doctor workspace", icon: "🩺", en: "Doctor workspace", hi: "डॉक्टर कार्यक्षेत्र" }] : []),
         ...(isAdmin ? administrationNavigation : []),
-        ...providerNavigation.filter((item) => item.id !== "Doctor workspace" && (item.id !== "Provider dashboard" || user?.role !== "platform_admin")),
-        ...navigation.filter((item) => ["Find care", "Appointments"].includes(item.id)),
+        ...providerNavigation.filter((item) => item.id !== "Doctor workspace"),
+        ...navigation.filter((item) => ["Find care", "Appointments", "Notifications"].includes(item.id)),
         ...(canAccessBilling ? navigation.filter((item) => item.id === "Billing") : []),
       ];
   const currentPage = visibleNavigation.find((item) => item.id === page);
@@ -533,11 +578,25 @@ export default function App() {
         </div>
         <div className="cv-nav-label">{isHindi ? "आपका कार्यक्षेत्र" : "YOUR WORKSPACE"}</div>
         <nav className="cv-navigation" aria-label={isHindi ? "मुख्य नेविगेशन" : "Main navigation"}>
-          {visibleNavigation.map((item) => (
-            <button key={item.id} className={`cv-nav-item ${page === item.id ? "active" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => handleNavClick(item.id)}>
-              <span aria-hidden="true">{item.icon}</span><span>{isHindi ? item.hi : item.en}</span>
-            </button>
-          ))}
+          {visibleNavigation.map((item) => {
+            const badgeCount =
+              item.id === "Notifications"
+                ? unreadNotifications
+                : item.id === "Provider dashboard" && user?.role === "platform_admin"
+                ? pendingReviewCount
+                : 0;
+            return (
+              <button key={item.id} className={`cv-nav-item ${page === item.id ? "active" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => handleNavClick(item.id)}>
+                <span aria-hidden="true">{item.icon}</span>
+                <span>{isHindi ? item.hi : item.en}</span>
+                {badgeCount > 0 && (
+                  <span className="cv-nav-badge" aria-label={isHindi ? `${badgeCount} नए` : `${badgeCount} pending`}>
+                    {badgeCount > 99 ? "99+" : badgeCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
         <div className="cv-sidebar-emergency"><span aria-hidden="true">!</span><div><strong>{isHindi ? "आपातकाल?" : "Need urgent help?"}<br /><a href="tel:112">112</a> / <a href="tel:108">108</a></strong><p>{isHindi ? "सुरक्षा जाँच में देरी न करें।" : "Do not delay urgent care for an online check."}</p></div></div>
         <div className="cv-sidebar-account">
@@ -570,6 +629,20 @@ export default function App() {
             <div className="cv-breadcrumb"><span>{isHindi ? "कार्यस्थान" : "Workspace"}</span><b aria-hidden="true">/</b><strong>{pageLabel}</strong></div>
           </div>
           <div className="cv-topbar-actions">
+            <button
+              type="button"
+              className={`cv-button cv-button-quiet cv-bell-btn ${page === "Notifications" ? "active" : ""}`}
+              onClick={() => handleNavClick("Notifications")}
+              aria-label={
+                unreadNotifications > 0
+                  ? (isHindi ? `सूचनाएँ (${unreadNotifications} अपाठित)` : `Notifications (${unreadNotifications} unread)`)
+                  : (isHindi ? "सूचनाएँ" : "Notifications")
+              }
+              title={isHindi ? "सूचना इनबॉक्स" : "Notification inbox"}
+            >
+              <span aria-hidden="true">🔔</span>
+              {unreadNotifications > 0 && <span className="cv-bell-count">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}
+            </button>
             <LanguageToggle language={language} setLanguage={changeLanguage} />
             <ThemeSelector theme={theme} setTheme={changeTheme} language={language} />
             <span className="cv-session-status"><i aria-hidden="true" />{isHindi ? "सुरक्षित सत्र" : "Signed-in session"}</span>
@@ -578,24 +651,24 @@ export default function App() {
         </header>
         <div className="cv-content">
           {accountLoading ? <PageLoader label={isHindi ? "आपका खाता लोड हो रहा है…" : "Loading your account…"} metricCount={4} rowCount={3} /> : (
-            <>
+            <Suspense fallback={<PageLoader label={isHindi ? "मॉड्यूल लोड हो रहा है…" : "Loading workspace module…"} metricCount={3} rowCount={3} />}>
               {page === "Overview" && (user?.role === "patient"
                 ? <DashboardPage user={user} patient={patients[0]} token={token} onNavigate={setPage} language={language} />
-                : <ProviderDashboardPage user={user} token={token} onUserUpdated={updateCurrentUser} language={language} onNavigate={setPage} />)}
-              {page === "Provider dashboard" && <ProviderDashboardPage user={user} token={token} onUserUpdated={updateCurrentUser} language={language} onNavigate={setPage} />}
+                : <ProviderDashboardPage user={user} token={token} onUserUpdated={updateCurrentUser} language={language} onNavigate={setPage} onQueueUpdated={refreshNavBadges} />)}
+              {page === "Provider dashboard" && <ProviderDashboardPage user={user} token={token} onUserUpdated={updateCurrentUser} language={language} onNavigate={setPage} onQueueUpdated={refreshNavBadges} />}
               {page === "Doctor workspace" && isDoctor && <DoctorWorkspace token={token} user={user} language={language} onNavigate={setPage} />}
               {page === "Administration" && isAdmin && <AdminManagement token={token} user={user} onUserUpdated={updateCurrentUser} onSessionInvalidated={signOut} language={language} />}
-              {page === "Find care" && <CareDirectoryPage token={token} onNavigate={setPage} onAppointmentBooked={(appointment) => { setRecentAppointment(appointment); setPage("Appointments"); }} language={language} canBook={user?.role === "patient"} />}
+              {page === "Find care" && <CareDirectoryPage token={token} onNavigate={setPage} onAppointmentBooked={(appointment) => { setRecentAppointment(appointment); setPage("Appointments"); refreshNavBadges(); }} language={language} canBook={user?.role === "patient"} patient={patients[0]} preselectedDoctor={bookingDoctorPrefill} onPreselectedHandled={() => setBookingDoctorPrefill(null)} />}
               {page === "Appointments" && <AppointmentsPage token={token} language={language} user={user} patient={patients[0]} recentAppointment={recentAppointment} onNavigate={(nextPage, request) => { if (nextPage === "Billing") setBillingRequest(request || null); setPage(nextPage); }} />}
               {page === "Health records" && <PatientHealthRecords token={token} user={user} language={language} onNavigate={setPage} />}
               {page === "Symptom check" && <TriagePage language={language} token={token} onNavigate={setPage} />}
-              {page === "Assistant" && <><ScreenTitle title={isHindi ? "CareVoice सहायक" : "CareVoice assistant"} description={isHindi ? "सामान्य स्वास्थ्य जानकारी के लिए लिखें या बोलें।" : "Type or speak for general health information. This is not a diagnosis or a substitute for care."} /><VoiceAssistant token={token} language={language} onNavigate={setPage} /></>}
+              {page === "Assistant" && <><ScreenTitle title={isHindi ? "CareVoice सहायक" : "CareVoice assistant"} description={isHindi ? "सामान्य स्वास्थ्य जानकारी के लिए लिखें या बोलें।" : "Type or speak for general health information. This is not a diagnosis or a substitute for care."} /><VoiceAssistant token={token} language={language} onNavigate={setPage} onBookDoctor={user?.role === "patient" ? (doc) => { setBookingDoctorPrefill(doc); setPage("Find care"); } : undefined} /></>}
               {page === "Profile" && user?.role === "patient" && <ProfilePage profile={profile} setProfile={setProfile} patient={patients[0]} busy={busy} onSave={saveProfile} onDelete={deleteProfile} token={token} user={user} onUserUpdated={updateCurrentUser} language={language} />}
               {page === "Privacy" && <DPDPPrivacyCenter token={token} user={user} language={language} onNavigate={setPage} />}
-              {page === "Notifications" && <NotificationsPage token={token} user={user} onUserUpdated={updateCurrentUser} language={language} />}
+              {page === "Notifications" && <NotificationsPage token={token} user={user} onUserUpdated={updateCurrentUser} language={language} onUnreadChange={setUnreadNotifications} />}
               {page === "Billing" && canAccessBilling && <Billing token={token} user={user} language={language} target={billingRequest} onTargetHandled={() => setBillingRequest(null)} />}
               {page === "Medical records" && <PatientHealthRecords token={token} user={user} language={language} onNavigate={setPage} />}
-            </>
+            </Suspense>
           )}
         </div>
       </main>

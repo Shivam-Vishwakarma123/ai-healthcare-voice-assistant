@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.auth.security import get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
+from app.services.notification_service import notify_user
 from app.models.billing import Invoice
 from app.models.clinical import (
     ClinicalNote,
@@ -254,7 +255,10 @@ def get_patient_timeline(
     # 3. Clinical Notes (Patient only sees finalized; doctor sees draft & finalized)
     notes_query = select(ClinicalNote).where(ClinicalNote.patient_user_id == target_id)
     if user.role == "patient":
-        notes_query = notes_query.where(ClinicalNote.status == "finalized")
+        notes_query = notes_query.where(
+            ClinicalNote.status.in_(["finalized", "amended"]),
+            ClinicalNote.is_ai_draft == False,  # noqa: E712
+        )
     notes = db.scalars(notes_query).all()
     for note in notes:
         doc = db.get(Doctor, note.doctor_id)
@@ -278,7 +282,10 @@ def get_patient_timeline(
     # 4. Prescriptions
     presc_query = select(Prescription).where(Prescription.patient_user_id == target_id)
     if user.role == "patient":
-        presc_query = presc_query.where(Prescription.status == "finalized")
+        presc_query = presc_query.where(
+            Prescription.status.in_(["finalized", "amended"]),
+            Prescription.is_ai_draft == False,  # noqa: E712
+        )
     prescriptions = db.scalars(presc_query).all()
     for rx in prescriptions:
         doc = db.get(Doctor, rx.doctor_id)
@@ -455,13 +462,19 @@ def get_patient_overview(
     # Prescriptions
     presc_query = select(Prescription).where(Prescription.patient_user_id == target_id)
     if user.role == "patient":
-        presc_query = presc_query.where(Prescription.status == "finalized")
+        presc_query = presc_query.where(
+            Prescription.status.in_(["finalized", "amended"]),
+            Prescription.is_ai_draft == False,  # noqa: E712
+        )
     prescriptions = db.scalars(presc_query.order_by(Prescription.created_at.desc()).limit(5)).all()
 
     # Notes
     notes_query = select(ClinicalNote).where(ClinicalNote.patient_user_id == target_id)
     if user.role == "patient":
-        notes_query = notes_query.where(ClinicalNote.status == "finalized")
+        notes_query = notes_query.where(
+            ClinicalNote.status.in_(["finalized", "amended"]),
+            ClinicalNote.is_ai_draft == False,  # noqa: E712
+        )
     notes = db.scalars(notes_query.order_by(ClinicalNote.created_at.desc()).limit(5)).all()
 
     # Appointments
@@ -533,10 +546,15 @@ def get_patient_overview(
         for v in db_vitals
     ]
 
-    # Total record counts
+    # Total record counts (patients see only finalized/signed clinician records)
     docs_count = db.scalar(select(func.count(MedicalDocument.id)).where(MedicalDocument.patient_user_id == target_id)) or 0
-    total_rx_count = db.scalar(select(func.count(Prescription.id)).where(Prescription.patient_user_id == target_id)) or 0
-    total_notes_count = db.scalar(select(func.count(ClinicalNote.id)).where(ClinicalNote.patient_user_id == target_id)) or 0
+    rx_count_q = select(func.count(Prescription.id)).where(Prescription.patient_user_id == target_id)
+    notes_count_q = select(func.count(ClinicalNote.id)).where(ClinicalNote.patient_user_id == target_id)
+    if user.role == "patient":
+        rx_count_q = rx_count_q.where(Prescription.status.in_(["finalized", "amended"]), Prescription.is_ai_draft == False)  # noqa: E712
+        notes_count_q = notes_count_q.where(ClinicalNote.status.in_(["finalized", "amended"]), ClinicalNote.is_ai_draft == False)  # noqa: E712
+    total_rx_count = db.scalar(rx_count_q) or 0
+    total_notes_count = db.scalar(notes_count_q) or 0
     total_reports_count = db.scalar(select(func.count(MedicalReport.id)).where(MedicalReport.patient_user_id == target_id)) or 0
     total_allergies_count = len(allergies)
     total_vitals_count = db.scalar(select(func.count(PatientVital.id)).where(PatientVital.patient_user_id == target_id)) or 0
@@ -811,8 +829,11 @@ def list_clinical_notes(
     if appointment_id:
         query = query.where(ClinicalNote.appointment_id == appointment_id)
 
-    if user.role == "patient" and not include_drafts:
-        query = query.where(ClinicalNote.status == "finalized")
+    if user.role == "patient":
+        query = query.where(
+            ClinicalNote.status.in_(["finalized", "amended"]),
+            ClinicalNote.is_ai_draft == False,  # noqa: E712
+        )
     elif doctor:
         query = query.where(ClinicalNote.doctor_id == doctor.id)
 
@@ -948,6 +969,17 @@ def finalize_clinical_note(
 
     record_audit(db, request, "records.notes.finalize", actor=user, resource_type="clinical_note", resource_id=note.id)
     db.commit()
+
+    patient_user = db.get(User, note.patient_user_id)
+    doctor = db.get(Doctor, note.doctor_id)
+    if patient_user is not None:
+        notify_user(
+            db,
+            patient_user,
+            "clinical.note.finalized",
+            hospital_id=doctor.hospital_id if doctor else None,
+        )
+
     return ClinicalNoteRead.model_validate(note)
 
 
@@ -1091,8 +1123,11 @@ def list_prescriptions(
     doctor = _check_doctor_or_patient_access(db, user, target_id)
 
     query = select(Prescription).where(Prescription.patient_user_id == target_id)
-    if user.role == "patient" and not include_drafts:
-        query = query.where(Prescription.status.in_(["finalized", "amended"]))
+    if user.role == "patient":
+        query = query.where(
+            Prescription.status.in_(["finalized", "amended"]),
+            Prescription.is_ai_draft == False,  # noqa: E712
+        )
     elif doctor:
         query = query.where(Prescription.doctor_id == doctor.id)
 
@@ -1206,6 +1241,17 @@ def finalize_prescription(
 
     record_audit(db, request, "records.prescriptions.finalize", actor=user, resource_type="prescription", resource_id=presc.id)
     db.commit()
+
+    patient_user = db.get(User, presc.patient_user_id)
+    doctor = db.get(Doctor, presc.doctor_id)
+    if patient_user is not None:
+        notify_user(
+            db,
+            patient_user,
+            "clinical.prescription.finalized",
+            hospital_id=doctor.hospital_id if doctor else None,
+        )
+
     return PrescriptionRead.model_validate(presc)
 
 
@@ -1424,6 +1470,16 @@ def review_medical_report(
 
     record_audit(db, request, "records.reports.review", actor=user, resource_type="medical_report", resource_id=report.id)
     db.commit()
+
+    patient_user = db.get(User, report.patient_user_id)
+    if patient_user is not None:
+        notify_user(
+            db,
+            patient_user,
+            "clinical.report.reviewed",
+            hospital_id=doctor.hospital_id if doctor else None,
+        )
+
     return MedicalReportRead.model_validate(report)
 
 

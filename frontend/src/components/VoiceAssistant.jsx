@@ -14,11 +14,12 @@ function assistantErrorMessage(message, hindi) {
 }
 
 // Interactive AI voice and text health assistant providing clinical triage, RAG evidence citations, and doctor discovery.
-export default function VoiceAssistant({ token, language = "en", onNavigate }) {
+export default function VoiceAssistant({ token, language = "en", onNavigate, onBookDoctor }) {
   const toast = useToast();
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [savingReport, setSavingReport] = useState(false);
   const [listening, setListening] = useState(false);
   const [transcriptionBusy, setTranscriptionBusy] = useState(false);
   const [speechConfig, setSpeechConfig] = useState(null);
@@ -184,13 +185,12 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
         }),
       });
 
-      if (result.conversation_id && !activeConversationId) {
-        setActiveConversationId(result.conversation_id);
-        // Refresh conversations list
+      if (result.conversation_id) {
+        if (!activeConversationId) setActiveConversationId(result.conversation_id);
         if (consentToStore && token) {
           apiRequest("/assistant/conversations", token).then((data) => {
             if (Array.isArray(data)) setConversations(data);
-          });
+          }).catch(() => {});
         }
       }
 
@@ -206,6 +206,9 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
         retrieval_confidence: result.retrieval_confidence ?? null,
       };
       setMessages((current) => [...current, answer]);
+      if (result.conversation_id && !activeConversationId) {
+        setActiveConversationId(result.conversation_id);
+      }
     } catch (requestError) {
       setError(assistantErrorMessage(requestError.message, hi));
       setMessages((current) => current.slice(0, -1));
@@ -213,6 +216,44 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveAssessmentReport() {
+    if (!token || savingReport) return;
+    setSavingReport(true);
+    try {
+      const report = await apiRequest("/records/reports/generate", token, {
+        method: "POST",
+        body: JSON.stringify({
+          conversation_id: activeConversationId || null,
+          report_type: "symptom_assessment",
+        }),
+      });
+      toast(
+        hi
+          ? `आकलन रिपोर्ट (${report.report_id || "Saved"}) स्वास्थ्य रिकॉर्ड में सहेजी गई।`
+          : `Assessment report (${report.report_id || "Saved"}) added to your Health Records.`,
+        "success",
+        {
+          language,
+          action: onNavigate
+            ? { label: hi ? "रिकॉर्ड देखें" : "View Records", onClick: () => onNavigate("Health records") }
+            : undefined,
+        },
+      );
+    } catch (err) {
+      toast(
+        err?.message || (hi ? "मूल्यांकन रिपोर्ट सहेजी नहीं जा सकी।" : "Could not save assessment report."),
+        "error",
+        { language },
+      );
+    } finally {
+      setSavingReport(false);
+    }
+  }
+
+  function applyQuickChip(snippet) {
+    setDraft((prev) => (prev.trim() ? `${prev.trim()} · ${snippet}` : snippet));
   }
 
   // Initiates microphone capture routing to browser Web Speech API or server-side Whisper transcription.
@@ -548,13 +589,13 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
                           <span className="cv-doctor-card-fee">
                             ₹{Math.round(doc.fee_minor / 100)}
                           </span>
-                          {onNavigate && (
+                          {(onBookDoctor || onNavigate) && (
                             <button
                               type="button"
                               className="cv-doctor-book-btn"
-                              onClick={() => onNavigate("Find care")}
+                              onClick={() => (onBookDoctor ? onBookDoctor(doc) : onNavigate("Find care"))}
                             >
-                              {hi ? "बुक करें →" : "Book appointment →"}
+                              {hi ? "बुक विज़िट →" : "Book visit →"}
                             </button>
                           )}
                         </div>
@@ -565,9 +606,22 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
               )}
 
               {message.role === "assistant" && (
-                <button className="text-button" type="button" onClick={() => speak(message.content)}>
-                  🔊 {hi ? "ज़ोर से सुनें" : "Read aloud"}
-                </button>
+                <div className="cv-assistant-message-actions">
+                  <button className="text-button" type="button" onClick={() => speak(message.content)}>
+                    🔊 {hi ? "ज़ोर से सुनें" : "Read aloud"}
+                  </button>
+                  {token && index === messages.length - 1 && (
+                    <button
+                      className="cv-button cv-button-quiet"
+                      type="button"
+                      disabled={savingReport}
+                      onClick={saveAssessmentReport}
+                    >
+                      {savingReport && <InlineSpinner />}
+                      📄 {hi ? "स्वास्थ्य रिकॉर्ड में रिपोर्ट सहेजें" : "Save Assessment Report to Health Records"}
+                    </button>
+                  )}
+                </div>
               )}
             </article>
           ))}
@@ -586,6 +640,32 @@ export default function VoiceAssistant({ token, language = "en", onNavigate }) {
               subtext={hi ? "आपातकालीन नियम व सत्यापित स्वास्थ्य स्रोत" : "Safety triage & verified public-health sources"}
             />
           )}
+        </div>
+
+        <div className="cv-quick-chips-bar" aria-label={hi ? "त्वरित लक्षण संदर्भ" : "Quick clinical context chips"}>
+          {(hi
+            ? [
+                "अवधि: 2-3 दिन से",
+                "लक्षण की गंभीरता: मध्यम",
+                "तापमान: 100-101°F",
+                "सांस लेने में कठिनाई नहीं है",
+              ]
+            : [
+                "Duration: 2–3 days",
+                "Severity: Moderate",
+                "Temperature: ~101°F",
+                "No chest pain or shortness of breath",
+              ]
+          ).map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              className="cv-filter-chip"
+              onClick={() => applyQuickChip(chip)}
+            >
+              + {chip}
+            </button>
+          ))}
         </div>
 
         <form className="chat-form" onSubmit={sendMessage}>

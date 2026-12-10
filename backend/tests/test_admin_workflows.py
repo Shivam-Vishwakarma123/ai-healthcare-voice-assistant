@@ -257,6 +257,35 @@ def test_platform_admin_account_scope_and_hospital_scoped_activation(monkeypatch
             )
             assert unauthorized_patient_change.status_code == 403
 
+            forbidden_provisioning = client.post(
+                "/api/v1/admin/accounts",
+                headers=_headers(tokens["hospital_admin"]),
+                json={
+                    "full_name": "Unauthorized Admin Account",
+                    "email": f"unauthorized-{uuid4()}@example.test",
+                    "role": "hospital_admin",
+                    "hospital_id": ids["hospital_one"],
+                    "password": "ValidPassword@2026!",
+                    "password_confirmation": "ValidPassword@2026!",
+                },
+            )
+            assert forbidden_provisioning.status_code == 403
+
+            staff_provisioned = client.post(
+                "/api/v1/admin/accounts",
+                headers=_headers(tokens["platform_admin"]),
+                json={
+                    "full_name": "Platform Provisioned Staff",
+                    "email": f"staff-{uuid4()}@example.test",
+                    "role": "hospital_staff",
+                    "hospital_id": ids["hospital_one"],
+                    "password": "ValidPassword@2026!",
+                    "password_confirmation": "ValidPassword@2026!",
+                },
+            )
+            assert staff_provisioned.status_code == 201
+            assert staff_provisioned.json()["role"] == "hospital_staff"
+
             deactivated = client.patch(
                 f"/api/v1/admin/users/{ids['staff_one']}",
                 headers=_headers(tokens["hospital_admin"]),
@@ -273,21 +302,6 @@ def test_platform_admin_account_scope_and_hospital_scoped_activation(monkeypatch
             assert managed_admin.status_code == 200
             assert managed_admin.json()["role"] == "hospital_admin"
             assert managed_admin.json()["is_active"] is False
-
-            forbidden_provisioning = client.post(
-                "/api/v1/admin/accounts",
-                headers=_headers(tokens["platform_admin"]),
-                json={
-                    "full_name": "Unauthorized Staff Account",
-                    "email": f"unauthorized-{uuid4()}@example.test",
-                    "role": "doctor",
-                    "hospital_id": ids["hospital_one"],
-                    "doctor_id": ids["doctor_one"],
-                    "password": "ValidPassword@2026!",
-                    "password_confirmation": "ValidPassword@2026!",
-                },
-            )
-            assert forbidden_provisioning.status_code == 403
 
             provisioned = client.post(
                 "/api/v1/admin/accounts",

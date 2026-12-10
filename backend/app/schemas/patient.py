@@ -57,8 +57,11 @@ class PatientRead(BaseModel):
 class PatientNotificationRead(BaseModel):
     id: int
     event_type: str
+    category: str = "general"
     channel: str
     status: str
+    is_read: bool = False
+    read_at: datetime | None = None
     created_at: datetime
     title: str
     title_hi: str
@@ -70,6 +73,7 @@ class PatientNotificationRead(BaseModel):
 class PatientNotificationPage(BaseModel):
     items: list[PatientNotificationRead]
     total: int
+    unread_count: int = 0
     limit: int
     offset: int
 
