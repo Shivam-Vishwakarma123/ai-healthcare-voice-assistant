@@ -782,7 +782,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — NOT A REAL PATIENT ASSESSMENT
+                  AI CLINICAL SUMMARY — NOT A MEDICAL DIAGNOSIS
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   {filteredReports.length === reports.length
@@ -1030,7 +1030,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — MULTI-TURN AI CONSULTATION TRANSCRIPTS
+                  MULTI-TURN AI CONSULTATION TRANSCRIPTS
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   {isHindi ? `कुल ${conversations.length} परामर्श संवाद` : `${conversations.length} interactive consultation transcripts`}
@@ -1137,7 +1137,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — DOCTOR-SIGNED DIGITAL PRESCRIPTIONS
+                  DOCTOR-SIGNED DIGITAL PRESCRIPTIONS
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   {filteredPrescriptions.length === prescriptions.length
@@ -1404,7 +1404,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — CLINICIAN CONSULTATION ENCOUNTER NOTES
+                  CLINICIAN CONSULTATION ENCOUNTER NOTES
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   {filteredNotes.length === notes.length
@@ -1776,7 +1776,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
               {/* Documents List */}
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — VERIFIED CLINICAL DIAGNOSTIC REPORTS & LAB OBSERVATIONS
+                  CLINICAL DIAGNOSTIC REPORTS & LAB OBSERVATIONS
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   {filteredDocs.length === documents.length
@@ -1996,7 +1996,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — PROTOCOL MONITORING & CLINICAL VITAL SIGNS
+                  PROTOCOL MONITORING & CLINICAL VITAL SIGNS
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   Clinical decision protocols active: WHO Proning, Dengue, Hypoglycemia, SNOOP, ORS
@@ -2191,7 +2191,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — VERIFIED PATIENT ALLERGIES &amp; CONTRAINDICATION RULES
+                  PATIENT ALLERGIES &amp; CONTRAINDICATION RULES
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   {isHindi ? `कुल ${allergies.length} दर्ज एलर्जी` : `${allergies.length} documented adverse reactions`}
@@ -2334,7 +2334,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — VERIFIED MEDICAL INVOICES &amp; PAYMENT RECEIPTS
+                  MEDICAL INVOICES &amp; PAYMENT RECEIPTS
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   {filteredInvoices.length === invoices.length
@@ -2519,7 +2519,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — POST-CONSULTATION PATIENT CARE GUIDES (EN / HI)
+                  POST-CONSULTATION PATIENT CARE GUIDES (EN / HI)
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   Clinical Primacy Enforced: Only finalized clinician encounter notes
@@ -2757,7 +2757,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — ASSIGNED MULTIDISCIPLINARY CARE TEAM &amp; NETWORK
+                  ASSIGNED MULTIDISCIPLINARY CARE TEAM &amp; NETWORK
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   CareVoice Integrated Health Network
@@ -2861,7 +2861,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
             >
               <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
                 <span className="demo-data-tag">
-                  DEMO DATA — DPDP ACT 2023 PATIENT PRIVACY &amp; CONSENT
+                  DPDP ACT 2023 PATIENT PRIVACY &amp; CONSENT
                 </span>
                 <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
                   Revocable Consent, 48h Cooling-off, FHIR R4 Bundle &amp; PIN-Protected Links
