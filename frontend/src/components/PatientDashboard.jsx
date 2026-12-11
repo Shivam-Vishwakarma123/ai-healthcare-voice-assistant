@@ -450,10 +450,6 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                 <span>👤</span>
                 <span>{patient ? `${patient.gender}, ${patient.age}y` : (isHindi ? "प्रोफ़ाइल अपूर्ण" : "Profile setup pending")}</span>
               </span>
-              <span className="cv-patient-badge synthetic" title="Synthetic development data">
-                <span>🛡️</span>
-                <span>{isHindi ? "डेमो डेटा वातावरण" : "Demo Data Active"}</span>
-              </span>
               <span className="cv-patient-badge">
                 <span>⏱️</span>
                 <span>{isHindi ? "अंतिम अपडेट" : "Last updated"} {new Intl.DateTimeFormat(isHindi ? "hi-IN" : "en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(lastUpdated)} IST</span>
