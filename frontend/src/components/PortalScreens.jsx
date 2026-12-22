@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import PublicTriage from "./PublicTriage";
 import VoiceAssistant from "./VoiceAssistant";
 import Modal from "./Modal";
@@ -21,6 +21,13 @@ import {
   SkeletonRowList,
   TopProgressBar,
 } from "./Loaders";
+
+const ClinicModeBadge = lazy(() =>
+  import("./ClinicPilotHub").then((mod) => ({ default: mod.ClinicModeBadge })),
+);
+const EscalationQueuePanel = lazy(() =>
+  import("./ClinicPilotHub").then((mod) => ({ default: mod.EscalationQueuePanel })),
+);
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
@@ -313,6 +320,7 @@ export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, 
     { id: "appointments", label: hi ? "अपॉइंटमेंट" : "Appointments" },
     { id: "billing", label: hi ? "बिलिंग" : "Billing" },
     { id: "clinical", label: hi ? "क्लिनिकल" : "Clinical" },
+    { id: "escalation", label: hi ? "एस्केलेशन" : "Escalations" },
   ];
 
   return (
@@ -958,6 +966,13 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
       {["doctor", "hospital_staff"].includes(user?.role) && <NotificationContactForm token={token} user={user} onUpdated={onUserUpdated} language={language} />}
       {loading ? <PageLoader label={hi ? "कार्यक्षेत्र लोड हो रहा है…" : "Loading workspace…"} metricCount={4} rowCount={3} /> : !dashboard ? <EmptyState title="Workspace unavailable" description="No dashboard data was returned." /> : (
         <div className="cv-provider-dashboard">
+          {dashboard.pilot_mode && (
+            <div style={{ marginBottom: "12px" }}>
+              <Suspense fallback={null}>
+                <ClinicModeBadge pilotMode={dashboard.pilot_mode} language={language} />
+              </Suspense>
+            </div>
+          )}
           {dashboard.role === "doctor" && dashboard.doctor && (
             <>
               <div className="cv-metrics"><MetricCard icon="✓" label={hi ? "सत्यापन" : "Verification"} value={dashboard.doctor.verification_status} note={hi ? "मंच प्रशासक सत्यापन करते हैं।" : "Only platform administrators can verify a profile."} /></div>
@@ -1030,6 +1045,9 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
             <>
               {user?.role === "hospital_staff" ? (
                 <>
+                  <Suspense fallback={<SkeletonLoader lines={2} label={hi ? "एस्केलेशन कतार लोड हो रही है…" : "Loading escalations…"} />}>
+                    <EscalationQueuePanel token={token} user={user} language={language} />
+                  </Suspense>
                   {/* Hospital Staff Front-Desk Reception & Clinic Operations Command Center */}
                   <div className="cv-metrics" aria-label="Hospital front desk metrics">
                     <MetricCard
@@ -1731,8 +1749,8 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
         const full = docId ? await apiRequest(`/providers/doctors/${docId}`, token) : preselectedDoctor;
         if (!active) return;
         setSelectedDoctor(full);
-        setScheduledFor("");
-        setConsultationType(full?.consultation_types?.[0] || "in_person");
+        setScheduledFor(preselectedDoctor.slotIso || "");
+        setConsultationType(preselectedDoctor.consultationType || full?.consultation_types?.[0] || "in_person");
         setBookingError("");
         setNotice("");
       } catch {
@@ -1746,8 +1764,8 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
           consultation_types: preselectedDoctor.consultation_types || ["in_person"],
           schedules: preselectedDoctor.schedules || [],
         });
-        setScheduledFor("");
-        setConsultationType("in_person");
+        setScheduledFor(preselectedDoctor.slotIso || "");
+        setConsultationType(preselectedDoctor.consultationType || "in_person");
       } finally {
         if (active) onPreselectedHandled?.();
       }

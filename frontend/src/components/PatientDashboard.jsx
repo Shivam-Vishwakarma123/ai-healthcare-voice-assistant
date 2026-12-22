@@ -431,6 +431,28 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
         <PageLoader label={isHindi ? "स्वास्थ्य डैशबोर्ड लोड हो रहा है…" : "Loading your health dashboard…"} metricCount={8} rowCount={3} />
       ) : (
       <>
+      {/* Guided onboarding strip if no patient health profile exists yet */}
+      {!patient && (
+        <div
+          className="cv-card cv-onboarding-banner"
+          role="region"
+          aria-label={isHindi ? "प्रारंभिक स्वास्थ्य प्रोफ़ाइल सेटअप" : "Complete your health profile"}
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "16px", borderLeft: "4px solid var(--cv-accent, #059669)" }}
+        >
+          <div>
+            <strong>{isHindi ? "1-चरण सेटअप: अपनी स्वास्थ्य प्रोफ़ाइल पूरी करें" : "1-Step Setup: Complete Your Health Profile"}</strong>
+            <p className="cv-subtle" style={{ margin: "4px 0 0" }}>
+              {isHindi
+                ? "डॉक्टर को सुरक्षित संदर्भ देने के लिए अपनी आयु और लिंग जानकारी जोड़ें (अन्यथा बुकिंग व रिकॉर्ड अधूरे रह सकते हैं)।"
+                : "Add your age and gender so clinicians have safe context during appointments and records."}
+            </p>
+          </div>
+          <button type="button" className="cv-button cv-button-primary" onClick={() => onNavigate?.("Profile")}>
+            {isHindi ? "प्रोफ़ाइल पूरी करें →" : "Complete profile →"}
+          </button>
+        </div>
+      )}
+
       {/* ----------------------------------------------------------------------
          1. Welcome Section & Clinical Status Banner
          ---------------------------------------------------------------------- */}

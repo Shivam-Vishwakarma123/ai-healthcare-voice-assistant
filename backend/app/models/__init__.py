@@ -14,6 +14,7 @@ from app.models.billing import Invoice, Payment, PaymentWebhookEvent, Refund
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.security import AdminBootstrapState, AuditLog, AuthSession, NotificationDelivery, PasswordResetToken
 from app.models.conversation import AssistantConversation, AssistantMessage
+from app.models.clinic import CareEscalation, ClinicPilotConfig, ConsentLedgerEntry, HospitalFAQ
 from app.models.clinical import (
     ClinicalNote,
     MedicalDocument,
@@ -34,11 +35,15 @@ __all__ = [
     "AssistantMessage",
     "AuditLog",
     "AuthSession",
+    "CareEscalation",
+    "ClinicPilotConfig",
     "ClinicalNote",
+    "ConsentLedgerEntry",
     "Doctor",
     "DoctorQualification",
     "DoctorSchedule",
     "Hospital",
+    "HospitalFAQ",
     "Invoice",
     "KnowledgeChunk",
     "KnowledgeDocument",

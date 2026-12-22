@@ -180,6 +180,7 @@ class KnowledgeStatusResponse(BaseModel):
     approved_hosts: list[str]
     embedding_provider: str
     embedding_model: str
+    rag_enabled: bool = True
     documents: list[dict[str, Any]]
 
 
@@ -558,6 +559,7 @@ def knowledge_status(
         approved_hosts=list(settings.rag_approved_source_hosts),
         embedding_provider=settings.embedding_provider,
         embedding_model=settings.embedding_model,
+        rag_enabled=bool(settings.rag_enabled),
         documents=doc_list,
     )
 

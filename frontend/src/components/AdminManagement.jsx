@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../services/api";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import AdminUserRow, { requiresPlatformAdminDemotionConfirmation } from "./AdminUserRow";
 import Modal from "./Modal";
 import NotificationContactForm from "./NotificationContactForm";
 import { useToast } from "./ToastProvider";
-import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
+import { InlineSpinner, PageLoader, SkeletonLoader, TopProgressBar } from "./Loaders";
+
+const ClinicPilotHub = lazy(() => import("./ClinicPilotHub"));
 
 function downloadExportFile(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
@@ -514,6 +516,15 @@ export default function AdminManagement({
               );
             })()}
           </AdminSection>
+
+          <Suspense fallback={<SkeletonLoader lines={4} label={hi ? "पायलट हब लोड हो रहा है…" : "Loading clinic pilot hub…"} />}>
+            <ClinicPilotHub
+              token={token}
+              user={currentUser}
+              hospitals={data.hospitals || []}
+              language={language}
+            />
+          </Suspense>
         </>
       )}
 

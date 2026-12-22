@@ -16,6 +16,17 @@ import PublicTriage from "./components/PublicTriage";
 import { useToast } from "./components/ToastProvider";
 import { useAutoRefresh } from "./hooks/useAutoRefresh";
 import { apiRequest, readCachedUser } from "./services/api";
+
+function readAndClearPendingBooking() {
+  try {
+    const raw = window.sessionStorage.getItem("carevoice_pending_booking");
+    if (!raw) return null;
+    window.sessionStorage.removeItem("carevoice_pending_booking");
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 import { applyTheme, persistThemePreference, readThemePreference } from "./services/theme";
 import "./App.css";
 import "./portal.css";
@@ -31,6 +42,15 @@ const PatientHealthRecords = lazy(() =>
 );
 const DPDPPrivacyCenter = lazy(() =>
   import("./components/DPDPPrivacyCenter").then((mod) => ({ default: mod.DPDPPrivacyCenter })),
+);
+const CarePathPreviewModal = lazy(() =>
+  import("./components/LandingCareModals").then((mod) => ({ default: mod.CarePathPreviewModal })),
+);
+const PublicCareDirectoryModal = lazy(() =>
+  import("./components/LandingCareModals").then((mod) => ({ default: mod.PublicCareDirectoryModal })),
+);
+const PublicTriageModal = lazy(() =>
+  import("./components/LandingCareModals").then((mod) => ({ default: mod.PublicTriageModal })),
 );
 
 const emptyProfile = { full_name: "", email: "", age: "", gender: "prefer_not_to_say" };
@@ -114,6 +134,7 @@ export default function App() {
     password_confirmation: "",
     bootstrap_token: "",
     reset_token: new URLSearchParams(window.location.search).get("token") || "",
+    consent_notice: false,
   });
 
   useEffect(() => {
@@ -412,8 +433,30 @@ export default function App() {
         throw new Error("Your browser could not save the sign-in session. Check browser storage settings and try again.");
       }
       setUser(result.user);
-      setPage(getDefaultPageForRole(result.user.role));
+      const pendingBooking = result.user.role === "patient" ? readAndClearPendingBooking() : null;
+      if (pendingBooking) {
+        setBookingDoctorPrefill(pendingBooking);
+        setPage("Find care");
+      } else {
+        setPage(getDefaultPageForRole(result.user.role));
+      }
       setToken(result.access_token);
+      if (authMode === "register" && auth.consent_notice) {
+        try {
+          await apiRequest("/privacy/consents", result.access_token, {
+            method: "POST",
+            body: JSON.stringify({
+              purpose: "account_notice",
+              granted: true,
+              policy_version: "2026-12-v1",
+              channel: "landing",
+              notes: "Acknowledged CareVoice synthetic-pilot privacy notice at registration.",
+            }),
+          });
+        } catch {
+          // Non-fatal: registration already succeeded; user can review consents in DPDP Privacy Center.
+        }
+      }
       setNotice(authMode === "register" ? "Your account was created." : "You’re signed in.");
       setBootstrapStatus({ setup_available: false, reason: "complete" });
       if (authMode === "bootstrap") window.history.replaceState({}, "", "/");
@@ -685,6 +728,30 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
   const isResetConfirm = mode === "reset-password";
   const isBootstrap = mode === "bootstrap";
   const formSubmit = isResetRequest ? onResetRequest : isResetConfirm ? onResetConfirm : onSubmit;
+  const [activeLandingModal, setActiveLandingModal] = useState(null); // "care-path" | "directory" | "triage" | null
+  const [directorySpecialty, setDirectorySpecialty] = useState("");
+  const [trustPopover, setTrustPopover] = useState(null); // "profile" | "safety" | "lang" | null
+  const [liveCounts, setLiveCounts] = useState({ loaded: false, hospitals: 0, doctors: 0 });
+
+  useEffect(() => {
+    if (mode !== "landing") return undefined;
+    let active = true;
+    Promise.allSettled([
+      apiRequest("/providers/hospitals?limit=1&offset=0", ""),
+      apiRequest("/providers/doctors?limit=1&offset=0", ""),
+    ]).then(([hRes, dRes]) => {
+      if (!active) return;
+      const hospitals = hRes.status === "fulfilled" ? Number(hRes.value?.total || 0) : 0;
+      const doctors = dRes.status === "fulfilled" ? Number(dRes.value?.total || 0) : 0;
+      setLiveCounts({
+        loaded: hRes.status === "fulfilled" || dRes.status === "fulfilled",
+        hospitals,
+        doctors,
+      });
+    });
+    return () => { active = false; };
+  }, [mode]);
+
   return (
     <main className="cv-public-shell">
       <header className="cv-public-header">
@@ -693,12 +760,12 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
           <span>CareVoice<small>HEALTH</small></span>
         </a>
         <nav className="cv-public-nav" aria-label={hi ? "मुख्य मेनू" : "Main menu"}>
-          {mode === "landing" && <><a href="#care">{hi ? "देखभाल सेवाएँ" : "Care services"}</a><a href="#safety">{hi ? "सुरक्षा पहले" : "Safety first"}</a></>}
+          {mode === "landing" && <><a href="#care">{hi ? "देखभाल सेवाएँ" : "Care services"}</a><a href="#clinics">{hi ? "क्लिनिक पायलट" : "For clinics"}</a><a href="#safety">{hi ? "सुरक्षा पहले" : "Safety first"}</a></>}
           <LanguageToggle language={language} setLanguage={setLanguage} />
           <ThemeSelector theme={theme} setTheme={setTheme} language={language} />
           <button className="cv-button cv-button-quiet" onClick={() => setMode("login")}>{hi ? "साइन इन" : "Sign in"}</button>
           <button className="cv-button cv-button-primary" onClick={() => setMode("register")}>{hi ? "खाता बनाएँ" : "Create account"}</button>
-          {bootstrapStatus.reason !== "complete" && <button className="cv-button cv-button-quiet" onClick={() => setMode("bootstrap")}>{hi ? "प्रारंभिक व्यवस्थापक सेटअप" : "Initial administrator setup"}</button>}
+          {bootstrapStatus.setup_available === true && <button className="cv-button cv-button-quiet" onClick={() => setMode("bootstrap")}>{hi ? "प्रारंभिक व्यवस्थापक सेटअप" : "Initial administrator setup"}</button>}
         </nav>
       </header>
       {mode === "landing" ? (
@@ -709,26 +776,126 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
               <h1>{hi ? <>स्वास्थ्य सेवा<br />जो <em>आपकी सुने।</em></> : <>Healthcare that<br />listens to <em>you.</em></>}</h1>
               <p>{hi ? "अपॉइंटमेंट प्रबंधित करें, अपने क्लिनिक की डायरेक्टरी खोजें और सामान्य स्वास्थ्य जानकारी पाएँ।" : "Manage appointments, explore your clinic’s care directory, and find general health information in one thoughtful portal."}</p>
               <div className="cv-hero-actions"><button className="cv-button cv-button-primary" onClick={() => setMode("register")}>{hi ? "शुरू करें" : "Get started"} <span aria-hidden="true">→</span></button><button className="cv-button cv-button-secondary" onClick={() => setMode("login")}>{hi ? "पहले से खाता है? साइन इन" : "I already have an account"}</button></div>
-              <div className="cv-hero-trust"><span>✓ {hi ? "आपके खाते से जुड़ी प्रोफ़ाइल" : "Account-scoped profile"}</span><span>✓ {hi ? "नियम-आधारित आपातकालीन जाँच" : "Rule-based emergency checks"}</span><span>✓ {hi ? "हिंदी और अंग्रेज़ी इंटरफ़ेस" : "English and Hindi interface"}</span></div>
+              <div className="cv-hero-trust">
+                <button type="button" className="cv-trust-chip" onClick={() => setTrustPopover(trustPopover === "profile" ? null : "profile")} aria-expanded={trustPopover === "profile"}>✓ {hi ? "आपके खाते से जुड़ी प्रोफ़ाइल" : "Account-scoped profile"}</button>
+                <button type="button" className="cv-trust-chip" onClick={() => setActiveLandingModal("triage")}>✓ {hi ? "नियम-आधारित आपातकालीन जाँच" : "Rule-based emergency checks"}</button>
+                <button type="button" className="cv-trust-chip" onClick={() => setLanguage(hi ? "en" : "hi")}>✓ {hi ? "हिंदी और अंग्रेज़ी इंटरफ़ेस" : "English and Hindi interface"}</button>
+              </div>
+              {trustPopover === "profile" && (
+                <div className="cv-trust-popover" role="region" aria-label={hi ? "प्रोफ़ाइल गोपनीयता विवरण" : "Profile isolation details"}>
+                  <strong>{hi ? "सख्त खाता अलगाव (RBAC)" : "Strict account-scoped isolation"}</strong>
+                  <p>{hi ? "प्रत्येक स्वास्थ्य प्रोफ़ाइल आपके `owner_user_id` से सर्वर स्तर पर सुरक्षित है। आपकी सहमति DPDP सहमति लेज़र में दर्ज होती है और आप कभी भी वापस ले सकते हैं।" : "Every health profile is isolated server-side by owner_user_id and role-based access control. Optional AI storage and recording consents live in your revocable consent ledger."}</p>
+                </div>
+              )}
             </div>
             <aside className="cv-hero-panel" aria-label={hi ? "पोर्टल सुविधाएँ" : "CareVoice features"}>
-              <div className="cv-hero-panel-top"><span className="cv-icon-tile">✳</span><span className="cv-feature-tag">{hi ? "आपका केयर पोर्टल" : "YOUR CARE SPACE"}</span></div>
+              <div className="cv-hero-panel-top">
+                <span className="cv-icon-tile">✳</span>
+                <span className="cv-feature-tag">{hi ? "आपका केयर पोर्टल" : "YOUR CARE SPACE"}</span>
+              </div>
               <h2>{hi ? "बेहतर देखभाल तक आसान पहुँच।" : "A clearer path to the care you need."}</h2>
               <p>{hi ? "क्लिनिक द्वारा उपलब्ध कराए गए वास्तविक रिकॉर्ड से जानकारी पाएँ।" : "See real information returned by your clinic—not fabricated listings or booking confirmations."}</p>
-              <div className="cv-feature-lines"><div><span>01</span><b>{hi ? "अपने क्लिनिक से जुड़ें" : "Connect with your clinic"}</b><small>{hi ? "अपॉइंटमेंट, प्रोफ़ाइल और बिलिंग" : "Appointments, profile, and billing"}</small></div><div><span>02</span><b>{hi ? "स्थानीय देखभाल खोजें" : "Find local care"}</b><small>{hi ? "डॉक्टर और अस्पताल की लाइव सूची देखें" : "Explore live doctor and hospital listings"}</small></div><div><span>03</span><b>{hi ? "सुरक्षा से शुरुआत करें" : "Start with safety"}</b><small>{hi ? "नियम-आधारित लक्षण जाँच, AI की ज़रूरत नहीं" : "Deterministic symptom triage, no AI needed"}</small></div></div>
+              {liveCounts.loaded && (
+                <div className="cv-live-count-pill" aria-live="polite">
+                  <i aria-hidden="true" />
+                  {liveCounts.hospitals > 0 || liveCounts.doctors > 0
+                    ? (hi
+                        ? `${liveCounts.hospitals} सत्यापित क्लिनिक · ${liveCounts.doctors} सत्यापित डॉक्टर लाइव`
+                        : `${liveCounts.hospitals} verified clinics · ${liveCounts.doctors} verified doctors live`)
+                    : (hi
+                        ? "लाइव डायरेक्टरी तैयार — अभी कोई सत्यापित क्लिनिक प्रकाशित नहीं"
+                        : "Live directory ready — no verified clinics published yet")}
+                </div>
+              )}
+              <div className="cv-feature-lines">
+                <button type="button" className="cv-feature-line-btn" onClick={() => setActiveLandingModal("care-path")}>
+                  <span>01</span>
+                  <b>{hi ? "अपने क्लिनिक से जुड़ें" : "Connect with your clinic"}</b>
+                  <small>{hi ? "अपॉइंटमेंट, प्रोफ़ाइल और बिलिंग →" : "Appointments, profile, and billing →"}</small>
+                </button>
+                <button type="button" className="cv-feature-line-btn" onClick={() => { setDirectorySpecialty(""); setActiveLandingModal("directory"); }}>
+                  <span>02</span>
+                  <b>{hi ? "स्थानीय देखभाल खोजें" : "Find local care"}</b>
+                  <small>{hi ? "डॉक्टर और अस्पताल की लाइव सूची देखें →" : "Explore live doctor and hospital listings →"}</small>
+                </button>
+                <button type="button" className="cv-feature-line-btn" onClick={() => setActiveLandingModal("triage")}>
+                  <span>03</span>
+                  <b>{hi ? "सुरक्षा से शुरुआत करें" : "Start with safety"}</b>
+                  <small>{hi ? "नियम-आधारित लक्षण जाँच, AI की ज़रूरत नहीं →" : "Deterministic symptom triage, no AI needed →"}</small>
+                </button>
+              </div>
               <div className="cv-panel-decoration" aria-hidden="true">+</div>
             </aside>
           </section>
           <section className="cv-public-lower" id="care">
-            <div className="cv-section-intro"><span className="eyebrow">{hi ? "स्पष्ट और सुलभ देखभाल" : "CARE, WITH CLARITY"}</span><h2>{hi ? "आपकी स्वास्थ्य यात्रा के लिए सहायता" : "Support for your health journey"}</h2><p>{hi ? "अपने क्लिनिक खाते से जुड़ी सुविधाओं के लिए साइन इन करें।" : "Sign in to access the features connected to your clinic account."}</p></div>
+            <div className="cv-section-intro"><span className="eyebrow">{hi ? "स्पष्ट और सुलभ देखभाल" : "CARE, WITH CLARITY"}</span><h2>{hi ? "आपकी स्वास्थ्य यात्रा के लिए सहायता" : "Support for your health journey"}</h2><p>{hi ? "अपने क्लिनिक खाते से जुड़ी सुविधाओं के लिए साइन इन करें।" : "Explore live clinic capabilities or sign in to access your account-scoped portal."}</p></div>
             <div className="cv-public-feature-grid">
-              <article><span className="cv-icon-tile">▦</span><h3>{hi ? "अपॉइंटमेंट" : "Appointments"}</h3><p>{hi ? "अपने क्लिनिक की सेवा से मुलाक़ात बुक करें, देखें या रद्द करें।" : "Book, review, and cancel visits using your clinic’s appointment service."}</p></article>
-              <article><span className="cv-icon-tile">♙</span><h3>{hi ? "देखभाल खोजें" : "Find care"}</h3><p>{hi ? "डायरेक्टरी में उपलब्ध डॉक्टर और अस्पताल की प्रोफ़ाइल खोजें।" : "Search doctor and hospital profiles actually available in the directory."}</p></article>
-              <article><span className="cv-icon-tile">◉</span><h3>CareVoice</h3><p>{hi ? "सामान्य प्रश्न पूछें; यह सहायक पेशेवर देखभाल का विकल्प नहीं है।" : "Ask general questions; the assistant is not a substitute for professional care."}</p></article>
+              <article><span className="cv-icon-tile">▦</span><h3>{hi ? "अपॉइंटमेंट" : "Appointments"}</h3><p>{hi ? "अपने क्लिनिक की सेवा से मुलाक़ात बुक करें, देखें या रद्द करें।" : "Book, review, and cancel visits using your clinic’s appointment service."}</p><button type="button" className="cv-text-button" onClick={() => setActiveLandingModal("care-path")}>{hi ? "कैसे काम करता है →" : "See how it works →"}</button></article>
+              <article><span className="cv-icon-tile">♙</span><h3>{hi ? "देखभाल खोजें" : "Find care"}</h3><p>{hi ? "डायरेक्टरी में उपलब्ध डॉक्टर और अस्पताल की प्रोफ़ाइल खोजें।" : "Search doctor and hospital profiles actually available in the directory."}</p><button type="button" className="cv-text-button" onClick={() => { setDirectorySpecialty(""); setActiveLandingModal("directory"); }}>{hi ? "लाइव डायरेक्टरी खोलें →" : "Open live directory →"}</button></article>
+              <article><span className="cv-icon-tile">◉</span><h3>CareVoice</h3><p>{hi ? "सामान्य प्रश्न पूछें; यह सहायक पेशेवर देखभाल का विकल्प नहीं है।" : "Ask general questions; the assistant is not a substitute for professional care."}</p><button type="button" className="cv-text-button" onClick={() => setActiveLandingModal("triage")}>{hi ? "लक्षण सुरक्षा जाँच →" : "Try symptom safety check →"}</button></article>
             </div>
           </section>
-          <section className="cv-public-safety" id="safety"><div><span className="eyebrow">{hi ? "सबसे पहले सुरक्षा" : "SAFETY COMES FIRST"}</span><h2>{hi ? "तत्काल मदद चाहिए?" : "Urgent symptoms need urgent care."}</h2><p>{hi ? "यदि आपको तत्काल खतरा हो सकता है, ऑनलाइन जवाब की प्रतीक्षा न करें।" : "If you may be in immediate danger, do not wait for an online response."}</p><div className="cv-emergency-actions"><a href="tel:112">{hi ? "112 पर कॉल करें" : "Call 112"}</a><a href="tel:108">{hi ? "एम्बुलेंस 108" : "Ambulance 108"}</a></div></div><PublicTriage language={language} /></section>
-          <footer className="cv-public-footer"><span>© {new Date().getFullYear()} CareVoice Health</span><span>{hi ? "विकास सेवा · वास्तविक रोगी जानकारी न डालें" : "Development service · Do not enter real patient information"}</span></footer>
+          <section className="cv-public-lower cv-pilot-section" id="clinics">
+            <div className="cv-section-intro">
+              <span className="eyebrow">{hi ? "क्लिनिक और पायलट कार्यक्रम" : "FOR CLINICS & PILOTS"}</span>
+              <h2>{hi ? "सुरक्षित, चरणबद्ध क्लिनिक रोलआउट।" : "A safe, phased rollout built for real clinics."}</h2>
+              <p>
+                {hi
+                  ? "स्थिर LLM मॉडल + स्वीकृत WHO/NIH/MoHFW RAG + क्लिनिक FAQ + नियम-आधारित आपातकालीन गेट (रोगी चैट पर कोई स्वचालित री-ट्रेनिंग नहीं)।"
+                  : "Frozen LLM + approved WHO/NIH/MoHFW RAG + structured clinic FAQs + deterministic emergency triage gate — never auto-training on patient chats."}
+              </p>
+            </div>
+            <div className="cv-pilot-phases-grid">
+              <article><span>Phase 0</span><h3>{hi ? "तैयारी" : "Readiness"}</h3><p>{hi ? "सिंथेटिक डेटा, RBAC जाँच, OPD समय व सहमति नोटिस समीक्षा।" : "Synthetic data checks, RBAC isolation, OPD cleanup, and consent notice review."}</p></article>
+              <article><span>Phase 1</span><h3>{hi ? "सीमित पायलट" : "Narrow Pilot"}</h3><p>{hi ? "शैडो-मोड समीक्षा व एक स्पष्ट वर्कफ़्लो — मानव रिसेप्शन डेस्क नियंत्रण में।" : "Shadow-mode approval and one narrow workflow with human reception always in control."}</p></article>
+              <article><span>Phase 2</span><h3>{hi ? "विस्तार" : "Expand"}</h3><p>{hi ? "बेसलाइन बनाम लाइव एस्केलेशन, बुकिंग व बिलिंग मेट्रिक्स की तुलना।" : "Measure baseline vs. live bookings, escalations (excluding abandoned drop-offs), and billing."}</p></article>
+              <article><span>Phase 3</span><h3>{hi ? "स्केल" : "Scale"}</h3><p>{hi ? "कानूनी DPDP समीक्षा, क्लिनिकल सत्यापन व समर्पित SIP टेलीफोनी के बाद विस्तार।" : "Scale only after legal DPDP review, clinical validation, and dedicated SIP trunking."}</p></article>
+            </div>
+            <div className="cv-pilot-actions">
+              <button type="button" className="cv-button cv-button-primary" onClick={() => setMode("login")}>
+                {hi ? "क्लिनिक / स्टाफ साइन इन →" : "Clinic / Staff Sign In →"}
+              </button>
+              {bootstrapStatus.setup_available === true && (
+                <button type="button" className="cv-button cv-button-secondary" onClick={() => setMode("bootstrap")}>
+                  {hi ? "प्लेटफ़ॉर्म एडमिन प्रारंभिक सेटअप" : "Platform Admin Initial Setup"}
+                </button>
+              )}
+            </div>
+            <p className="cv-subtle" style={{ textAlign: "center", marginTop: "12px" }}>
+              {hi
+                ? "तैयारी नियंत्रण केवल सिंथेटिक डेटा पायलट के लिए हैं — यह HIPAA/DPDP प्रमाणन या क्लिनिकल निदान नहीं है।"
+                : "Readiness controls only — synthetic data pilot. Not clinically validated, not a medical diagnosis, and not claimed as HIPAA/DPDP certified."}
+            </p>
+          </section>
+          <section className="cv-public-safety" id="safety"><div><span className="eyebrow">{hi ? "सबसे पहले सुरक्षा" : "SAFETY COMES FIRST"}</span><h2>{hi ? "तत्काल मदद चाहिए?" : "Urgent symptoms need urgent care."}</h2><p>{hi ? "यदि आपको तत्काल खतरा हो सकता है, ऑनलाइन जवाब की प्रतीक्षा न करें।" : "If you may be in immediate danger, do not wait for an online response."}</p><div className="cv-emergency-actions"><a href="tel:112">{hi ? "112 पर कॉल करें" : "Call 112"}</a><a href="tel:108">{hi ? "एम्बुलेंस 108" : "Ambulance 108"}</a><a href="tel:14416">{hi ? "टेली-मानस 14416" : "Tele-MANAS 14416"}</a></div></div><PublicTriage language={language} onExploreSpecialty={(hint) => { setDirectorySpecialty(hint || ""); setActiveLandingModal("directory"); }} /></section>
+          <footer className="cv-public-footer"><span>© {new Date().getFullYear()} CareVoice Health</span><span>{hi ? "सिंथेटिक डेटा पायलट · वास्तविक रोगी जानकारी न डालें" : "Synthetic data pilot · Do not enter real patient information"}</span></footer>
+          <Suspense fallback={null}>
+            <CarePathPreviewModal
+              open={activeLandingModal === "care-path"}
+              onClose={() => setActiveLandingModal(null)}
+              language={language}
+              onOpenAuth={(nextMode) => setMode(nextMode)}
+            />
+            <PublicCareDirectoryModal
+              open={activeLandingModal === "directory"}
+              onClose={() => setActiveLandingModal(null)}
+              language={language}
+              initialSpecialty={directorySpecialty}
+              onBookWithAuth={() => {
+                setMode("login");
+                setNotice(hi ? "चयनित डॉक्टर के साथ अपॉइंटमेंट पूरा करने के लिए साइन इन करें या खाता बनाएँ।" : "Sign in or create an account to finish booking your selected doctor.");
+              }}
+            />
+            <PublicTriageModal
+              open={activeLandingModal === "triage"}
+              onClose={() => setActiveLandingModal(null)}
+              language={language}
+              onExploreSpecialty={(hint) => {
+                setDirectorySpecialty(hint || "");
+                setActiveLandingModal("directory");
+              }}
+            />
+          </Suspense>
         </>
       ) : (
         <section className="cv-auth-layout">
@@ -755,6 +922,20 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
             {isResetConfirm && !resetToken && <p className="cv-error" role="alert">{hi ? "रीसेट लिंक में टोकन नहीं है। कृपया नया लिंक माँगें।" : "The reset link has no token. Please request a new link."}</p>}
             {(isLogin || isRegister || isResetConfirm || isBootstrap) && <label>{isResetConfirm ? (hi ? "नया पासवर्ड" : "New password") : (hi ? "पासवर्ड" : "Password")}<input type="password" autoComplete={isLogin ? "current-password" : "new-password"} required minLength={isBootstrap ? 12 : isRegister || isResetConfirm ? 10 : 1} maxLength={128} value={auth.password} onChange={(event) => setAuth({ ...auth, password: event.target.value })} placeholder={isLogin ? "Enter your password" : isBootstrap ? "12+ characters with upper/lowercase, number, and symbol" : (hi ? "कम से कम 10 अक्षर" : "At least 10 characters")} /></label>}
             {isBootstrap && <label>{hi ? "पासवर्ड की पुष्टि करें" : "Confirm password"}<input type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={auth.password_confirmation} onChange={(event) => setAuth({ ...auth, password_confirmation: event.target.value })} /></label>}
+            {isRegister && (
+              <label className="cv-checkbox-row" style={{ fontSize: "0.86rem", gap: "8px", alignItems: "flex-start" }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(auth.consent_notice)}
+                  onChange={(event) => setAuth({ ...auth, consent_notice: event.target.checked })}
+                />
+                <span>
+                  {hi
+                    ? "मैं समझता/समझती हूँ कि यह सिंथेटिक डेटा पायलट पोर्टल है और वैकल्पिक AI चैट स्टोरेज मेरी सहमति से ही सक्रिय होगा (DPDP सहमति लेज़र में दर्ज)।"
+                    : "I acknowledge the CareVoice synthetic-pilot privacy notice (policy 2026-12-v1). Optional AI chat storage stays off unless I opt in."}
+                </span>
+              </label>
+            )}
             <button className="cv-button cv-button-primary cv-full" disabled={busy || (isBootstrap && !bootstrapStatus.setup_available) || (isResetConfirm && !resetToken)}>{busy && <InlineSpinner />}{busy ? (hi ? "कृपया प्रतीक्षा करें…" : "Please wait…") : isRegister ? (hi ? "खाता बनाएँ" : "Create account") : isBootstrap ? (hi ? "व्यवस्थापक सेटअप करें" : "Set up administrator") : isResetRequest ? (hi ? "रीसेट निर्देश भेजें" : "Send reset instructions") : isResetConfirm ? (hi ? "पासवर्ड बदलें" : "Change password") : (hi ? "साइन इन करें" : "Sign in")} {!busy && <span aria-hidden="true">→</span>}</button>
             {isLogin && <p className="cv-auth-switch"><button type="button" onClick={() => { setError(""); setNotice(""); setMode("forgot-password"); }}>{hi ? "पासवर्ड भूल गए?" : "Forgot password?"}</button></p>}
             {(isLogin || isRegister) ? <p className="cv-auth-switch">{isRegister ? (hi ? "पहले से खाता है?" : "Already have an account?") : (hi ? "CareVoice में नए हैं?" : "New to CareVoice?")} <button type="button" onClick={() => { setError(""); setMode(isRegister ? "login" : "register"); }}>{isRegister ? (hi ? "साइन इन" : "Sign in") : (hi ? "खाता बनाएँ" : "Create account")}</button></p> : <p className="cv-auth-switch"><button type="button" onClick={() => { setError(""); setNotice(""); setMode("login"); }}>{hi ? "साइन इन पर वापस जाएँ" : "Back to sign in"}</button></p>}

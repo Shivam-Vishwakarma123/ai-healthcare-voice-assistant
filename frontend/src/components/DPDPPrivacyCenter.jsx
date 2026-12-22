@@ -50,8 +50,41 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
   const [loadingGuide, setLoadingGuide] = useState(false);
   const [guideError, setGuideError] = useState("");
 
+  // Consent Ledger State (backend /privacy/consents/me)
+  const [ledgerPolicyVersion, setLedgerPolicyVersion] = useState("2026-12-v1");
+  const [ledgerHistory, setLedgerHistory] = useState([]);
+  const [ledgerLatest, setLedgerLatest] = useState({});
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [voiceRecordingConsent, setVoiceRecordingConsent] = useState(false);
+  const [billingCommsConsent, setBillingCommsConsent] = useState(false);
+  const [clinicHandoffConsent, setClinicHandoffConsent] = useState(false);
+
   // FHIR Export State
   const [exportingFHIR, setExportingFHIR] = useState(false);
+
+  async function loadConsentLedger() {
+    if (!token) return;
+    setLedgerLoading(true);
+    try {
+      const data = await apiRequest("/privacy/consents/me", token);
+      if (data?.policy_version) setLedgerPolicyVersion(data.policy_version);
+      const latest = data?.latest || {};
+      setLedgerLatest(latest);
+      setLedgerHistory(Array.isArray(data?.history) ? data.history : []);
+      if (latest.ai_chat_storage) setConsentToStore(Boolean(latest.ai_chat_storage.granted));
+      if (latest.voice_recording) setVoiceRecordingConsent(Boolean(latest.voice_recording.granted));
+      if (latest.billing_comms) setBillingCommsConsent(Boolean(latest.billing_comms.granted));
+      if (latest.clinic_handoff) setClinicHandoffConsent(Boolean(latest.clinic_handoff.granted));
+    } catch {
+      // Non-fatal fallback to local defaults
+    } finally {
+      setLedgerLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadConsentLedger();
+  }, [token]);
 
   // Updates DPDP Act consent directives for data retention, clinical provider sharing, and research.
   async function handleSaveConsent() {
@@ -67,7 +100,14 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
           consent_anonymized_research: consentResearch,
         }),
       });
-      const msg = res.message || (isHindi ? "सहमति निर्देश सफलतापूर्वक सहेजे गए।" : "Consent directives updated under DPDP Act 2023.");
+      await Promise.allSettled([
+        apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "ai_chat_storage", granted: consentToStore, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
+        apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "voice_recording", granted: voiceRecordingConsent, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
+        apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "billing_comms", granted: billingCommsConsent, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
+        apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "clinic_handoff", granted: clinicHandoffConsent, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
+      ]);
+      await loadConsentLedger();
+      const msg = res.message || (isHindi ? "सहमति निर्देश सफलतापूर्वक सहेजे गए।" : "Consent directives updated in your immutable consent ledger.");
       setConsentNotice(msg);
       toast(msg, "success", { language });
     } catch (err) {
@@ -283,6 +323,54 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
                   {isHindi
                     ? "अपॉइंटमेंट के दौरान डॉक्टरों को आपका पूर्व इतिहास देखने की अनुमति।"
                     : "Grants authorized clinicians access during scheduled appointments."}
+                </small>
+              </div>
+            </label>
+
+            <label className="cv-checkbox-row">
+              <input
+                type="checkbox"
+                checked={voiceRecordingConsent}
+                onChange={(e) => setVoiceRecordingConsent(e.target.checked)}
+              />
+              <div>
+                <strong>{isHindi ? "वॉइस ऑडियो रिकॉर्डिंग सहमति (वैकल्पिक)" : "Voice audio processing (optional)"}</strong>
+                <small style={{ display: "block", color: "var(--cv-text-muted)" }}>
+                  {isHindi
+                    ? "बोलकर पूछे गए प्रश्नों के ट्रांसक्रिप्शन हेतु सहमति (स्वचालित रूप से बंद)।"
+                    : "Opt-in consent for server-side voice transcription. Off by default."}
+                </small>
+              </div>
+            </label>
+
+            <label className="cv-checkbox-row">
+              <input
+                type="checkbox"
+                checked={billingCommsConsent}
+                onChange={(e) => setBillingCommsConsent(e.target.checked)}
+              />
+              <div>
+                <strong>{isHindi ? "बिलिंग व अपॉइंटमेंट सूचनाएँ" : "Billing & appointment reminders"}</strong>
+                <small style={{ display: "block", color: "var(--cv-text-muted)" }}>
+                  {isHindi
+                    ? "गैर-चिकित्सीय अपॉइंटमेंट व रसीद अलर्ट भेजने की अनुमति।"
+                    : "Allows non-diagnostic appointment, invoice, and receipt alerts."}
+                </small>
+              </div>
+            </label>
+
+            <label className="cv-checkbox-row">
+              <input
+                type="checkbox"
+                checked={clinicHandoffConsent}
+                onChange={(e) => setClinicHandoffConsent(e.target.checked)}
+              />
+              <div>
+                <strong>{isHindi ? "रिसेप्शन डेस्क कॉलबैक हैंडऑफ़" : "Clinic staff callback handoff"}</strong>
+                <small style={{ display: "block", color: "var(--cv-text-muted)" }}>
+                  {isHindi
+                    ? "मानव सहायता अनुरोध पर आपका संक्षिप्त गैर-निदानात्मक सारांश क्लिनिक स्टाफ को दिखाने की अनुमति।"
+                    : "Shares your brief non-diagnostic summary when you request a human callback."}
                 </small>
               </div>
             </label>
@@ -587,6 +675,51 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
             {exportingFHIR ? (isHindi ? "निर्यात हो रहा है…" : "Exporting…") : (isHindi ? "📥 HL7 FHIR R4 JSON बंडल निर्यात करें" : "📥 Export HL7 FHIR R4 JSON Bundle")}
           </button>
         </div>
+      </div>
+
+      {/* SECTION 6: Immutable Digital Consent Ledger (Readiness Controls) */}
+      <div className="cv-card cv-privacy-card" style={{ marginTop: "24px" }}>
+        <div className="cv-card-header">
+          <span style={{ fontSize: "20px" }}>📜</span>
+          <h3 style={{ margin: 0, fontSize: "1.1rem" }}>
+            {isHindi ? "अपरिवर्तनीय सहमति लेज़र (DPDP तैयारी नियंत्रण)" : "Immutable Consent Ledger (Readiness Controls)"}
+          </h3>
+        </div>
+        <p style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)" }}>
+          {isHindi
+            ? `सक्रिय नीति संस्करण: ${ledgerPolicyVersion} — ये तैयारी नियंत्रण हैं (कानूनी DPDP प्रमाणन नहीं)। प्रत्येक अनुमति व वापसी टाइमस्टैम्प के साथ दर्ज रहती है।`
+            : `Active policy version: ${ledgerPolicyVersion} — readiness controls only (not claimed as DPDP certification). Every grant or withdrawal is appended immutably.`}
+        </p>
+        {ledgerLoading ? (
+          <p className="cv-subtle"><InlineSpinner /> {isHindi ? "लेज़र लोड हो रहा है…" : "Loading consent history…"}</p>
+        ) : ledgerHistory.length === 0 ? (
+          <p className="cv-subtle">{isHindi ? "अभी कोई सहमति रिकॉर्ड दर्ज नहीं है। ऊपर निर्देश सहेजें।" : "No consent ledger entries recorded yet. Save your preferences above to create an entry."}</p>
+        ) : (
+          <div className="cv-admin-table-wrap" style={{ marginTop: "10px" }}>
+            <table className="cv-admin-table">
+              <thead>
+                <tr>
+                  <th>{isHindi ? "समय" : "Time"}</th>
+                  <th>{isHindi ? "उद्देश्य" : "Purpose"}</th>
+                  <th>{isHindi ? "स्थिति" : "Decision"}</th>
+                  <th>{isHindi ? "संस्करण" : "Policy"}</th>
+                  <th>{isHindi ? "माध्यम" : "Channel"}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ledgerHistory.slice(0, 20).map((row) => (
+                  <tr key={row.id}>
+                    <td>{new Date(row.created_at).toLocaleString()}</td>
+                    <td>{row.purpose.replaceAll("_", " ")}</td>
+                    <td>{row.granted ? (isHindi ? "✓ स्वीकृत" : "✓ Granted") : (isHindi ? "✗ वापस लिया" : "✗ Withdrawn")}</td>
+                    <td>{row.policy_version}</td>
+                    <td>{row.channel}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

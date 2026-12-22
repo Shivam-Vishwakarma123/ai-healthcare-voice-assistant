@@ -1,0 +1,21 @@
+ backend/app/main.py                                           |   4 [32m+[m
+ backend/app/models/__init__.py                                |   5 [32m+[m
+ backend/app/models/clinic.py                                  | 168 [32m+++++++++++++++++[m
+ backend/app/routes/assistant_routes.py                        |   2 [32m+[m
+ backend/app/routes/clinic_routes.py                           | 936 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ backend/app/routes/provider_routes.py                         | 127 [32m+++++++++++[m[31m--[m
+ backend/app/services/notification_catalog.py                  |  41 [32m+++[m[31m-[m
+ backend/migrations/versions/0019_ground_level_clinic_pilot.py | 137 [32m++++++++++++++[m
+ backend/tests/test_ground_level_clinic_pilot.py               | 376 [32m+++++++++++++++++++++++++++++++++++++[m
+ frontend/src/App.jsx                                          | 205 [32m++++++++++++++++++[m[31m--[m
+ frontend/src/components/AdminManagement.jsx                   |  15 [32m+[m[31m-[m
+ frontend/src/components/ClinicPilotHub.jsx                    | 682 [32m++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ frontend/src/components/DPDPPrivacyCenter.jsx                 | 135 [32m++++++++++++[m[31m-[m
+ frontend/src/components/LandingCareModals.jsx                 | 461 [32m+++++++++++++++++++++++++++++++++++++++++++++[m
+ frontend/src/components/PatientDashboard.jsx                  |  22 [32m+++[m
+ frontend/src/components/PortalScreens.jsx                     |  28 [32m++[m[31m-[m
+ frontend/src/components/PublicTriage.jsx                      |  69 [32m++++++[m[31m-[m
+ frontend/src/components/VoiceAssistant.jsx                    | 133 [32m++++++++++++[m[31m-[m
+ frontend/src/healthcare.css                                   | 421 [32m+++++++++++++++++++++++++++++++++++++++++[m
+ frontend/tests/ground-level-features.test.js                  |  39 [32m++++[m
+ 20 files changed, 3963 insertions(+), 43 deletions(-)
