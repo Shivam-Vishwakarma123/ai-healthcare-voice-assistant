@@ -194,7 +194,7 @@ button {
 }
 
 /* Form Styles */
-.form-card label {
+.form-card label:not(.cv-checkbox-row):not(.cv-consent-box) {
   display: block;
   font-size: 12px;
   font-weight: 700;
@@ -202,7 +202,7 @@ button {
   margin: 18px 0;
 }
 
-.form-card input,
+.form-card input:not([type="checkbox"]):not([type="radio"]),
 .form-card select,
 .form-card textarea {
   width: 100%;

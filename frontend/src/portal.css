@@ -351,9 +351,9 @@
   line-height: 1.6;
 }
 
-.public-triage label {
+.public-triage label:not(.cv-triage-mod-check):not(.cv-checkbox-row):not(.cv-consent-box) {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   margin: 14px 0 6px;
   font-size: 13px;
   font-weight: 700;
@@ -369,6 +369,8 @@
 
 .public-triage textarea {
   width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   resize: vertical;
   min-height: 105px;
   border: 1.5px solid var(--cv-border-control);
