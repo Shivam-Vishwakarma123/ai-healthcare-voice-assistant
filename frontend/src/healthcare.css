@@ -2108,7 +2108,7 @@ body.cv-menu-open {
   font: 800 18px Manrope, sans-serif;
 }
 
-.cv-form label {
+.cv-form label:not(.cv-checkbox-row):not(.cv-consent-box):not(.cv-triage-mod-check) {
   display: grid;
   gap: 7px;
   color: var(--cv-text-body);
@@ -2116,7 +2116,7 @@ body.cv-menu-open {
   font-weight: 750;
 }
 
-.cv-form input,
+.cv-form input:not([type="checkbox"]):not([type="radio"]),
 .cv-form select,
 .cv-form textarea {
   width: 100%;
@@ -2617,7 +2617,7 @@ body.cv-menu-open {
 
 .cv-public-safety .public-triage {
   width: 100%;
-  max-width: 500px;
+  max-width: 560px;
 }
 
 .cv-emergency-actions {
@@ -2725,7 +2725,7 @@ body.cv-menu-open {
   font: 800 24px Manrope, sans-serif;
 }
 
-.cv-auth-card > label {
+.cv-auth-card > label:not(.cv-checkbox-row):not(.cv-consent-box) {
   display: grid;
   gap: 7px;
   margin: 17px 0;
@@ -2734,7 +2734,7 @@ body.cv-menu-open {
   font-weight: 750;
 }
 
-.cv-auth-card input {
+.cv-auth-card input:not([type="checkbox"]):not([type="radio"]) {
   width: 100%;
   min-height: 44px;
   padding: 11px 12px;
@@ -3053,8 +3053,8 @@ body.cv-menu-open {
 
   .cv-public-safety {
     grid-template-columns: minmax(0, 1fr);
-    gap: 18px;
-    padding-top: 45px;
+    gap: 20px;
+    padding: 40px 16px 36px;
   }
 
   .cv-public-safety .public-triage {
@@ -3731,7 +3731,7 @@ body.cv-menu-open {
 .cv-form input,
 .cv-form select,
 .cv-form textarea,
-.cv-auth-card input {
+.cv-auth-card input:not([type="checkbox"]):not([type="radio"]) {
   border-color: var(--cv-border-control);
   background: var(--cv-input-bg);
   color: var(--cv-text-primary);
@@ -7240,24 +7240,161 @@ body.cv-menu-open {
 }
 
 .cv-triage-modifiers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  margin: 8px 0 10px;
-  font-size: 0.86rem;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  margin: 14px 0 16px;
+  font-size: 0.875rem;
+  width: 100%;
+  min-width: 0;
 }
-.cv-triage-mod-field {
-  display: inline-flex;
-  align-items: center;
+
+.public-triage label.cv-triage-mod-field {
+  display: grid;
+  grid-template-columns: 1fr;
   gap: 6px;
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cv-text-primary);
 }
-.cv-triage-mod-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
+
+.public-triage label.cv-triage-mod-field select {
+  width: 100%;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 12px;
+  border: 1.5px solid var(--cv-border-control);
+  border-radius: 10px;
+  background: var(--cv-input-bg);
+  color: var(--cv-text-primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  box-sizing: border-box;
   cursor: pointer;
+}
+
+.public-triage label.cv-triage-mod-field select:focus-visible {
+  outline: none;
+  border-color: var(--cv-accent);
+  box-shadow: 0 0 0 3px var(--cv-surface-tint);
+}
+
+.cv-triage-mod-checks {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.625rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.public-triage label.cv-triage-mod-check,
+label.cv-triage-mod-check,
+label.cv-checkbox-row,
+label.cv-consent-box {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.625rem;
+  min-height: 44px;
+  padding: 0.625rem 0.875rem;
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--cv-border);
+  border-radius: 10px;
+  background: var(--cv-surface-soft);
+  color: var(--cv-text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.public-triage label.cv-triage-mod-check:hover,
+label.cv-triage-mod-check:hover,
+label.cv-checkbox-row:hover,
+label.cv-consent-box:hover {
+  border-color: var(--cv-accent);
+}
+
+.public-triage label.cv-triage-mod-check:has(input:checked),
+label.cv-triage-mod-check:has(input:checked),
+label.cv-checkbox-row:has(input:checked),
+label.cv-consent-box:has(input:checked) {
+  border-color: var(--cv-accent);
+  background: var(--cv-surface-tint);
+}
+
+.public-triage label.cv-triage-mod-check:focus-within,
+label.cv-triage-mod-check:focus-within,
+label.cv-checkbox-row:focus-within,
+label.cv-consent-box:focus-within {
+  outline: none;
+  border-color: var(--cv-accent);
+  box-shadow: 0 0 0 3px var(--cv-surface-tint);
+}
+
+.public-triage label.cv-triage-mod-check > input[type="checkbox"],
+label.cv-triage-mod-check > input[type="checkbox"],
+label.cv-checkbox-row > input[type="checkbox"],
+label.cv-checkbox-row > input[type="radio"],
+label.cv-consent-box > input[type="checkbox"],
+label.cv-consent-box > input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  flex: 0 0 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--cv-accent, #10b981);
+  cursor: pointer;
+}
+
+.public-triage label.cv-triage-mod-check > span,
+label.cv-triage-mod-check > span,
+label.cv-checkbox-row > span,
+label.cv-checkbox-row > div,
+label.cv-consent-box > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.public-triage label.cv-triage-mod-check > span {
+  white-space: nowrap;
+}
+
+.public-triage .cv-filter-chip {
+  min-height: 38px;
+  padding: 6px 12px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.public-triage .cv-triage-submit {
+  min-height: 46px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.cv-public-footer {
+  margin-top: 0;
+  align-items: center;
+}
+
+@media (min-width: 430px) {
+  .cv-triage-mod-checks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .cv-clinic-mode-badge {

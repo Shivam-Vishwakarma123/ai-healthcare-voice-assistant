@@ -110,14 +110,16 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
               <option value="elderly">{hi ? "वरिष्ठ" : "Elderly"}</option>
             </select>
           </label>
-          <label className="cv-triage-mod-check">
-            <input type="checkbox" checked={pregnancy} onChange={(e) => setPregnancy(e.target.checked)} />
-            <span>{hi ? "गर्भावस्था" : "Pregnancy"}</span>
-          </label>
-          <label className="cv-triage-mod-check">
-            <input type="checkbox" checked={chronicCondition} onChange={(e) => setChronicCondition(e.target.checked)} />
-            <span>{hi ? "पुरानी बीमारी" : "Chronic condition"}</span>
-          </label>
+          <div className="cv-triage-mod-checks" role="group" aria-label={hi ? "अतिरिक्त स्वास्थ्य कारक" : "Additional health modifiers"}>
+            <label className="cv-triage-mod-check">
+              <input type="checkbox" checked={pregnancy} onChange={(e) => setPregnancy(e.target.checked)} />
+              <span>{hi ? "गर्भावस्था" : "Pregnancy"}</span>
+            </label>
+            <label className="cv-triage-mod-check">
+              <input type="checkbox" checked={chronicCondition} onChange={(e) => setChronicCondition(e.target.checked)} />
+              <span>{hi ? "पुरानी बीमारी" : "Chronic condition"}</span>
+            </label>
+          </div>
         </div>
         <button
           className="cv-button cv-button-primary cv-full cv-triage-submit"
