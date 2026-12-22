@@ -115,6 +115,41 @@ NOTIFICATION_EVENT_CATALOG: dict[str, dict[str, str]] = {
         "message": "Your portal account status or role details have been updated.",
         "message_hi": "आपके पोर्टल खाते की स्थिति या भूमिका विवरण अपडेट किए गए हैं।",
     },
+    "escalation.created": {
+        "category": "escalation",
+        "title": "Human callback requested",
+        "title_hi": "मानव सहायता अनुरोध दर्ज",
+        "message": "A patient has requested follow-up from the clinic care desk.",
+        "message_hi": "एक रोगी ने क्लिनिक केयर डेस्क से फ़ॉलो-अप का अनुरोध किया है।",
+    },
+    "escalation.in_review": {
+        "category": "escalation",
+        "title": "Request under staff review",
+        "title_hi": "अनुरोध स्टाफ समीक्षा में है",
+        "message": "A clinic staff member has claimed your callback request and is reviewing it.",
+        "message_hi": "क्लिनिक के एक स्टाफ सदस्य ने आपका अनुरोध स्वीकार कर लिया है और इसकी समीक्षा कर रहे हैं।",
+    },
+    "escalation.resolved": {
+        "category": "escalation",
+        "title": "Callback request resolved",
+        "title_hi": "सहायता अनुरोध हल हुआ",
+        "message": "Your callback or review request has been resolved by the clinic desk.",
+        "message_hi": "क्लिनिक डेस्क द्वारा आपका सहायता या समीक्षा अनुरोध हल कर दिया गया है।",
+    },
+    "escalation.abandoned": {
+        "category": "escalation",
+        "title": "Callback request closed (no response)",
+        "title_hi": "अनुरोध बंद (कोई उत्तर नहीं)",
+        "message": "A clinic follow-up request was closed as unanswered after outreach.",
+        "message_hi": "संपर्क प्रयास के बाद कोई उत्तर न मिलने पर अनुरोध बंद कर दिया गया।",
+    },
+    "escalation.dismissed": {
+        "category": "escalation",
+        "title": "Callback request dismissed",
+        "title_hi": "सहायता अनुरोध अस्वीकृत",
+        "message": "Your request was reviewed and closed by the clinic desk.",
+        "message_hi": "क्लिनिक डेस्क द्वारा आपके अनुरोध की समीक्षा करके इसे बंद कर दिया गया है।",
+    },
 }
 
 
@@ -128,6 +163,8 @@ def category_for_event(event_type: str) -> str:
         return "billing"
     if prefix in {"clinical", "records", "prescription", "report"}:
         return "clinical"
+    if prefix in {"escalation", "escalations"}:
+        return "escalation"
     if prefix in {"provider", "hospital", "admin", "account"}:
         return "account"
     return "general"
@@ -135,12 +172,14 @@ def category_for_event(event_type: str) -> str:
 
 def event_prefixes_for_category(category: str | None) -> list[str]:
     normalized = (category or "").strip().lower()
-    if normalized == "appointments":
+    if normalized in {"appointments", "appointment"}:
         return ["appointment."]
     if normalized == "billing":
         return ["billing."]
     if normalized == "clinical":
         return ["clinical."]
+    if normalized in {"escalation", "escalations"}:
+        return ["escalation."]
     if normalized == "account":
         return ["provider.", "hospital.", "admin.", "account."]
     return []

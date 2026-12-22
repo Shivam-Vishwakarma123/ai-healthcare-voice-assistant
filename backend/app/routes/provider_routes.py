@@ -23,6 +23,7 @@ from app.models.providers import (
     DoctorSchedule,
     Hospital,
 )
+from app.models.clinic import ClinicPilotConfig, HospitalFAQ
 from app.models.billing import Invoice, Payment
 from app.models.user import User
 from app.schemas.providers import (
@@ -192,7 +193,7 @@ def _score_for_request(payload: RecommendationRequest, doctor: Doctor, hospital:
     return (round(weighted_score / total_weight, 2) if total_weight else 0.0), reasons
 
 
-# Queries verified healthcare facilities with text search and location filters.
+# Queries verified healthcare facilities with text search and location filters (public read-only).
 @router.get("/hospitals", response_model=HospitalPage)
 def list_hospitals(
     search: str | None = Query(default=None, max_length=120),
@@ -201,9 +202,7 @@ def list_hospitals(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
 ):
-    del user
     query = select(Hospital).where(Hospital.verification_status == "verified")
     if search:
         term = f"%{search.strip()}%"
@@ -226,10 +225,9 @@ def list_hospitals(
     return HospitalPage(items=[_hospital_read(hospital) for hospital in rows], total=total, limit=limit, offset=offset)
 
 
-# Retrieves verified hospital facility metadata, departments, and location details.
+# Retrieves verified hospital facility metadata, departments, and location details (public read-only).
 @router.get("/hospitals/{hospital_id}", response_model=HospitalRead)
-def get_hospital(hospital_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    del user
+def get_hospital(hospital_id: int, db: Session = Depends(get_db)):
     hospital = db.scalar(
         select(Hospital).where(Hospital.id == hospital_id, Hospital.verification_status == "verified")
     )
@@ -238,7 +236,87 @@ def get_hospital(hospital_id: int, db: Session = Depends(get_db), user: User = D
     return _hospital_read(hospital)
 
 
-# Searches verified doctors by clinical specialty, city, spoken language, and consultation mode.
+# Public read-only slice returning safe operational clinic info (OPD hours, refund policy, disclaimer, active FAQs).
+@router.get("/hospitals/{hospital_id}/public-info")
+def get_hospital_public_info(hospital_id: int, db: Session = Depends(get_db)):
+    hospital = db.scalar(
+        select(Hospital).where(Hospital.id == hospital_id, Hospital.verification_status == "verified")
+    )
+    if hospital is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Verified hospital not found.")
+    config = db.scalar(select(ClinicPilotConfig).where(ClinicPilotConfig.hospital_id == hospital.id))
+    faqs = db.scalars(
+        select(HospitalFAQ)
+        .where(
+            HospitalFAQ.hospital_id == hospital.id,
+            HospitalFAQ.is_active.is_(True),
+            HospitalFAQ.is_public.is_(True),
+        )
+        .order_by(HospitalFAQ.category.asc(), HospitalFAQ.id.asc())
+    ).all()
+    default_refund_policy = (
+        "No automatic refunds; contact clinic reception for cancellation review."
+        if settings.appointment_refund_policy == "no_refunds"
+        else "Cancellations are reviewed manually by the clinic billing desk before any refund is issued."
+    )
+    default_disclaimer = (
+        "CareVoice is for health education, intake, and clinic navigation only — not a medical diagnosis or emergency service. Call 112 or 108 in an emergency."
+    )
+    return {
+        "hospital_id": hospital.id,
+        "hospital_name": hospital.name,
+        "opd_hours_summary": config.opd_hours_summary if config else "",
+        "refund_policy_text": (config.refund_policy_text if config and config.refund_policy_text else default_refund_policy),
+        "emergency_disclaimer_text": (
+            config.emergency_disclaimer_text if config and config.emergency_disclaimer_text else default_disclaimer
+        ),
+        "rollout_phase": config.rollout_phase if config else "readiness",
+        "faqs": [
+            {
+                "id": item.id,
+                "category": item.category,
+                "question_en": item.question_en,
+                "answer_en": item.answer_en,
+                "question_hi": item.question_hi,
+                "answer_hi": item.answer_hi,
+            }
+            for item in faqs
+        ],
+    }
+
+
+# Public read-only list of active public clinic FAQs for a verified hospital.
+@router.get("/hospitals/{hospital_id}/faqs")
+def list_hospital_public_faqs(hospital_id: int, db: Session = Depends(get_db)):
+    hospital = db.scalar(
+        select(Hospital).where(Hospital.id == hospital_id, Hospital.verification_status == "verified")
+    )
+    if hospital is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Verified hospital not found.")
+    faqs = db.scalars(
+        select(HospitalFAQ)
+        .where(
+            HospitalFAQ.hospital_id == hospital.id,
+            HospitalFAQ.is_active.is_(True),
+            HospitalFAQ.is_public.is_(True),
+        )
+        .order_by(HospitalFAQ.category.asc(), HospitalFAQ.id.asc())
+    ).all()
+    return [
+        {
+            "id": item.id,
+            "hospital_id": item.hospital_id,
+            "category": item.category,
+            "question_en": item.question_en,
+            "answer_en": item.answer_en,
+            "question_hi": item.question_hi,
+            "answer_hi": item.answer_hi,
+        }
+        for item in faqs
+    ]
+
+
+# Searches verified doctors by clinical specialty, city, spoken language, and consultation mode (public read-only).
 @router.get("/doctors", response_model=DoctorPage)
 def list_doctors(
     search: str | None = Query(default=None, max_length=120),
@@ -249,9 +327,7 @@ def list_doctors(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
 ):
-    del user
     query = (
         select(Doctor, Hospital)
         .join(Hospital, Hospital.id == Doctor.hospital_id, isouter=True)
@@ -291,10 +367,9 @@ def list_doctors(
     return DoctorPage(items=[_doctor_read(doctor, hospital) for doctor, hospital in rows], total=total, limit=limit, offset=offset)
 
 
-# Retrieves verified doctor profile including credentials, active schedules, and consultation fees.
+# Retrieves verified doctor profile including credentials, active schedules, and consultation fees (public read-only).
 @router.get("/doctors/{doctor_id}", response_model=DoctorRead)
-def get_doctor(doctor_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    del user
+def get_doctor(doctor_id: int, db: Session = Depends(get_db)):
     row = db.execute(
         select(Doctor, Hospital)
         .join(Hospital, Hospital.id == Doctor.hospital_id, isouter=True)
@@ -311,14 +386,12 @@ def get_doctor(doctor_id: int, db: Session = Depends(get_db), user: User = Depen
     return _doctor_read(*row)
 
 
-# Matches patient symptoms, location, and language to ranked doctor recommendations.
+# Matches patient symptoms, location, and language to ranked doctor recommendations (public read-only).
 @router.post("/recommendations", response_model=list[DoctorRecommendation])
 def doctor_recommendations(
     payload: RecommendationRequest,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
 ):
-    del user
     query = (
         select(Doctor, Hospital)
         .join(Hospital, Hospital.id == Doctor.hospital_id, isouter=True)
@@ -363,7 +436,20 @@ def provider_dashboard(db: Session = Depends(get_db), user: User = Depends(get_c
         )
         if doctor is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Linked doctor profile not found.")
-        return {"role": "doctor", "doctor": _doctor_read(doctor, db.get(Hospital, doctor.hospital_id))}
+        hospital = db.get(Hospital, doctor.hospital_id) if doctor.hospital_id else None
+        pilot = (
+            db.scalar(select(ClinicPilotConfig).where(ClinicPilotConfig.hospital_id == doctor.hospital_id))
+            if doctor.hospital_id
+            else None
+        )
+        return {
+            "role": "doctor",
+            "doctor": _doctor_read(doctor, hospital),
+            "pilot_mode": {
+                "rollout_phase": pilot.rollout_phase if pilot else "readiness",
+                "ai_operation_mode": pilot.ai_operation_mode if pilot else "shadow_review",
+            },
+        }
     if user.role in {"hospital_staff", "hospital_admin"}:
         hospital = _hospital_access(user, user.hospital_id, db)
         doctors = db.scalars(
@@ -372,12 +458,17 @@ def provider_dashboard(db: Session = Depends(get_db), user: User = Depends(get_c
             .where(Doctor.hospital_id == hospital.id)
             .order_by(Doctor.full_name.asc())
         ).all()
+        pilot = db.scalar(select(ClinicPilotConfig).where(ClinicPilotConfig.hospital_id == hospital.id))
         return {
             "role": user.role,
             "hospital": _hospital_read(hospital),
             "doctors": [_doctor_read(doctor, hospital) for doctor in doctors],
             "doctor_count": len(doctors),
             "appointment_count": db.scalar(select(func.count()).select_from(Appointment).where(Appointment.hospital_id == hospital.id)) or 0,
+            "pilot_mode": {
+                "rollout_phase": pilot.rollout_phase if pilot else "readiness",
+                "ai_operation_mode": pilot.ai_operation_mode if pilot else "shadow_review",
+            },
         }
     if user.role == "platform_admin":
         return {
@@ -885,16 +976,14 @@ def _claim_appointment_slot(db: Session, appointment: Appointment, start: dateti
         bucket_start += SLOT_BUCKET_SECONDS
 
 
-# Computes available 30-minute booking intervals for a doctor on a target day excluding occupied slot locks.
+# Computes available 30-minute booking intervals for a doctor on a target day excluding occupied slot locks (public read-only).
 @router.get("/doctors/{doctor_id}/available-slots", response_model=list[AppointmentSlotRead])
 def list_available_slots(
     doctor_id: int,
     day: date = Query(...),
     consultation_type: str = Query(default="in_person", pattern="^(in_person|online|phone)$"),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
 ):
-    del user
     doctor = db.scalar(
         select(Doctor)
         .options(selectinload(Doctor.schedules))

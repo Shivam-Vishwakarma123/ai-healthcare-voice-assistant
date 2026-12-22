@@ -15,6 +15,7 @@ from app.routes.admin_routes import router as admin_router
 from app.routes.assistant_routes import router as assistant_router
 from app.routes.billing_routes import router as billing_router
 from app.routes.clinical_routes import router as clinical_router
+from app.routes.clinic_routes import admin_clinic_router, escalation_router, privacy_router
 from app.routes.notification_routes import router as notification_router
 from app.routes.provider_routes import router as provider_router
 
@@ -39,6 +40,9 @@ app.include_router(clinical_router, prefix=settings.api_v1_prefix)
 app.include_router(provider_router, prefix=settings.api_v1_prefix)
 app.include_router(billing_router, prefix=settings.api_v1_prefix)
 app.include_router(admin_router, prefix=settings.api_v1_prefix)
+app.include_router(admin_clinic_router, prefix=settings.api_v1_prefix)
+app.include_router(escalation_router, prefix=settings.api_v1_prefix)
+app.include_router(privacy_router, prefix=settings.api_v1_prefix)
 app.include_router(notification_router, prefix=settings.api_v1_prefix)
 
 @app.get("/", tags=["System"])

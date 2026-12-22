@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../services/api";
 import { useToast } from "./ToastProvider";
+import Modal from "./Modal";
 import { InlineSpinner, ThinkingIndicator, TopProgressBar } from "./Loaders";
 
 function assistantErrorMessage(message, hindi) {
@@ -37,6 +38,10 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
   });
   const [conversations, setConversations] = useState([]);
   const [activeConversationId, setActiveConversationId] = useState(null);
+  const [callbackOpen, setCallbackOpen] = useState(false);
+  const [callbackHospitals, setCallbackHospitals] = useState([]);
+  const [callbackForm, setCallbackForm] = useState({ hospital_id: "", reason: "human_requested", urgency: "routine", summary: "" });
+  const [callbackBusy, setCallbackBusy] = useState(false);
 
   const recognitionRef = useRef(null);
   const mediaRecorderRef = useRef(null);
@@ -95,7 +100,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
   }, [token, consentToStore]);
 
   // Updates user consent for conversation transcript persistence under DPDP Act 2023.
-  function handleConsentChange(e) {
+  async function handleConsentChange(e) {
     const nextConsent = e.target.checked;
     setConsentToStore(nextConsent);
     try {
@@ -105,6 +110,60 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     }
     if (!nextConsent) {
       setActiveConversationId(null);
+    }
+    if (token) {
+      try {
+        await apiRequest("/privacy/consents", token, {
+          method: "POST",
+          body: JSON.stringify({
+            purpose: "ai_chat_storage",
+            granted: nextConsent,
+            policy_version: "2026-12-v1",
+            channel: "voice_assistant",
+          }),
+        });
+      } catch {
+        // non-blocking consent ledger sync
+      }
+    }
+  }
+
+  async function openCallbackModal() {
+    setCallbackOpen(true);
+    try {
+      const hospPage = await apiRequest("/providers/hospitals?limit=50&offset=0", "");
+      const items = Array.isArray(hospPage?.items) ? hospPage.items : [];
+      setCallbackHospitals(items);
+      if (items[0]?.id && !callbackForm.hospital_id) {
+        setCallbackForm((prev) => ({ ...prev, hospital_id: String(items[0].id) }));
+      }
+    } catch {
+      setCallbackHospitals([]);
+    }
+  }
+
+  async function submitCallbackRequest(event) {
+    event.preventDefault();
+    if (callbackForm.summary.trim().length < 5) return;
+    setCallbackBusy(true);
+    try {
+      await apiRequest("/escalations", token, {
+        method: "POST",
+        body: JSON.stringify({
+          hospital_id: callbackForm.hospital_id ? Number(callbackForm.hospital_id) : null,
+          source: "voice_assistant",
+          reason: callbackForm.reason,
+          urgency: callbackForm.urgency,
+          summary: callbackForm.summary.trim(),
+        }),
+      });
+      toast(hi ? "आपका मानव सहायता अनुरोध क्लिनिक डेस्क को भेजा गया।" : "Callback request sent to the clinic reception desk.", "success", { language });
+      setCallbackOpen(false);
+      setCallbackForm((prev) => ({ ...prev, summary: "" }));
+    } catch (err) {
+      toast(err?.message || (hi ? "अनुरोध भेजा नहीं जा सका।" : "Could not send callback request."), "error", { language });
+    } finally {
+      setCallbackBusy(false);
     }
   }
 
@@ -717,6 +776,13 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
                 : "🎙 Use voice"}
             </button>
             <button
+              className="secondary"
+              type="button"
+              onClick={openCallbackModal}
+            >
+              {hi ? "👤 क्लिनिक स्टाफ से बात करें" : "👤 Request human callback"}
+            </button>
+            <button
               className="primary"
               type="submit"
               disabled={busy || transcriptionBusy || transcriptNeedsConfirmation || !draft.trim()}
@@ -732,6 +798,71 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
             </button>
           </div>
         </form>
+        <Modal
+          isOpen={callbackOpen}
+          onClose={() => setCallbackOpen(false)}
+          title={hi ? "क्लिनिक स्टाफ से कॉलबैक अनुरोध" : "Request Human Staff Callback"}
+          language={language}
+        >
+          <form className="cv-form" onSubmit={submitCallbackRequest}>
+            <p className="cv-subtle">
+              {hi
+                ? "यदि AI मदद नहीं कर सकता या आप किसी व्यक्ति से बात करना चाहते हैं, तो संक्षिप्त गैर-निदानात्मक संदेश भेजें। आपातकाल में 112 या 108 पर कॉल करें।"
+                : "Send a brief non-diagnostic request to a verified clinic desk. For emergencies, call 112 or 108 immediately."}
+            </p>
+            <label>
+              {hi ? "क्लिनिक / अस्पताल" : "Clinic / hospital"}
+              <select
+                value={callbackForm.hospital_id}
+                onChange={(e) => setCallbackForm({ ...callbackForm, hospital_id: e.target.value })}
+              >
+                <option value="">{hi ? "कोई भी उपलब्ध टीम" : "Any available clinic desk"}</option>
+                {callbackHospitals.map((h) => (
+                  <option key={h.id} value={h.id}>{h.name} ({h.city})</option>
+                ))}
+              </select>
+            </label>
+            <div className="cv-form-row">
+              <label>
+                {hi ? "कारण" : "Reason"}
+                <select value={callbackForm.reason} onChange={(e) => setCallbackForm({ ...callbackForm, reason: e.target.value })}>
+                  <option value="human_requested">{hi ? "मानव सहायता चाहिए" : "Speak with a human"}</option>
+                  <option value="low_confidence">{hi ? "AI उत्तर स्पष्ट नहीं था" : "AI reply unclear / low confidence"}</option>
+                  <option value="complex_query">{hi ? "जटिल प्रश्न" : "Complex clinic question"}</option>
+                  <option value="payment_help">{hi ? "भुगतान सहायता" : "Billing / payment help"}</option>
+                </select>
+              </label>
+              <label>
+                {hi ? "प्राथमिकता" : "Urgency"}
+                <select value={callbackForm.urgency} onChange={(e) => setCallbackForm({ ...callbackForm, urgency: e.target.value })}>
+                  <option value="routine">{hi ? "सामान्य" : "Routine"}</option>
+                  <option value="urgent">{hi ? "तत्काल (गैर-आपातकाल)" : "Urgent (non-emergency)"}</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              {hi ? "संक्षिप्त विवरण *" : "How can our team help? *"}
+              <textarea
+                required
+                minLength={5}
+                maxLength={1000}
+                rows={3}
+                value={callbackForm.summary}
+                onChange={(e) => setCallbackForm({ ...callbackForm, summary: e.target.value })}
+                placeholder={hi ? "उदा. मुझे अपॉइंटमेंट समय व OPD शुल्क के बारे में जानकारी चाहिए।" : "e.g., I need help confirming OPD hours and booking a follow-up visit."}
+              />
+            </label>
+            <div className="cv-inline-actions" style={{ justifyContent: "flex-end" }}>
+              <button type="button" className="cv-button cv-button-quiet" onClick={() => setCallbackOpen(false)}>
+                {hi ? "रद्द करें" : "Cancel"}
+              </button>
+              <button type="submit" className="cv-button cv-button-primary" disabled={callbackBusy}>
+                {callbackBusy && <InlineSpinner />}
+                {hi ? "अनुरोध भेजें →" : "Send callback request →"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       </section>
     </section>
   );

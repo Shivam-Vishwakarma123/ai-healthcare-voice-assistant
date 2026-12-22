@@ -4,13 +4,28 @@ import { useToast } from "./ToastProvider";
 import { InlineSpinner, ThinkingIndicator } from "./Loaders";
 
 // Public unauthenticated triage widget running deterministic red-flag evaluations on patient symptom input.
-export default function PublicTriage({ language = "en", onNavigate }) {
+export default function PublicTriage({ language = "en", onNavigate, onExploreSpecialty }) {
   const toast = useToast();
   const [symptoms, setSymptoms] = useState("");
+  const [ageBand, setAgeBand] = useState("adult");
+  const [pregnancy, setPregnancy] = useState(false);
+  const [chronicCondition, setChronicCondition] = useState(false);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const hi = language === "hi";
+
+  const sampleChips = hi
+    ? [
+        { label: "सीने में दर्द", text: "सीने में तेज दर्द और सांस लेने में दिक्कत" },
+        { label: "Hinglish: saans phool rahi hai", text: "seene mein dard aur saans phool rahi hai" },
+        { label: "हल्का बुखार", text: "2 din se halka bukhar aur khansi hai" },
+      ]
+    : [
+        { label: "Chest pain (red flag)", text: "Severe chest pain and shortness of breath" },
+        { label: "Hinglish red flag", text: "seene mein dard aur saans lene mein takleef" },
+        { label: "Routine fever", text: "Mild fever and dry cough since 2 days" },
+      ];
 
   // Evaluates symptom text against clinical emergency triage rules without requiring an authenticated account.
   async function checkSymptoms(event) {
@@ -22,7 +37,12 @@ export default function PublicTriage({ language = "en", onNavigate }) {
     try {
       const triage = await apiRequest("/assistant/triage", "", {
         method: "POST",
-        body: JSON.stringify({ text: symptoms.trim() }),
+        body: JSON.stringify({
+          text: symptoms.trim(),
+          age_band: ageBand,
+          pregnancy,
+          chronic_condition: chronicCondition,
+        }),
       });
       setResult(triage);
     } catch (requestError) {
@@ -53,6 +73,18 @@ export default function PublicTriage({ language = "en", onNavigate }) {
           {hi ? "क्या हो रहा है?" : "What symptoms are you experiencing?"}
           <span className="cv-triage-hint">{hi ? "अपनी भाषा में सहजता से लिखें" : "Describe in your own words"}</span>
         </label>
+        <div className="cv-chip-row" style={{ marginBottom: "8px" }}>
+          {sampleChips.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              className="cv-filter-chip"
+              onClick={() => setSymptoms(chip.text)}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
         <textarea
           id="public-triage-symptoms"
           className="cv-triage-input"
@@ -68,6 +100,25 @@ export default function PublicTriage({ language = "en", onNavigate }) {
           rows={4}
           required
         />
+        <div className="cv-triage-modifiers">
+          <label className="cv-triage-mod-field">
+            <span>{hi ? "आयु वर्ग" : "Age band"}</span>
+            <select value={ageBand} onChange={(e) => setAgeBand(e.target.value)}>
+              <option value="adult">{hi ? "वयस्क" : "Adult"}</option>
+              <option value="child">{hi ? "बच्चा" : "Child"}</option>
+              <option value="infant">{hi ? "शिशु" : "Infant"}</option>
+              <option value="elderly">{hi ? "वरिष्ठ" : "Elderly"}</option>
+            </select>
+          </label>
+          <label className="cv-triage-mod-check">
+            <input type="checkbox" checked={pregnancy} onChange={(e) => setPregnancy(e.target.checked)} />
+            <span>{hi ? "गर्भावस्था" : "Pregnancy"}</span>
+          </label>
+          <label className="cv-triage-mod-check">
+            <input type="checkbox" checked={chronicCondition} onChange={(e) => setChronicCondition(e.target.checked)} />
+            <span>{hi ? "पुरानी बीमारी" : "Chronic condition"}</span>
+          </label>
+        </div>
         <button
           className="cv-button cv-button-primary cv-full cv-triage-submit"
           type="submit"
@@ -213,6 +264,20 @@ export default function PublicTriage({ language = "en", onNavigate }) {
                   </button>
                 ))}
               </div>
+            </div>
+          )}
+
+          {result.specialty_hint && onExploreSpecialty && result.urgency !== "emergency" && (
+            <div style={{ marginTop: "10px" }}>
+              <button
+                type="button"
+                className="cv-button cv-button-secondary"
+                onClick={() => onExploreSpecialty(result.specialty_hint)}
+              >
+                {hi
+                  ? `${result.specialty_hint} के सत्यापित डॉक्टर देखें →`
+                  : `Find verified ${result.specialty_hint} doctors →`}
+              </button>
             </div>
           )}
 
