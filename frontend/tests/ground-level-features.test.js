@@ -37,3 +37,19 @@ test("ClinicPilotHub supports config, locked forbidden actions, bilingual FAQs, 
   assert.ok(hubSrc.includes("medical_diagnosis"));
   assert.ok(hubSrc.includes("abandoned"));
 });
+
+test("Checkbox and radio labels stay scoped inline across PublicTriage, cv-form, cv-auth-card, and form-card", () => {
+  const portalCss = fs.readFileSync(path.join(srcDir, "portal.css"), "utf8");
+  const healthcareCss = fs.readFileSync(path.join(srcDir, "healthcare.css"), "utf8");
+  const appCss = fs.readFileSync(path.join(srcDir, "App.css"), "utf8");
+  const triageSrc = fs.readFileSync(path.join(srcDir, "components/PublicTriage.jsx"), "utf8");
+
+  assert.ok(portalCss.includes(".public-triage label:not(.cv-triage-mod-check)"));
+  assert.ok(healthcareCss.includes(".cv-form label:not(.cv-checkbox-row)"));
+  assert.ok(healthcareCss.includes('.cv-form input:not([type="checkbox"]):not([type="radio"])'));
+  assert.ok(healthcareCss.includes(".cv-auth-card > label:not(.cv-checkbox-row)"));
+  assert.ok(healthcareCss.includes('.cv-auth-card input:not([type="checkbox"]):not([type="radio"])'));
+  assert.ok(appCss.includes(".form-card label:not(.cv-checkbox-row)"));
+  assert.ok(appCss.includes('.form-card input:not([type="checkbox"]):not([type="radio"])'));
+  assert.ok(triageSrc.includes("cv-triage-mod-checks"));
+});
