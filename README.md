@@ -1,310 +1,407 @@
-# CareVoice — AI healthcare portal (development)
+# CareVoice Health — AI Healthcare Voice Assistant & Patient Portal
 
-CareVoice is a Docker Compose development application for a patient portal. It currently includes account registration and login, private patient profiles, live clinic-directory and appointment workflows, a browser voice/text assistant, and clinic-issued invoices with optional Razorpay Checkout.
+CareVoice Health is a full-stack healthcare portal and AI health-education platform built for **patients, doctors, hospital staff, and administrators**. It brings together **deterministic emergency triage**, a **bilingual (English / Hindi) AI voice & text assistant**, **verified doctor discovery and atomic IST appointment booking**, **Razorpay-ready billing**, **longitudinal clinical health records**, and **server-enforced 5-role security** — all runnable locally in minutes with Docker Compose.
 
-> **Important:** This is a development scaffold, not a medical device or production healthcare service. It is not certified for HIPAA, India's DPDP Act, or any other healthcare/privacy regulation. Use synthetic data only. Do not enter real patient or payment-card information. The assistant is not a clinician and must not be used for diagnosis or emergencies.
+[![React 18](https://img.shields.io/badge/React-18.3-20232A?logo=react&logoColor=61DAFB)](./frontend/package.json)
+[![Vite 6](https://img.shields.io/badge/Vite-6.0-646CFF?logo=vite&logoColor=white)](./frontend/package.json)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](./backend/requirements.txt)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](./backend/Dockerfile)
+[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](./docker-compose.yml)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](./docker-compose.yml)
+[![Razorpay](https://img.shields.io/badge/Billing-Razorpay-0C2451?logo=razorpay&logoColor=3395FF)](./docs/PAYMENT_SETUP.md)
 
-## What's working
+> **Medical Safety & Privacy Notice:** CareVoice Health is a healthcare portal and **AI health-education platform** — it is **not** a certified medical device, is **not** clinically validated, and is **not** certified for HIPAA, India's DPDP Act, or any healthcare/privacy regulation. It **does not diagnose medical conditions or prescribe medications**. Use **synthetic data only** in development and testing (never enter real patient records or live card details). For urgent emergencies in India, call **`112`** (National Emergency), **`108`** (Ambulance), or **`14416`** (Tele-MANAS Mental Health Crisis Helpline) immediately.
 
-- **Accounts and access control:** Argon2 password hashing, five server-enforced roles, short-lived JWTs backed by revocable database sessions, login/reset rate limits, one-time password reset tokens, and audit records for authentication and sensitive patient/appointment/billing actions.
-- **Private patient profiles:** Authenticated endpoints scope patient records to their owner. The database migration associates old profiles to an account with the same email when possible; unmatched legacy records remain inaccessible to patient accounts.
-- **AI-First Healthcare Assistant:** Authenticated voice/text consultation via configurable LLMs (`gpt-6-astra` hosted or local Ollama `llama3.2:1b-instruct-q4_K_M`), strict structured JSON schema enforcement, bounded retries/timeouts, output safety post-filters, and Web Speech API transcription review/audio playback. Patient consultations support explicit opt-in consent, full conversation history lifecycle (create, list, view, clear, delete), and strict cross-patient isolation.
-- **Evidence-Grounded RAG Pipeline:** Verified public health medical knowledge from NIH MedQuAD, MedlinePlus, WHO, and Indian Ministry of Health & Family Welfare (MoHFW) with explicit HTTPS provenance, version tracking, vector embeddings, and conflict detection. Curated knowledge can be ingested via `python -m app.cli ingest-knowledge`.
-- **Deterministic Emergency Clinical Triage:** A deterministic clinical safety triage engine that preempts all LLM and vector retrieval inference for acute red flags across English, Hindi, and Hinglish. Automatically routes to emergency helplines: 112 (National Emergency), 108 (Ambulance), and Tele-MANAS 14416 (Mental Health Crisis). Emergency triage operates 100% offline even if AI services are unavailable.
-- **Verified Doctor Recommendations:** Explainable clinician matching querying active, verified doctor profiles from PostgreSQL. Matches based on specialty hints, symptoms, consultation types, and hospital location with transparent match reasons and 1-click appointment booking navigation.
-- **Care discovery and appointments:** Paginated, verified-only doctor/hospital directory with persistent qualifications, specialties, languages, consultation types, recurring schedules, verification review, profile pages, and role-scoped dashboards. Appointment slots are generated from published schedules; booking and rescheduling are idempotent and protected by database slot locks. The UI displays appointment dates and times in IST. No ratings or appointment slots are fabricated.
-- **Billing:** Patient-owned invoice/payment access; hospital staff/admin can issue service invoices or invoice an appointment at the clinician's recorded fee, with duplicate appointment invoices prevented. Explicit demo checkout works without provider credentials; Razorpay remains available in live mode with signed verification and an optional signed webhook.
-- **Responsive bilingual interface:** Landing and authentication screens, patient dashboards, profile management, symptom triage, assistant, care discovery, appointment history, and billing use responsive layouts with English/Hindi labels on supported screens. Voice transcription is configurable between browser recognition, an OpenAI-compatible transcription API, and an operator-hosted AI4Bharat IndicConformer adapter; transcripts require user review before sending.
-- **Administration and notifications:** Platform and hospital admins have scoped account, appointment, payment-status, audit, and aggregate views. Optional SMTP/SMS notifications record explicit outcomes and send only a generic sign-in reminder; contact addresses are not verified. Medical-record exchange is not integrated.
-- **Database changes:** Alembic migrations run automatically before the API starts.
-- **Longitudinal Patient Health Records:** Centralized, persistent longitudinal health record aggregating patient profiles, pre-consultation triage sessions, clinical consultation notes, doctor-authored prescriptions, active allergies and conditions, uploaded diagnostic documents, and care plans into an encounter-scoped chronological timeline (`/records/timeline`).
-- **Doctor Clinical Workspace:** Authorized, encounter-scoped clinician workspace (`frontend/src/components/DoctorWorkspace.jsx`) supporting assigned patient rosters, appointment schedules, pre-consultation triage inbox reviews, AI-assisted consultation note drafting, physical examination recording, and electronic finalization signatures.
-- **AI-Assisted Prescriptions with Drug-Allergy Safety Pre-Screening:** Structured digital prescription builder (`RX-YYYYMMDD-XXXXXX`) featuring dosage forms, administration routes, clinical frequencies, durations, and specific patient instructions. Prescribing engine runs automated real-time drug-allergy cross-reactivity screening (penicillin, cephalosporins, NSAIDs, sulfa drugs, fluoroquinolones, macrolides) before saving or signing. Clinician electronic signatures mark prescriptions immutable.
-- **Server-Side Clinical PDF Generation:** Automated ReportLab streaming producing downloadable, high-fidelity PDFs for doctor-signed digital prescriptions and structured AI medical assessment reports, complete with hospital headers, practitioner credentials, medication grids, allergy warnings, and electronic verification stamps.
-- **HL7 FHIR Release 4 Interoperability:** Standards-compliant HL7 FHIR R4 JSON Bundle exporter (`/records/fhir/export`) transforming relational clinical records into interoperable `Patient`, `AllergyIntolerance`, `Encounter`, `MedicationRequest`, `DiagnosticReport`, and `Provenance` resources for export into external hospital EHR systems.
-- **Explicit integrations:** Optional email/SMS notifications record delivery outcomes; no provider credentials are configured by default, and no demo records are presented as real data.
+---
 
-Triage rules are a limited development safeguard, not a clinically validated screening system. Language coverage is incomplete; do not rely on it to rule out an emergency or delay professional care. For emergencies in India, call 112 or 108.
+## Table of Contents
 
-## AI Platform Architecture, Safety & Operations Documentation
+1. [System Architecture at a Glance](#system-architecture-at-a-glance)
+2. [All 5 User Roles & How They Connect](#all-5-user-roles--how-they-connect)
+3. [End-to-End Website Flows](#end-to-end-website-flows)
+4. [Security & Privacy Highlights](#security--privacy-highlights)
+5. [Tech Stack & Project Structure](#tech-stack--project-structure)
+6. [Quick Start — Run Locally in 3 Minutes](#quick-start--run-locally-in-3-minutes)
+7. [Key Environment Variables](#key-environment-variables)
+8. [Running Tests & Verification](#running-tests--verification)
+9. [Deployment Overview & Documentation Index](#deployment-overview--documentation-index)
 
-Comprehensive engineering specifications, research reviews, safety benchmarks, and compliance documentation are maintained under `docs/`:
+---
 
-- **Longitudinal Patient Records & Doctor Workflow:** [`docs/PATIENT_RECORDS_AND_DOCTOR_WORKFLOW.md`](./docs/PATIENT_RECORDS_AND_DOCTOR_WORKFLOW.md)
-- **Scientific AI Research Review:** [`docs/AI_RESEARCH_REVIEW.md`](./docs/AI_RESEARCH_REVIEW.md)
-- **Model Selection & Benchmark Decision:** [`docs/AI_MODEL_SELECTION.md`](./docs/AI_MODEL_SELECTION.md)
-- **Clinical Dataset Strategy & Knowledge Base Provenance:** [`docs/AI_DATASET_STRATEGY.md`](./docs/AI_DATASET_STRATEGY.md)
-- **Clinical Safety, Governance & Limitations:** [`docs/AI_SAFETY_AND_CLINICAL_LIMITATIONS.md`](./docs/AI_SAFETY_AND_CLINICAL_LIMITATIONS.md)
-- **AI-First Platform Architecture:** [`docs/AI_ARCHITECTURE.md`](./docs/AI_ARCHITECTURE.md)
-- **Clinical Safety & Evaluation Methodology:** [`docs/AI_SAFETY_AND_EVALUATION.md`](./docs/AI_SAFETY_AND_EVALUATION.md)
-- **Verified Evaluation Results:** [`docs/AI_EVALUATION_RESULTS.md`](./docs/AI_EVALUATION_RESULTS.md)
-- **AI Setup & Operational Guide:** [`docs/AI_SETUP.md`](./docs/AI_SETUP.md)
-- **AI Assistant API Reference:** [`docs/AI_API_REFERENCE.md`](./docs/AI_API_REFERENCE.md)
-- **Current-State Codebase Audit:** [`docs/audit/current-state.md`](./docs/audit/current-state.md)
-- **Feature Inventory & Status Classification:** [`docs/audit/feature-inventory.md`](./docs/audit/feature-inventory.md)
-- **Security & Privacy Findings (OWASP ASVS / DPDP Act):** [`docs/audit/security-findings.md`](./docs/audit/security-findings.md)
-- **Data, AI/ML & Clinical Safety Audit:** [`docs/audit/data-and-ml-findings.md`](./docs/audit/data-and-ml-findings.md)
-- **Target Architecture (Modular Monolith):** [`docs/architecture/target-architecture.md`](./docs/architecture/target-architecture.md)
-- **Role-Permission Matrix & Access Policy:** [`docs/security/role-permission-matrix.md`](./docs/security/role-permission-matrix.md)
-- **Operational Runbook & Disaster Recovery:** [`docs/operations/runbook.md`](./docs/operations/runbook.md)
-- **AI Model Card & Clinical Limits:** [`docs/ml/model-card.md`](./docs/ml/model-card.md)
-- **Production Compose Specification:** [`compose.production.yaml`](./compose.production.yaml)
+## System Architecture at a Glance
 
-## Requirements
+```mermaid
+flowchart LR
+    FE["React 18 + Vite Frontend<br/>EN / HI • Light / Dark / System • Responsive"]
+    API["FastAPI Backend<br/>/api/v1 • Auth, RBAC & Security Headers"]
+    DB["PostgreSQL 16<br/>SQLAlchemy 2 + Alembic Migrations"]
+    AI["Ollama / Cloud LLM<br/>OpenAI-Compatible API + Optional STT"]
+    PAY["Razorpay API<br/>Hosted Checkout • Webhooks • Refunds"]
+    MSG["Optional SMTP / SMS<br/>Password Reset & Sign-In Reminders"]
 
-- Docker Desktop with Docker Compose v2.
-- For live AI or payment testing: provider credentials (both are optional for starting the app).
-
-## Start the app
-
-1. From the project folder, copy `.env.example` to `.env` if you do not already have a local `.env`.
-2. Replace the example `JWT_SECRET_KEY`, `POSTGRES_PASSWORD`, and `PGADMIN_DEFAULT_PASSWORD` with separate random secrets. Generate a one-time `ADMIN_BOOTSTRAP_TOKEN` using `openssl rand -hex 32`; use a unique token of at least 32 characters and keep it private. `.env.example` selects `PAYMENT_MODE=demo` for local testing. URL-encode reserved characters in `POSTGRES_PASSWORD` when setting `DATABASE_URL`. Never commit `.env`.
-3. Start the app:
-
-   ```powershell
-   docker compose up --build -d
-   ```
-
-4. Open the portal at <http://localhost:3000>. The API liveness and database readiness endpoints are <http://localhost:8000/api/v1/health/live> and <http://localhost:8000/api/v1/health/ready>; `/api/v1/health` remains a readiness-compatible alias. Interactive API docs are at <http://localhost:8000/docs>.
-5. Create a patient account from the portal. The first page load validates the saved access token; sign in again if it has expired.
-
-The database is persisted in the `postgres_data` Docker volume. Stop the app with `docker compose down`. That keeps database data. Migrations are additive and run before the backend starts; they do not reset existing tables or the volume. To erase the database, explicitly remove the volume with `docker compose down -v` (this permanently deletes local data).
-
-pgAdmin is bound to localhost at <http://localhost:5050>; configure a unique `PGADMIN_DEFAULT_PASSWORD` before using it. Its settings are stored in the `pgadmin_data` volume. The API can start and serve deterministic emergency triage when Ollama is unavailable; AI chat will report provider failures until the configured model service is available.
-
-`PAYMENT_MODE=demo` enables a clearly labeled local simulation without contacting Razorpay or requesting card or banking details. Patients can choose a simulated success, failure, or cancellation from Billing & Payments; only a pending owner-authorized demo attempt can be completed, and failed/cancelled attempts leave the invoice unpaid. A successful demo updates the local invoice and payment history but is not evidence of a money transfer. Production configuration rejects demo mode.
-
-For provider-processed payments, set `PAYMENT_MODE=live` and configure Razorpay **Test Mode** `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`; webhook processing additionally requires the matching secret configured in the Razorpay dashboard. The Razorpay key ID should start with `rzp_test_` in development/test. In the Razorpay Test Mode dashboard, ensure Cards are enabled under the Checkout payment configuration; the app uses Razorpay's hosted Checkout and does not construct its own card form. Configure the webhook URL as `https://<your-api-host>/api/v1/billing/webhooks/razorpay` and subscribe to `payment.captured`, `payment.failed`, `refund.processed`, and `refund.failed`. The API verifies checkout signatures and provider payment state server-side, validates webhook signatures against the exact raw request body, and stores processed event IDs for safe retries. Only the public key ID is returned for checkout; the key secret and webhook secret must remain backend-only. Automated tests mock the provider and never perform real charges. `PAYMENT_MODE=demo` only provides an explicitly simulated checkout; it does not display a card-entry form.
-
-Appointment booking currently does not require advance payment: a patient books a slot, then can explicitly choose Pay Now in Appointments. That action creates or retrieves one invoice using the doctor's stored fee and opens Billing checkout; it does not charge automatically. Clinic staff can also issue invoices through Billing. The clinic/business account configured in the Razorpay merchant dashboard receives settlement under that merchant's account configuration; this app does not split or pay funds to doctors or hospitals. Configure and verify the merchant legal entity, bank account, settlement schedule, and any marketplace/transfer product separately before live use. `APPOINTMENT_REFUND_POLICY=manual_review` is the safe default: cancelling does not automatically refund, and a hospital/platform administrator must review and request the refund. Set it to `no_refunds` to disable refund requests. No clinic-approved cancellation terms are supplied by this repository. Refunds stay pending until a provider response/webhook confirms processing. Razorpay API refunds use the original captured payment and may be partial; external settlement timing is controlled by the provider and issuing bank.
-
-For Razorpay Checkout **Test Mode only**, use test API keys beginning `rzp_test_`. The documented Visa test card is `4100 2800 0000 1007`; use any random CVV and a future expiry date. The mock bank page can simulate success or failure. Do not use this card or test keys in live mode. See [Razorpay's official test integration guide](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/test-integration/). The app rejects non-test Razorpay key IDs when `APP_ENV=development` or `test` and live mode is selected. Automated checks use mocked provider calls, not the card or a live sandbox transaction.
-
-To switch the local UI from the no-card simulation to Razorpay's hosted Test Mode checkout, set `PAYMENT_MODE=live` in `.env` and add the Test Mode keys above, then run `docker compose up -d --build backend frontend`. Sign in as a patient, open **Appointments**, and choose **Pay Now** on an upcoming eligible appointment, or open **Billing** for an unpaid invoice. Card entry and any mock-bank success/failure step occur on Razorpay Checkout, not in CareVoice. If the provider checkout opens without a Card method, enable Cards in the Razorpay Test Mode account's Checkout payment configuration. The current local `.env` has no Razorpay keys, so this card journey is not yet available in this environment.
-
-Email notifications reuse the optional SMTP configuration. SMS is opt-in and uses `SMS_API_URL` plus `SMS_API_TOKEN`; the HTTPS endpoint must accept a bearer token and JSON `{"to": "+<E.164>", "message": "..."}` and return a 2xx status on acceptance. Users may save or clear their own E.164 notification number from profile/admin settings. Neither email addresses nor phone numbers are verified, so both channels contain only a generic sign-in reminder, never appointment, billing, or health details. Delivery attempts store only user/hospital IDs, channel, event type, outcome, and a failure code; message contents, destination addresses, and provider response bodies are not stored. Missing configuration/contact and provider errors are shown as explicit delivery outcomes and never change the result of the appointment, verification, or billing operation. No email/SMS credentials are configured by default.
-
-## Accounts, roles, and password reset
-
-Public registration creates patient accounts only. For a new installation, set `ADMIN_BOOTSTRAP_TOKEN` in `.env` to a unique token generated with `openssl rand -hex 32`, start or restart the app, and open **Initial administrator setup** on the public page (or go directly to `/setup/administrator`). Enter the token along with the administrator's name, email, and a strong password (12+ characters with uppercase, lowercase, number, and symbol). If the token is missing or the setup state is unavailable, the page explains the required configuration instead of silently hiding setup. The bootstrap is database-locked, succeeds once, and is closed after an administrator exists. Subsequent privileged accounts are created in **Administration** by a platform administrator; a hospital administrator can create doctor accounts only for clinician profiles at their assigned hospital.
-
-Onboarding from the website:
-
-1. Sign in as the platform administrator and open **Provider dashboard**.
-2. Select **Add a hospital profile**. The page displays its generated ID and pending-verification status after saving.
-3. Open **Administration → Create a staff account**, select **Hospital administrator**, choose that hospital, and enter the account details. Hospital administrators can then sign in and add clinician profiles from their Provider dashboard; the hospital association comes from their account and is enforced by the API.
-4. A platform administrator verifies the hospital and clinician in the Provider dashboard review queue. Unverified records are not shown in the public directory.
-5. To enable a doctor's login, use **Administration → Create a staff account**, select **Doctor login**, and link the account to the existing clinician profile. A hospital administrator can create doctor logins only within their own hospital.
-6. Patients register from **Create account**; public registration cannot assign staff or administrator roles.
-
-### Seed fictional demo data (local development only)
-
-The optional seed adds three clearly labeled fictional hospitals, ten synthetic clinicians, twenty patient accounts/profiles, scoped hospital-admin and doctor logins, schedules, appointment history, and simulated invoices/payment attempts. It is additive and rerunnable: it does not reset tables, delete records, or change the existing platform-administrator account. If a seeded identity or appointment marker conflicts with an existing record, the transaction fails rather than taking it over. Run it only against a local development/test database; it refuses other `APP_ENV` values.
-
-```sh
-docker compose exec backend python -m app.seed_demo
+    FE -->|"HTTPS / REST + Bearer JWT"| API
+    API -->|"Parameterized Queries"| DB
+    API -->|"Sanitized / PII-Scrubbed Prompts"| AI
+    API -->|"Orders • HMAC Verify • Refunds"| PAY
+    API -.->|"Generic Alerts Only"| MSG
 ```
 
-All seeded patient, doctor, and hospital-admin accounts use the development-only password `CareVoiceDemo2026!`; for example, sign in as `patient01@demo.carevoice.test`, `doctor01@demo.carevoice.test`, or `hospital-admin01@demo.carevoice.test`. The remaining accounts follow the same numbered pattern (`01` onward; three hospital admins, ten doctors, twenty patients). The seed does not create a platform administrator: continue using the platform-admin account already configured for this installation. Change or remove these synthetic accounts before sharing an environment, and never use this password or data in production.
+- **State-based SPA:** The frontend (`frontend/src/App.jsx`) renders role-guarded views with bilingual English/Hindi toggles, Light/Dark/System themes, and responsive layouts.
+- **Modular FastAPI monolith:** All routes mount under `/api/v1` (`auth`, `patients`, `assistant`, `records`, `providers`, `billing`, `admin`, `escalations`, `privacy`, `notifications`).
+- **Auto-migrating database:** Alembic runs `alembic upgrade head` automatically before the backend container serves traffic.
+- **Graceful AI degradation:** Emergency triage works 100% deterministically even when Ollama or a cloud LLM is offline.
 
-Trusted operators can still provision other staff roles, such as `hospital_staff`, from the CLI after the hospital exists:
+---
 
-```sh
-docker compose exec backend python -m app.cli create-account doctor@example.com --role doctor --hospital-id 1 --doctor-id 1
-docker compose exec backend python -m app.cli create-account staff@example.com --role hospital_staff --hospital-id 1
-docker compose exec backend python -m app.cli create-account admin@example.com --role hospital_admin --hospital-id 1
-docker compose exec backend python -m app.cli create-account platform@example.com --role platform_admin
+## All 5 User Roles & How They Connect
+
+CareVoice uses strict server-side multi-tenant role-based access control (RBAC) mirrored in the frontend (`frontend/src/services/roleAccess.js`).
+
+```mermaid
+flowchart TD
+    PA["platform_admin<br/>Verifies hospitals & doctors • Platform overview"]
+    HA["hospital_admin<br/>Manages own hospital, doctors & refunds"]
+    DOC["doctor<br/>IST schedules • Ambient Scribe • SOAP & Rx E-Sign"]
+    STF["hospital_staff<br/>Reception queue • Appointments • Invoicing"]
+    PAT["patient<br/>Triage • AI Assistant • Booking • Pay • Records"]
+
+    PA -->|"Approves & provisions"| HA
+    HA -->|"Onboards & assigns"| DOC
+    HA -->|"Manages clinic staff"| STF
+    DOC -->|"Consults & E-signs care"| PAT
+    STF -->|"Confirms & bills visits"| PAT
 ```
 
-The role values are `patient`, `doctor`, `hospital_staff`, `hospital_admin`, and `platform_admin`. Hospital-scoped accounts without a hospital assignment are rejected; doctor accounts must reference an active clinician profile at that same hospital. The `0004_auth_tenant_security` migration preserves legacy accounts and maps their former `staff`/`admin` role names to `hospital_staff`/`platform_admin`; legacy staff without an assigned hospital cannot sign in until an operator provisions them with `create-account` using their existing email, mapped role, and hospital ID. That operator action also resets the password. Existing stateless access tokens have no persisted session and require users to sign in again. Existing invoices retain their data but have no hospital assigned and are visible only to platform administrators until reconciled.
+| Role | Primary Purpose | What They Can Do (Workspace Views) | Access Boundary (Isolation Scope) |
+| --- | --- | --- | --- |
+| **`patient`** | Self-service care, health education & records | `Overview`, `Find care`, `Appointments`, `Health records` (12 tabs), `Symptom check`, `CareVoice assistant`, `Health profile`, `DPDP Privacy`, `Notifications`, `Billing` | Strictly own account, own profile, own appointments, own finalized records, and own invoices/payments |
+| **`doctor`** | Clinical documentation, scheduling & prescribing | `Provider dashboard`, `Doctor workspace` (8 tabs), `Appointments`, `Notifications` | Strictly assigned patient encounters, own schedules, and own hospital tenant; drafts stay hidden from patients until signed |
+| **`hospital_staff`** | Front-desk coordination & billing operations | `Provider dashboard`, `Appointments`, `Billing`, `Find care`, `Notifications` | Strictly assigned hospital tenant; can confirm visits and issue invoices, but cannot view private clinical records or administer users |
+| **`hospital_admin`** | Single-hospital administration & oversight | `Provider dashboard`, `Administration`, `Appointments`, `Billing`, `Notifications` | Strictly assigned hospital tenant; manages hospital profile, clinician profiles, doctor logins, staff activation, and refund reviews |
+| **`platform_admin`** | Network governance & verification | `Provider dashboard` (with verification review queue), `Administration`, `Billing`, `Notifications` | Cross-tenant oversight; verifies hospitals, doctors, and qualifications, creates privileged accounts, and reviews audit/aggregate metrics |
 
-Sessions are stored in PostgreSQL and checked on every authenticated request. Logout revokes the current session; successful password reset revokes every session for that account. Configure SMTP in `.env` (`SMTP_HOST`, `SMTP_FROM_EMAIL`, and the appropriate TLS/credentials) and `APP_PUBLIC_URL` to enable the forgot-password email flow. Reset tokens are sent only by email; only their hashes are stored. Without SMTP configuration, reset requests return a setup error. Authentication throttling currently uses per-process memory; deploy a shared rate-limit store before running multiple backend replicas. Audit data includes account IDs, action/resource identifiers, source IP, and user-agent metadata; apply an appropriate retention and access policy before production use.
+---
 
-These controls are application-level development safeguards, not a security or regulatory certification. Use TLS, manage secrets outside source control, configure SMTP credentials securely, and review the tenant/role policy before production deployment.
+## End-to-End Website Flows
 
-### Development RBAC test accounts
+### Flow 1: Authentication & Session Flow
 
-Run `docker compose exec backend alembic upgrade head` before provisioning. The API and login form accept either the existing email address or a username. The role-test usernames are `platform.admin`, `hospital.admin`, `hospital.staff`, `doctor`, and `patient`. To seed them, provide `RBAC_TEST_PLATFORM_ADMIN_PASSWORD`, `RBAC_TEST_HOSPITAL_ADMIN_PASSWORD`, `RBAC_TEST_HOSPITAL_STAFF_PASSWORD`, `RBAC_TEST_DOCTOR_PASSWORD`, and `RBAC_TEST_PATIENT_PASSWORD` through a protected development-only runtime environment, then run `docker compose exec backend python -m app.seed_rbac_test_accounts`. The script is disabled outside `APP_ENV=development` or `test`, refuses non-local PostgreSQL targets, stores Argon2id hashes, marks each account as a test account, and creates only the synthetic hospital/clinician relationship required by the staff, hospital-admin, and doctor roles. Rerunning it leaves existing passwords unchanged; identity conflicts stop the transaction. Never put the supplied passwords in source control, command history, or logs.
+Public registration can **only** create `patient` accounts. Privileged roles are provisioned through the one-time setup flow or by an administrator.
 
-## Configure AI chat and models
+1. **First-time Platform Admin setup (`/setup/administrator`):** Set `ADMIN_BOOTSTRAP_TOKEN` in `.env` (minimum 32 random chars). The endpoint is database-locked (`admin_bootstrap_state`), succeeds **once**, and closes permanently after the first admin exists.
+2. **Public signup / login (`/api/v1/auth/register`, `/api/v1/auth/login`):** Passwords are hashed with **Argon2id** (`pwdlib[argon2]`). Login accepts email or username and enforces per-IP/account rate limiting.
+3. **Revocable JWT sessions:** Each login creates a DB row in `auth_sessions` and returns a short-lived **HS256 JWT** containing the session `jti` (default `20` minutes). Every protected API request verifies both the JWT signature and that the DB session is active and not revoked.
+4. **Logout & Password Reset:** `POST /api/v1/auth/logout` revokes the current session. Password reset (`/auth/password-reset/request` → `/confirm`) stores only hashed one-time tokens in `password_reset_tokens` (sent via SMTP) and revokes **all** active sessions on success.
 
-**Local and Hosted Model Architecture:**
-CareVoice supports both offline local models via Ollama and hosted OpenAI-compatible providers. Settings support modern `AI_*` variables or legacy `LLM_*` / `EMBEDDING_*` keys with automatic bidirectional synchronization:
+```mermaid
+sequenceDiagram
+    participant U as User Browser
+    participant API as FastAPI /api/v1/auth
+    participant DB as PostgreSQL
 
-- **Local Inference (Default fallback):** `llama3.2:1b-instruct-q4_K_M` running locally via Ollama. No API key required.
-- **Hosted Inference:** Configurable OpenAI-compatible model, defaulting to `gpt-6-astra` where configured.
+    U->>API: POST /register (patient only) or /login
+    API->>DB: Verify Argon2id hash + create auth_sessions row
+    DB-->>API: session jti
+    API-->>U: Short-lived HS256 JWT (sub, role, jti, exp)
+    U->>API: Protected request + Authorization Bearer JWT
+    API->>DB: Verify session is active & not revoked
+    U->>API: POST /logout (or password reset confirm)
+    API->>DB: Mark auth_sessions.revoked_at (invalidates JWT immediately)
+```
 
-Ollama starts automatically with `docker compose up`. Download the default quantized model once:
+---
 
-```powershell
+### Flow 2: Symptom Check vs. CareVoice AI Voice Assistant Flow
+
+CareVoice intentionally **separates** instant deterministic emergency screening from generative AI health education:
+
+| Path | Endpoint | Uses LLM? | Best For |
+| --- | --- | --- | --- |
+| **Symptom Check** | `POST /api/v1/assistant/triage` | **No (Zero-LLM)** | Fast rule-based red-flag screening in **English, Hindi & Hinglish**. Always available offline. Escalates acute flags to **`112` / `108` / `Tele-MANAS 14416`**, then offers 1-click handoff to the AI Assistant or verified doctor search. |
+| **CareVoice AI Voice Assistant** | `POST /api/v1/assistant/chat` | **Yes (Ollama / Cloud LLM)** | Voice or text educational guidance grounded in curated public-health documents, with optional saved consultation history and doctor suggestions. |
+
+**Step-by-step AI Assistant (`/api/v1/assistant/chat`) pipeline:**
+1. **Voice / text input:** Optional audio goes through `POST /api/v1/assistant/speech-to-text` (browser Web Speech API, OpenAI-compatible transcription, or IndicConformer adapter). Users always review transcripts before sending.
+2. **Rate limit & DPDP opt-in consent:** Requests are rate-limited (25 messages/minute per user). Chat history is saved to `assistant_conversations` / `assistant_messages` **only** when `consent_to_store` is explicitly enabled.
+3. **Stage-0 emergency bypass:** `evaluate_triage()` runs **before** any LLM call; emergencies or safety blocks return immediate helpline instructions (`112`, `108`, `Tele-MANAS 14416`) without touching the model.
+4. **Input guards:** Rejects unintelligible input, blocks personal prescription/dosage requests, sanitizes prompt-injection attempts, and **scrubs direct PII/PHI** (Aadhaar, PAN, card, phone, email) via `scrub_phi_for_llm()` whenever using a non-local/cloud provider.
+5. **Hybrid RAG + authorized context:** Searches ingested approved public-health sources (`knowledge_documents` / `knowledge_chunks`, e.g. `who.int`, `mohfw.gov.in`, `medlineplus.gov`, `nhs.uk`, `cdc.gov`, `nih.gov`) and adds strictly owner-scoped read-only patient context via `PatientContextService`.
+6. **Structured LLM call & safety check:** Calls Ollama (default) or an OpenAI-compatible endpoint with bounded timeouts, retries, and circuit breaker; enforces Pydantic structured JSON output (`AssistantAnswer`) and validates responses against diagnosis claims, dosage advice, unsafe URLs, and fabricated citations.
+
+```mermaid
+flowchart TD
+    IN["Voice / Text Input<br/>(Review transcript before send)"] --> T{"Stage-0 Deterministic Triage<br/>EN / HI / Hinglish (Zero-LLM)"}
+    T -->|"Red flag / Crisis"| EM["Instant Helpline Escalation<br/>112 • 108 • Tele-MANAS 14416"]
+    T -->|"Routine / Safe"| G{"Personal Rx / Dosage<br/>or Prompt Injection?"}
+    G -->|"Yes"| REF["Safe Refusal + Advise Clinician"]
+    G -->|"No"| SAN["Sanitize + Scrub PII<br/>(if non-local/cloud LLM)"]
+    SAN --> RAG["Hybrid RAG Retrieval<br/>WHO • MoHFW • MedlinePlus • NHS • CDC"]
+    RAG --> LLM["Ollama / Cloud LLM<br/>Structured JSON Output"]
+    LLM --> VAL["Pydantic + Safety Filter<br/>& Citation Binding"]
+    VAL --> SAVE{"DPDP Opt-In<br/>consent_to_store?"}
+    SAVE -->|"Yes"| DB["Save to assistant_conversations"]
+    SAVE -->|"No"| OUT["Return Ephemeral Reply"]
+```
+
+---
+
+### Flow 3: Find Care & Atomic Appointment Booking Flow
+
+1. **Verified directory search:** `GET /api/v1/providers/hospitals` and `/doctors` return **only** verified, active providers with qualifications, specialties, languages, fees, and consultation types.
+2. **Weighted doctor recommendations:** `POST /api/v1/providers/recommendations` ranks verified doctors using configurable deterministic weights — specialty (`0.55`), city (`0.20`), language (`0.15`), and consultation type (`0.10`) — with transparent match reasons.
+3. **Real-time IST slots:** `GET /api/v1/providers/doctors/{id}/available-slots?day=YYYY-MM-DD` computes open future **30-minute slots in `Asia/Kolkata` (IST)** from recurring `doctor_schedules`, excluding occupied `appointment_slot_locks`.
+4. **Atomic, race-safe booking:** `POST /api/v1/providers/appointments` requires an **`Idempotency-Key`** header (stored per actor in `appointment_commands`). Inside a single DB transaction, it creates the `appointments` row, claims unique slot locks in `appointment_slot_locks`, and logs an `appointment_events` audit entry. Concurrent double-bookings cleanly fail with **`409 Conflict`**.
+5. **Lifecycle management:** Authorized participants can **Confirm**, **Reschedule** (also requires `Idempotency-Key`, swaps locks atomically), or **Cancel** (releases slot locks so the slot becomes available again).
+
+```mermaid
+sequenceDiagram
+    participant P as Patient
+    participant API as FastAPI /api/v1/providers
+    participant DB as PostgreSQL
+
+    P->>API: Search verified doctors / get recommendations
+    API->>DB: Query active, verified hospitals & doctors
+    P->>API: GET /doctors/{id}/available-slots?day=YYYY-MM-DD
+    API->>DB: Read doctor_schedules minus appointment_slot_locks (IST)
+    P->>API: POST /appointments + Idempotency-Key header
+    API->>DB: BEGIN — check appointment_commands, insert appointment, slot_lock & event
+    alt Slot already taken
+        DB-->>API: Unique lock violation
+        API-->>P: 409 Conflict (choose another slot)
+    else Slot available
+        DB-->>API: COMMIT
+        API-->>P: 201 Created (Appointment + IST slot details)
+    end
+```
+
+---
+
+### Flow 4: Billing & Razorpay Payment Flow
+
+1. **Server-priced invoices (INR paise):** Clinic staff (`POST /api/v1/billing/invoices`) or a patient choosing **Pay Now** (`POST /api/v1/billing/appointments/{id}/invoice`) creates an invoice priced strictly from the doctor's stored `fee_minor` on the server — client-supplied amounts are never trusted for appointment invoices, and duplicate appointment invoices are blocked.
+2. **Checkout modes:**
+   - **`PAYMENT_MODE=test` (default for local dev/test):** Uses Razorpay **Test Mode** hosted Checkout (`rzp_test_*` keys).
+   - **`PAYMENT_MODE=live` (required for production):** Uses real Razorpay hosted Checkout with production credentials. *(The billing routes also contain `demo` simulation endpoints, `/api/v1/billing/demo/complete`, though `backend/app/core/config.py` enforces `test` in `development`/`test` and `live` in `production`.)*
+3. **Server-side verification:** `POST /api/v1/billing/verify` validates the **HMAC SHA-256** Razorpay checkout signature and queries Razorpay's API to confirm payment capture before marking the invoice paid.
+4. **Idempotent webhooks:** `POST /api/v1/billing/webhooks/razorpay` verifies the webhook signature against the raw request body and records processed event IDs in `payment_webhook_events` so duplicate deliveries are safely ignored and conflicting payloads rejected.
+5. **Refunds (`manual_review` default):** Cancelling an appointment does **not** auto-refund. Hospital/platform admins review and submit refund requests (`POST /api/v1/billing/refunds`) tracked in `payment_refunds` (or disable them with `APPOINTMENT_REFUND_POLICY=no_refunds`). ReportLab generates downloadable invoice and receipt PDFs.
+
+```mermaid
+flowchart LR
+    INV["Create Invoice<br/>Server-priced INR paise<br/>from doctor.fee_minor"] --> CHK["POST /billing/checkout<br/>Razorpay Order Created"]
+    CHK --> HOS["Razorpay Hosted Checkout<br/>(Cards / UPI in Dashboard)"]
+    HOS --> VER["POST /billing/verify<br/>HMAC SHA-256 + Capture Check"]
+    HOS -.->|"Async events"| WH["POST /billing/webhooks/razorpay<br/>Raw-body HMAC + Idempotent Ledger"]
+    VER --> PAID["Invoice Paid<br/>PDF Receipt Download"]
+    WH --> PAID
+    PAID --> REF["Optional Admin Refund<br/>APPOINTMENT_REFUND_POLICY=manual_review"]
+```
+
+---
+
+### Flow 5: Doctor Workspace & Longitudinal Health Records Flow
+
+1. **Patient uploads & baseline context:** Patients upload lab/diagnostic files (PDF, PNG, JPEG, WEBP — validated via **binary magic bytes**, not file extension) and log allergies and vitals under `/api/v1/records`.
+2. **8-tab Doctor Workspace (`frontend/src/components/DoctorWorkspace.jsx`):** Assigned doctors see a **sticky active-allergy alert banner** plus 8 tabs:
+   - `Clinician Overview` • `Assigned Patients` • `Ambient Scribe` • `Clinical Notes` • `Protocol Monitor` • `Prescription Builder` • `AI Assessment Inbox` • `Patient Longitudinal History`
+3. **AI-assisted drafting & drug-allergy checks:** Doctors generate SOAP notes (`POST /records/ambient-scribe/draft`, `/notes/ai-draft`) and digital prescription drafts (`/prescriptions/ai-draft`) with automated drug-allergy cross-reactivity screening (`/prescriptions/validate`) covering major drug classes such as penicillins, NSAIDs, and related allergens.
+4. **Draft vs. Finalized visibility gate:** AI drafts and unsigned clinical notes/prescriptions remain **hidden from patients** until the doctor clicks **Finalize & E-Sign** (`POST /records/.../finalize`), marking them finalized and recorded with provenance.
+5. **12-tab Patient Health Records (`frontend/src/components/PatientHealthRecords.jsx`):** Patients explore `Health Timeline`, `AI Reports`, `AI Conversations`, `Prescriptions`, `Doctor Notes`, `Lab & Diagnostic Reports`, `Vitals & Protocols`, `Conditions & Allergies`, `Invoices & Receipts`, `Care Guides (EN/HI)`, `Care Team`, and `DPDP Privacy`.
+6. **PDF downloads & HL7 FHIR R4 export:** ReportLab streams downloadable PDFs (health summary, prescriptions, clinical notes, medical reports, lab summaries, appointment confirmations, invoices, receipts), and `GET /api/v1/records/fhir/export` exports an **HL7 FHIR R4 JSON Bundle**.
+
+```mermaid
+flowchart LR
+    PTU["Patient<br/>Uploads Labs & Logs Allergies"] --> DW["Doctor Workspace (8 tabs)<br/>Allergy Banner • AI Inbox • Ambient Scribe"]
+    DW --> DRF["AI SOAP Note & Rx Draft<br/>+ Drug-Allergy Screening"]
+    DRF -->|"Hidden from patient<br/>until signed"| SIGN["Doctor Clicks<br/>Finalize & E-Sign"]
+    SIGN --> HR["Patient Health Records (12 tabs)<br/>Chronological Timeline"]
+    HR --> EXP["ReportLab PDFs &<br/>HL7 FHIR R4 JSON Export"]
+```
+
+---
+
+## Security & Privacy Highlights
+
+- **5-Role Server-Enforced RBAC & Multi-Tenant Isolation:** Every backend route enforces role, record ownership, or hospital-tenant scoping; the frontend mirrors allowed pages in `roleAccess.js`.
+- **Revocable DB-Backed JWT Sessions & Rate Limiting:** Short-lived HS256 JWTs backed by PostgreSQL `auth_sessions`, Argon2id password hashes, client IP/User-Agent HMAC fingerprint anomaly checks, and rate limiting on auth and AI endpoints. *(Note: rate limiting currently uses per-process memory — deploy a shared store like Redis before running multiple replicas.)*
+- **Strict Input Validation & Safe SQL:** Pydantic v2 schemas enforce `extra="forbid"` across core payloads, and all database access uses parameterized SQLAlchemy 2 queries.
+- **OWASP Security Headers & Body Limits:** `SecurityHeadersAndSizeMiddleware` (`backend/app/main.py`) sets `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `HSTS` (on HTTPS/production), `Cache-Control: no-store` on sensitive prefixes, `X-Request-ID` tracing, and a **12 MB** request body cap.
+- **Upload Magic-Byte Validation & Confined Storage:** Uploaded documents (`PDF`, `PNG`, `JPEG`, `WEBP`) and audio (`WAV`, `WebM`, `OGG`, `FLAC`, `MP3`, `MP4/M4A`) are verified by binary magic bytes (`backend/app/core/upload_security.py`) and written strictly to confined server paths with sanitized download filenames.
+- **PII Scrubbing & Zero-LLM Emergency Bypass:** Direct identifiers (Aadhaar, PAN, card, phone, email) are scrubbed before non-local/cloud LLM requests; emergency triage always bypasses LLM calls.
+- **DPDP Privacy Center:** Patients manage explicit consent directives in `consent_ledger`, control `consent_to_store` per AI conversation, and delete individual or all saved conversations.
+- **Sensitive-Key-Redacted Audit Logs:** Security-relevant actions write structured `audit_logs` rows (actor, hospital, action, resource, IP, user-agent) with sensitive keys (`password`, `token`, `secret`, `api_key`, `razorpay_signature`, `aadhaar`, `pan`, `card_number`, `cvv`) automatically redacted.
+
+---
+
+## Tech Stack & Project Structure
+
+| Layer | Technologies |
+| --- | --- |
+| **Frontend** | React `18.3`, Vite `6.0`, vanilla CSS design system (Light / Dark / System), Web Speech API, Node built-in test runner (`node --test`) |
+| **Backend** | Python `3.12`, FastAPI `0.115+`, Uvicorn, Pydantic Settings v2, `pwdlib[argon2]`, `python-jose`, `httpx`, ReportLab PDF streaming |
+| **Database** | PostgreSQL `16`, SQLAlchemy `2.0`, Alembic migrations (auto-applied on startup) |
+| **AI & Voice** | Ollama (`llama3.2:1b-instruct-q4_K_M` default local) or OpenAI-compatible cloud LLM, hybrid RAG (`knowledge_documents` / `knowledge_chunks`), configurable STT (`browser`, `openai_compatible`, `indicconformer`) |
+| **Billing** | Razorpay Orders, hosted Checkout, HMAC SHA-256 verification, idempotent webhooks, manual-review refunds |
+| **DevOps & Testing** | Docker & Docker Compose v2, Nginx `1.27` (prod frontend), multi-stage non-root backend (`Dockerfile.prod`), `pytest`, `node --test` |
+
+```text
+ai-healthcare-voice-assistant/
+├── backend/
+│   ├── app/
+│   │   ├── auth/            # Argon2id hashing, HS256 JWT, auth_sessions, rate limiting
+│   │   ├── controllers/     # Patient API coordination
+│   │   ├── core/            # Settings, DB session, validators, upload magic-byte security
+│   │   ├── models/          # SQLAlchemy entities (users, providers, clinical, billing, security)
+│   │   ├── repositories/    # Persistence queries
+│   │   ├── routes/          # 9 route modules (11 FastAPI routers under /api/v1)
+│   │   ├── schemas/         # Strict Pydantic v2 schemas (extra="forbid")
+│   │   ├── services/        # Triage, safety, RAG, LLM, STT, billing, PDF, FHIR, audit
+│   │   ├── cli.py           # CLI: create-account, ingest-knowledge, seed-demo
+│   │   ├── main.py          # App factory, security middleware, health endpoints
+│   │   ├── seed_demo.py     # Idempotent dev-only synthetic data seeder
+│   │   └── seed_rbac_test_accounts.py
+│   ├── data/knowledge/      # Curated public-health manifest (10 WHO/MoHFW/MedlinePlus docs)
+│   ├── migrations/          # Versioned Alembic database migrations
+│   ├── scripts/             # Public-health ingestion script
+│   ├── tests/               # pytest suites (RBAC, triage, billing, AI, workflows)
+│   ├── Dockerfile           # Local dev image (python:3.12-slim)
+│   └── Dockerfile.prod      # Multi-stage non-root production image
+├── frontend/
+│   ├── src/
+│   │   ├── components/      # DoctorWorkspace, PatientHealthRecords, VoiceAssistant, Billing, etc.
+│   │   ├── hooks/           # useAutoRefresh, useAnimatedNumber
+│   │   ├── services/        # API client, roleAccess map, theme, Razorpay & appointment helpers
+│   │   └── App.jsx          # Shell, auth modes, bilingual EN/HI toggle, role-guarded routing
+│   ├── tests/               # 17 node --test suites
+│   └── Dockerfile.prod      # Vite build + Nginx 1.27 static server
+├── docs/                    # Verified engineering & setup documentation
+├── docker-compose.yml       # Local development stack (db, backend, frontend, ollama, pgadmin)
+├── compose.production.yaml  # Production-oriented Docker Compose stack
+└── .env.example             # Safe environment template (never commit .env)
+```
+
+---
+
+## Quick Start — Run Locally in 3 Minutes
+
+### Prerequisites
+- Docker & Docker Compose v2
+
+### 1. Clone & configure `.env`
+```bash
+git clone https://github.com/Shivam-Vishwakarma123/ai-healthcare-voice-assistant.git
+cd ai-healthcare-voice-assistant
+cp .env.example .env
+```
+
+Edit `.env` and replace the placeholder secrets with unique random values (keep `.env` private — never commit it):
+- `POSTGRES_PASSWORD` (and matching URL-encoded password inside `DATABASE_URL`)
+- `PGADMIN_DEFAULT_PASSWORD`
+- `JWT_SECRET_KEY` (generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`)
+- `ADMIN_BOOTSTRAP_TOKEN` (optional, for first-time web setup at `/setup/administrator` — generate with `openssl rand -hex 32`)
+
+### 2. Start the full stack
+```bash
+docker compose up -d --build
+```
+
+### 3. Verify everything is healthy
+- **Portal UI:** http://localhost:3000
+- **Interactive API docs (Swagger):** http://localhost:8000/docs
+- **Backend readiness check:** http://localhost:8000/api/v1/health/ready
+- **pgAdmin (local DB UI):** http://localhost:5050
+
+*(Optional)* Download the default local Ollama model once for offline AI chat:
+```bash
 docker compose exec ollama ollama pull llama3.2:1b-instruct-q4_K_M
 ```
 
-The model downloads to a Docker volume and is reused on later starts. Once the model download completes, open **Voice Assistant** and chat or use microphone input.
+### 4. *(Optional)* Seed demo data & ingest the RAG knowledge base
+These commands are **development-only and idempotent** (they refuse non-dev `APP_ENV` values and never reset existing data):
 
-To opt into hosted inference (`gpt-6-astra`), set provider credentials and model explicitly in `.env`:
-
-```dotenv
-AI_PROVIDER=openai_compatible
-AI_API_KEY=your-provider-key
-AI_BASE_URL=https://api.openai.com/v1
-AI_MODEL=gpt-6-astra
-```
-*(Legacy `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` are also supported and kept automatically in sync).*
-
-Prompts sent to a hosted provider leave your computer. The provider review and evaluation methodology are in [docs/llm_provider_evaluation.md](docs/llm_provider_evaluation.md). Browser speech recognition may also use a browser-vendor service. Do not submit names, contact details, or identifying medical information. The assistant provides general health education only and is not a clinician.
-
-Speech-to-text provider configuration, audio handling, and the AI4Bharat IndicConformer assessment are documented in [docs/speech_to_text.md](docs/speech_to_text.md). Uploaded audio is bounded, sent only to the explicitly configured provider, processed without persistence, and never forwarded to the LLM until its transcript is reviewed and submitted. Emergency triage runs deterministically before RAG and LLM calls; it remains available when AI services are unavailable.
-
-## Curated medical knowledge RAG
-
-CareVoice includes a curated medical knowledge corpus located in `backend/data/knowledge/` containing reviewed public health literature from NIH MedQuAD, MedlinePlus, WHO, and Indian MOHFW with explicit HTTPS provenance URLs.
-
-To ingest the curated knowledge corpus into PostgreSQL:
-
-```sh
+```bash
+# Ingest the 10 curated WHO, MoHFW & MedlinePlus knowledge documents
 docker compose exec backend python -m app.cli ingest-knowledge
+
+# Seed 3 fictional hospitals, 10 doctors, 20 patients, appointments, clinical records & invoices
+docker compose exec backend python -m app.seed_demo
 ```
 
-Or ingest with a custom manifest:
+Verified demo login accounts created by `app.seed_demo` (development-only password: **`CareVoiceDemo2026!`**):
 
-```sh
-docker compose exec backend python -m app.cli ingest-knowledge --manifest data/knowledge/manifest.jsonl
+| Role | Example Email | Pattern |
+| --- | --- | --- |
+| **Patient** | `patient01@demo.carevoice.test` | `patient01` – `patient20` (20 accounts) |
+| **Doctor** | `doctor01@demo.carevoice.test` | `doctor01` – `doctor10` (10 accounts) |
+| **Hospital Admin** | `hospital-admin01@demo.carevoice.test` | `hospital-admin01` – `hospital-admin03` (3 accounts) |
+
+*(Note: `app.seed_demo` does **not** create a `platform_admin` or `hospital_staff` login. Create your platform admin at `/setup/administrator`, or provision staff roles via `docker compose exec backend python -m app.cli create-account <email> --role <role> [--hospital-id ID] [--doctor-id ID]`.)*
+
+Stop the stack without losing database data:
+```bash
+docker compose down
 ```
 
-The ingestion process is idempotent, verifies HTTPS source URLs, enforces approved health agency domains (NIH, MedlinePlus, WHO, MoHFW India, NHS, CDC), computes chunk embeddings, and detects conflicting medical claims.
+---
 
-For semantic search, configure `EMBEDDING_PROVIDER=ollama` or `openai_compatible` and its model. If no matching evidence exists or the embedding provider fails, the assistant is instructed to disclose the evidence gap and uses cautious general guidance; emergency triage does not depend on RAG.
+## Key Environment Variables
 
-## Evaluation
+All defaults below come from `.env.example` (no real secrets included):
 
-```sh
-docker compose exec backend python scripts/evaluate_datasets.py
-docker compose exec backend python scripts/evaluate_models.py
-```
+| Variable | Example / Default | Purpose |
+| --- | --- | --- |
+| `APP_ENV` | `development` | Environment mode (`development`, `test`, or `production`). Production enforces strict secret, PostgreSQL, and `PAYMENT_MODE=live` checks. |
+| `DATABASE_URL` | `postgresql+psycopg://user:pass@db:5432/healthcare_db` | PostgreSQL SQLAlchemy connection URL (URL-encode reserved chars in password). |
+| `JWT_SECRET_KEY` | `<random-48+-char-secret>` | HS256 signing key for access tokens (min 32 random chars required in production). |
+| `BACKEND_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated allowed browser origins for CORS & CSP `connect-src`. |
+| `ADMIN_BOOTSTRAP_TOKEN` | *(empty)* | One-time token enabling initial Platform Admin creation at `/setup/administrator`. |
+| `AI_PROVIDER` | `ollama` | LLM backend: `ollama` (local) or `openai_compatible` (hosted). Syncs with legacy `LLM_PROVIDER`. |
+| `AI_MODEL` | `llama3.2:1b-instruct-q4_K_M` | Model name (e.g., local Llama 3.2 or hosted model). Syncs with legacy `LLM_MODEL`. |
+| `AI_BASE_URL` | `http://ollama:11434/v1` | OpenAI-compatible base URL for chat completions. |
+| `AI_API_KEY` | *(empty)* | API key for hosted LLM providers (leave empty for local Ollama). |
+| `PAYMENT_MODE` | `test` | `test` (required in dev/test; Razorpay Test Mode) or `live` (required in production). |
+| `APPOINTMENT_REFUND_POLICY` | `manual_review` | `manual_review` (admin-initiated refunds) or `no_refunds`. |
+| `RAZORPAY_KEY_ID` | *(empty)* | Razorpay key ID (`rzp_test_...` in dev/test; public key sent to Checkout). |
+| `RAZORPAY_KEY_SECRET` | *(empty)* | Razorpay backend-only secret key (never exposed to browser). |
+| `RAZORPAY_WEBHOOK_SECRET` | *(empty)* | Secret used to verify raw-body HMAC signatures on `/api/v1/billing/webhooks/razorpay`. |
+| `VITE_API_BASE_URL` | `http://localhost:8000/api/v1` | Backend API base URL consumed by the Vite frontend. |
 
-The deterministic command measures the local synthetic triage checks and missing-evidence behavior. Model evaluation makes no calls unless explicitly invoked with `--run`; requests may incur charges and use the configured provider. It reports small-sample schema, latency, token/cost, language-script, and refusal heuristics, not clinical accuracy. No real patient data should be used.
+---
 
-## Configure Razorpay payments
+## Running Tests & Verification
 
-Use Razorpay **test keys** for local development. Add the keys to `.env`, then restart the backend:
+Run the automated test suites, migration checks, and production build directly via Docker Compose:
 
-```dotenv
-RAZORPAY_KEY_ID=rzp_test_...
-RAZORPAY_KEY_SECRET=...
-RAZORPAY_WEBHOOK_SECRET=...
-RAZORPAY_API_BASE_URL=https://api.razorpay.com/v1
-```
+```bash
+# Backend pytest suite
+docker compose exec backend python -m pytest -q
 
-In the Razorpay dashboard, configure the webhook URL as `https://<public-api-host>/api/v1/billing/webhooks/razorpay`, subscribe to `payment.captured`, `payment.failed`, `refund.processed`, and `refund.failed`, and use the same webhook secret. A public HTTPS callback is needed to test webhooks; local-only checkout verification is also implemented.
+# Verify Alembic migration revision & schema drift
+docker compose exec backend alembic current
+docker compose exec backend alembic check
 
-The clinic staff operator issues an invoice through **Billing & Payments** after the patient account ID is known. Create a staff account once, from the project folder:
-
-```powershell
-docker compose exec backend python -m app.cli create-staff clinic@example.com
-```
-
-The command securely prompts for a password and stores only its Argon2 hash. Sign in with that account to issue invoices; patients can see only their own invoices. Invoice amounts use INR paise internally. Never enable live payment keys until a real deployment has appropriate access controls, auditing, reconciliation, and legal/privacy review.
-
-## Useful commands
-
-```powershell
-docker compose ps
-docker compose logs -f backend
-docker compose logs -f frontend
-docker compose exec backend pytest -q
+# Frontend unit/invariant tests (node --test) and Vite production build
+docker compose exec frontend npm test
 docker compose exec frontend npm run build
 ```
 
-Backend migrations run during container startup. Check the applied revision and schema drift with `docker compose exec backend alembic current` and `docker compose exec backend alembic check`. To create a future schema revision, work from `backend` and use Alembic against the configured database; review generated operations and commit migration scripts with the application change. Backend tests run with `docker compose exec backend python -m pytest -q`; frontend tests and the production build run with `docker compose exec frontend npm test` and `docker compose exec frontend npm run build`. This JavaScript/JSX project currently has no configured lint or static type-check scripts; production build validates JSX/module syntax but is not a type check.
+> Or run locally outside Docker from `backend/` (`pytest -q`) and `frontend/` (`npm test && npm run build`). Payment gateway calls are mocked in tests. The JavaScript/JSX frontend currently has no configured lint or static type-check script.
 
-## Beginner project guide
+---
 
-For the detailed, source-verified developer guides covering architecture, project structure, React, FastAPI, PostgreSQL, endpoints, workflows, feature extensions, testing, and troubleshooting, start with [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md). The printable older walkthrough is [the CareVoice Project Guide](docs/PROJECT_GUIDE.pdf), with [PROJECT_GUIDE.html](docs/PROJECT_GUIDE.html) as its source.
+## Deployment Overview & Documentation Index
 
-## Project structure
+- **Cloud Split Deployment:** Deploy `frontend/` to **Vercel** (set `VITE_API_BASE_URL` to your API URL), deploy `backend/` (`backend/Dockerfile.prod`) to **Render** (set `APP_ENV=production`, `PAYMENT_MODE=live`, `BACKEND_CORS_ORIGINS`, and strong secrets), and attach a managed **Neon PostgreSQL** database via `DATABASE_URL`.
+- **Docker VPS Deployment:** Run [`compose.production.yaml`](./compose.production.yaml) behind a TLS reverse proxy. It isolates PostgreSQL, Ollama, and the multi-stage non-root FastAPI backend on an internal Docker network and serves the compiled React build via Nginx `1.27`. Never expose PostgreSQL, Ollama, or pgAdmin ports to the public internet.
 
-```text
-backend/
-  app/
-    auth/          Password hashing and JWT authentication
-    controllers/   Patient API coordination
-    core/          Settings, database sessions, errors
-    models/        SQLAlchemy entities
-    repositories/  Persistence queries
-    routes/        Auth, patient, assistant, billing APIs
-    services/      Patient business logic
-  migrations/      Versioned Alembic database changes
-  tests/
-frontend/
-  src/
-    components/    Voice assistant and billing UI
-    services/      Shared API and formatting helpers
-    App.jsx        Portal layout, auth, profile, navigation
-```
+### Documentation Index (`docs/`)
 
-## API overview
-
-All application routes are under `/api/v1`.
-
-| Endpoint | Access | Purpose |
-| --- | --- | --- |
-| `POST /auth/register`, `POST /auth/login` | Public | Register or sign in |
-| `GET /auth/bootstrap/status`, `POST /auth/bootstrap/platform-admin` | Public, one-time token required for creation | Check and perform initial platform-admin setup |
-| `GET /auth/me` | Signed in | Current account |
-| `/patients` | Signed in, owner-scoped | Read and update the current patient's profile |
-| `GET /assistant/health` | Public | Assistant health check distinguishing app health from AI provider health |
-| `POST /assistant/triage` | Public | Deterministic clinical emergency triage (English/Hindi/Hinglish) |
-| `POST /assistant/chat` | Signed in | AI-first healthcare chat with consent, RAG retrieval & doctor recommendation |
-| `GET /assistant/assessments` | Signed in, owner-scoped | List patient's structured clinical assessments |
-| `GET /assistant/assessments/{assessment_id}` | Signed in, owner-scoped | Get structured clinical assessment by UUID or ID (owner-isolated) |
-| `GET /assistant/knowledge/status` | Staff / Admin | Knowledge ingestion and vector chunk status |
-| `GET /assistant/conversations` | Signed in, owner-scoped | List patient's saved consultations with message count & timestamps |
-| `POST /assistant/conversations` | Signed in, owner-scoped | Create a consultation with explicit opt-in privacy consent |
-| `GET /assistant/conversations/{id}` | Signed in, owner-scoped | Retrieve full message thread and clinical metadata for a consultation |
-| `DELETE /assistant/conversations/{id}` | Signed in, owner-scoped | Permanently delete a consultation and associated messages |
-| `DELETE /assistant/conversations` | Signed in, owner-scoped | Clear all consultation history for the authenticated patient |
-| `POST /assistant/speech-to-text` | Signed in | Transcribe uploaded audio via configured speech engine |
-| `POST /assistant/rag/search` | Public | Query ingested evidence corpus with provenance citations |
-| `GET /billing/invoices`, `/billing/payments`, `/billing/config` | Signed in, owner/tenant-scoped | Invoice history, payment history, and mode/readiness |
-| `GET /billing/billable-appointments` | Clinic staff | List unbilled appointments within the caller's tenant |
-| `POST /billing/invoices` | Clinic staff | Issue a service invoice or an appointment invoice priced from the clinician's stored fee |
-| `POST /billing/checkout` | Invoice owner | Create a demo attempt or Razorpay checkout order |
-| `POST /billing/demo/complete` | Invoice owner, demo mode only | Complete one pending simulated attempt as success, failure, or cancellation |
-| `POST /billing/verify` | Invoice owner, live mode | Verify Razorpay checkout signature and captured provider payment |
-| `POST /billing/webhooks/razorpay` | Razorpay signature | Mark captured payment from webhook |
-| `GET /providers/doctors`, `/providers/hospitals` | Signed in | Paginated verified directory and filters |
-| `GET /providers/doctors/{id}`, `/providers/hospitals/{id}` | Signed in | Verified provider profile details |
-| `GET /providers/dashboard` | Signed in, role-scoped | Doctor, hospital, or platform dashboard |
-| `GET /providers/review-queue` | Platform administrator | Pending provider verification |
-| `PATCH /providers/doctors/{id}`, `/providers/doctors/{id}/schedules` | Doctor owner or hospital administrator in tenant | Update profile and recurring schedule |
-| `PATCH /providers/hospitals/{id}` | Hospital administrator in tenant | Update hospital profile |
-| `POST /providers/recommendations` | Signed in | Deterministic recommendations with match reasons |
-| `GET /providers/doctors/{id}/available-slots?day=YYYY-MM-DD` | Signed in | Published future slots for an IST calendar day |
-| `POST /providers/appointments` | Patient | Book an available slot; requires an `Idempotency-Key` header |
-| `GET /providers/appointments`, `/providers/appointments/{id}/history` | Signed in, owner/tenant-scoped | Appointment list and event history |
-| `POST /providers/appointments/{id}/confirm` | Assigned clinician or hospital care team | Confirm a scheduled appointment |
-| `PATCH /providers/appointments/{id}/cancel`, `/providers/appointments/{id}/reschedule` | Authorized appointment participant | Cancel or reschedule; rescheduling requires an `Idempotency-Key` |
-| `/admin/overview`, `/admin/users`, `/admin/appointments`, `/admin/payments`, `/admin/audit-logs`, `/admin/notifications` | Platform or hospital administrator | Scoped operational views; analytics are aggregated and small counts suppressed |
-| `GET /admin/hospitals`, `GET /admin/doctors`, `POST /admin/accounts` | Platform or tenant hospital administrator | Select scoped hospitals/clinicians and create authorized staff accounts |
-| `PATCH /admin/users/{id}` | Platform administrator; hospital admin for own staff activation only | Update managed role/access and revoke active sessions |
-| `PATCH /auth/me` | Signed in | Set or clear the account's optional E.164 notification phone number |
-
-Provider profile data, schedule semantics, tenant permissions, verification policy, and recommendation scoring are documented in [docs/provider_profiles.md](docs/provider_profiles.md).
-
-Appointments are stored as timezone-aware timestamps and returned in UTC; slot metadata and the portal render times in `Asia/Kolkata` (IST). Booking/rescheduling requests are protected against retries with actor-scoped idempotency keys. A unique database constraint on each occupied 30-minute doctor slot arbitrates concurrent bookings; cancelled appointments release those locks. Migration `0006_transactional_appointments` backfills history and locks for existing active appointments and stops rather than silently rewriting overlapping active bookings.
-
-Payment webhook receipts and captured/failed payment state are persisted by migration `0007_payment_webhook_idempotency`. Repeated event IDs with the same body are acknowledged without reapplying state; reuse of an event ID with different content is rejected. Migration `0010_admin_bootstrap_state` stores the one-time bootstrap lock/state, and `0011_appointment_invoices` adds the optional appointment association and unique billable-event constraint. Migrations `0013_payment_refunds` and `0014_invoice_refund_status` add refund audit/state records and distinct partial/full refund states. Demo attempts expire after 15 minutes, are owner- and invoice-scoped, and keep failure/cancellation separate from settlement. Migration `0009_align_metadata_indexes` aligns ORM indexes with the database and removes redundant token-hash uniqueness while preserving the unique index. Automated payment tests use simulated attempts or mocked Razorpay responses; they do not establish live credentials, webhook configuration, or settlement.
-
-Run checks from the project root:
-
-```sh
-cd backend && pytest -q
-cd ../frontend && npm test && npm run build
-```
-
-## Before production
-
-This project still needs a real deployment/security and clinical-readiness program: managed secrets, HTTPS, a shared rate-limit store, MFA, monitoring, backup/restore tests, formal migrations review, staff administration and least privilege, privacy/legal review, payment reconciliation, clinical safety review, and tests against production-like infrastructure. Appointment booking is implemented in this project; integration with a real clinic's scheduling system and medical-record exchange remain additional work. Do not expose the development Compose stack or its database port to the public internet. See [docs/deployment.md](docs/deployment.md) for validation, backup, and deployment boundaries.
-# AI-Healthcare-Voice-Assistant
-# AI-Healthcare-Voice-Assistant
+| Document | Contents |
+| --- | --- |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | High-level runtime shape and module boundaries |
+| [`docs/API_REFERENCE.md`](./docs/API_REFERENCE.md) | Detailed REST API endpoint reference |
+| [`docs/PAYMENT_SETUP.md`](./docs/PAYMENT_SETUP.md) | Razorpay Test/Live setup, webhooks & refund configuration |
+| [`docs/RUN_AND_DEBUG.md`](./docs/RUN_AND_DEBUG.md) | Local operation, troubleshooting & known limits |
+| [`docs/deployment.md`](./docs/deployment.md) | Validation checks, DB backup commands & production-readiness gates |
+| [`compose.production.yaml`](./compose.production.yaml) | Production-oriented Docker Compose stack |
+| [`.env.example`](./.env.example) | Full environment variable template |
