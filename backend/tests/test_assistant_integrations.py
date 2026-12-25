@@ -229,7 +229,7 @@ def test_configured_speech_provider_transcribes_audio_and_requires_confirmation(
         response = client.post(
             "/api/v1/assistant/speech-to-text",
             data={"language": "hi"},
-            files={"file": ("symptoms.webm", b"synthetic-audio", "audio/webm")},
+            files={"file": ("symptoms.webm", b"\x1a\x45\xdf\xa3" + b"synthetic-audio", "audio/webm")},
         )
         assert response.status_code == 200
         assert response.json() == {
@@ -263,7 +263,7 @@ def test_speech_to_text_rejects_unsupported_audio_and_maps_timeout(monkeypatch):
         timeout_response = client.post(
             "/api/v1/assistant/speech-to-text",
             data={"language": "hi"},
-            files={"file": ("symptoms.webm", b"audio", "audio/webm")},
+            files={"file": ("symptoms.webm", b"\x1a\x45\xdf\xa3" + b"audio", "audio/webm")},
         )
         assert timeout_response.status_code == 504
         assert "timed out" in timeout_response.json()["detail"]

@@ -4,8 +4,8 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
-import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -25,9 +25,17 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.upload_security import (
+    build_confined_document_path,
+    detect_document_type,
+    is_valid_audio_magic,
+    resolve_confined_existing_path,
+    safe_download_filename,
+)
 from app.services.notification_service import notify_user
 from app.models.billing import Invoice
 from app.models.clinical import (
@@ -102,6 +110,7 @@ from app.services.pdf_report_service import (
     generate_prescription_pdf,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/records", tags=["Clinical Records & Doctor Workspace"])
 
 DOCUMENTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "medical_documents")
@@ -172,12 +181,10 @@ def _check_doctor_or_patient_access(
         return doctor
 
     if user.role == "platform_admin":
-        if require_doctor_write:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Platform admins cannot sign clinical notes or prescriptions.",
-            )
-        return None
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform administrators cannot access raw private patient clinical records without authorization.",
+        )
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -739,7 +746,11 @@ def download_patient_health_summary_pdf(
 
     prescriptions = db.scalars(
         select(Prescription)
-        .where(Prescription.patient_user_id == target_id, Prescription.status.in_(["finalized", "amended"]))
+        .where(
+            Prescription.patient_user_id == target_id,
+            Prescription.status.in_(["finalized", "amended"]),
+            Prescription.is_ai_draft == False,  # noqa: E712
+        )
         .order_by(Prescription.created_at.desc())
         .limit(5)
     ).all()
@@ -755,7 +766,11 @@ def download_patient_health_summary_pdf(
 
     notes = db.scalars(
         select(ClinicalNote)
-        .where(ClinicalNote.patient_user_id == target_id, ClinicalNote.status.in_(["finalized", "amended"]))
+        .where(
+            ClinicalNote.patient_user_id == target_id,
+            ClinicalNote.status.in_(["finalized", "amended"]),
+            ClinicalNote.is_ai_draft == False,  # noqa: E712
+        )
         .order_by(ClinicalNote.created_at.desc())
         .limit(5)
     ).all()
@@ -997,7 +1012,7 @@ def download_clinical_note_pdf(
 
     _check_doctor_or_patient_access(db, user, note.patient_user_id)
 
-    if user.role == "patient" and note.status not in ["finalized", "amended"]:
+    if user.role == "patient" and (note.status not in ["finalized", "amended"] or note.is_ai_draft):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Draft clinical notes are accessible to the attending physician only until finalized.",
@@ -1062,6 +1077,12 @@ def download_followup_plan_pdf(
         raise HTTPException(status_code=404, detail="Clinical note not found.")
 
     _check_doctor_or_patient_access(db, user, note.patient_user_id)
+
+    if user.role == "patient" and (note.status not in ["finalized", "amended"] or note.is_ai_draft):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Draft follow-up plans are accessible to the attending physician only until finalized.",
+        )
 
     patient_user = db.get(User, note.patient_user_id)
     doctor = db.get(Doctor, note.doctor_id)
@@ -1293,6 +1314,12 @@ def download_prescription_pdf(
 
     _check_doctor_or_patient_access(db, user, presc.patient_user_id)
 
+    if user.role == "patient" and (presc.status not in ["finalized", "amended"] or presc.is_ai_draft):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Draft prescriptions are accessible to the attending physician only until finalized.",
+        )
+
     patient_user = db.get(User, presc.patient_user_id)
     patient_profile = db.scalar(select(Patient).where(Patient.owner_user_id == presc.patient_user_id))
     doctor = db.get(Doctor, presc.doctor_id)
@@ -1335,7 +1362,7 @@ def download_prescription_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="prescription-{presc.prescription_number}.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="prescription-{safe_download_filename(presc.prescription_number, str(presc.id))}.pdf"'},
     )
 
 
@@ -1643,41 +1670,58 @@ def get_patient_lab_trends(
 async def upload_medical_document(
     request: Request,
     file: UploadFile = File(...),
-    title: str = Form(...),
-    document_type: str = Form("other"),
-    notes: str | None = Form(None),
+    title: str = Form(..., min_length=1, max_length=200),
+    document_type: str = Form("other", max_length=64),
+    notes: str | None = Form(None, max_length=2000),
     patient_user_id: int | None = Form(None),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("patient", "doctor")),
 ):
+    enforce_rate_limit(
+        request,
+        f"user:{user.id}",
+        limit=15,
+        window_seconds=60,
+        message="Too many document uploads. Please wait before trying again.",
+    )
     target_id = patient_user_id or user.id
     _check_doctor_or_patient_access(db, user, target_id)
 
-    # Validate file size (max 10MB)
-    content = await file.read()
+    # Read up to 10MB + 1 byte to reject oversized files cleanly without exhausting memory.
+    content = await file.read(10 * 1024 * 1024 + 1)
+    await file.close()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File size exceeds maximum allowed limit (10 MB).")
+        raise HTTPException(status_code=413, detail="File size exceeds maximum allowed limit (10 MB).")
 
-    allowed_types = ["application/pdf", "image/jpeg", "image/png", "image/webp"]
-    mime_type = file.content_type or "application/pdf"
-    if mime_type not in allowed_types:
-        raise HTTPException(status_code=400, detail=f"Unsupported file type '{mime_type}'. Only PDF and images allowed.")
+    # Verify actual file magic bytes — never trust filename extension or Content-Type alone.
+    detected = detect_document_type(content)
+    if detected is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported or invalid file content. Only valid PDF, PNG, JPEG, and WebP files are allowed.",
+        )
+    verified_mime, verified_ext = detected
 
-    filename = f"{uuid.uuid4().hex}_{file.filename}"
-    file_path = os.path.join(DOCUMENTS_DIR, filename)
+    # Reject filenames containing path traversal markers (defense-in-depth; filename itself is discarded).
+    raw_name = file.filename or ""
+    if ".." in raw_name or "\x00" in raw_name or "/" in raw_name or "\\" in raw_name:
+        raise HTTPException(status_code=400, detail="Invalid filename supplied.")
 
-    with open(file_path, "wb") as f:
+    target_path = build_confined_document_path(DOCUMENTS_DIR, verified_ext)
+    with open(target_path, "wb") as f:
         f.write(content)
 
     doc = MedicalDocument(
         patient_user_id=target_id,
         uploaded_by_user_id=user.id,
-        title=title,
-        document_type=document_type,
-        file_path=file_path,
+        title=title.strip(),
+        document_type=document_type.strip().lower()[:64] or "other",
+        file_path=str(target_path),
         file_size=len(content),
-        mime_type=mime_type,
-        notes=notes,
+        mime_type=verified_mime,
+        notes=notes.strip() if notes else None,
     )
     db.add(doc)
     db.commit()
@@ -1702,19 +1746,24 @@ def download_medical_document(
 
     _check_doctor_or_patient_access(db, user, doc.patient_user_id)
 
-    if not os.path.exists(doc.file_path):
+    safe_path = resolve_confined_existing_path(DOCUMENTS_DIR, doc.file_path)
+    if safe_path is None:
         raise HTTPException(status_code=404, detail="File content not found on server.")
 
     record_audit(db, request, "records.documents.download", actor=user, resource_type="medical_document", resource_id=doc.id)
     db.commit()
 
-    with open(doc.file_path, "rb") as f:
+    with open(safe_path, "rb") as f:
         data = f.read()
 
+    safe_name = safe_download_filename(safe_path.name, f"document-{doc.id}")
     return Response(
         content=data,
-        media_type=doc.mime_type,
-        headers={"Content-Disposition": f'attachment; filename="{os.path.basename(doc.file_path)}"'},
+        media_type=doc.mime_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -1945,7 +1994,7 @@ def get_doctor_workspace(
 async def create_ambient_scribe_draft(
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("doctor")),
     file: UploadFile | None = File(None),
     transcript: str | None = Form(None),
     patient_user_id: int | None = Form(None),
@@ -1958,6 +2007,13 @@ async def create_ambient_scribe_draft(
     2. Direct personal treatment request rejection (HTTP 422).
     3. Structured SOAP note + prescription draft creation marked as is_ai_draft=True, finalized_at=NULL.
     """
+    enforce_rate_limit(
+        request,
+        f"user:{user.id}",
+        limit=15,
+        window_seconds=60,
+        message="Too many ambient scribe requests. Please wait before trying again.",
+    )
     raw_transcript = transcript
     target_patient_id = patient_user_id
     target_appt_id = appointment_id
@@ -1982,7 +2038,9 @@ async def create_ambient_scribe_draft(
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Audio recording is empty.")
         if len(audio) > settings.speech_to_text_max_audio_bytes:
             raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Audio recording exceeds maximum allowed size.")
-        filename = (file.filename or "ambient-consultation.wav").replace("/", "_")[:120]
+        if not is_valid_audio_magic(audio):
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Audio file signature is invalid or unsupported.")
+        filename = "ambient-consultation.wav"
         try:
             raw_transcript = await transcribe_audio(
                 audio,
@@ -2032,28 +2090,27 @@ async def create_ambient_scribe_draft(
             },
         )
 
-    # Resolve Patient and Doctor IDs
+    # Resolve Patient and strictly enforce attending Doctor ownership (prevent spoofing doctor_id)
     effective_patient_id = target_patient_id
-    if not effective_patient_id and target_appt_id:
+    if target_appt_id:
         appt = db.get(Appointment, target_appt_id)
-        if appt:
-            effective_patient_id = appt.patient_user_id
-            if not target_doc_id:
-                target_doc_id = appt.doctor_id
+        if not appt or appt.doctor_id != user.doctor_id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You are not assigned to this appointment encounter.")
+        if effective_patient_id is not None and effective_patient_id != appt.patient_user_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Appointment does not match the specified patient.")
+        effective_patient_id = appt.patient_user_id
 
     if not effective_patient_id:
-        effective_patient_id = user.id
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A valid assigned patient_user_id or appointment_id is required.")
 
-    effective_doc_id = target_doc_id
-    if not effective_doc_id:
-        if user.role == "doctor" and user.doctor_id:
-            effective_doc_id = user.doctor_id
-        else:
-            first_doc = db.scalar(select(Doctor).order_by(Doctor.id.asc()))
-            effective_doc_id = first_doc.id if first_doc else 1
+    doctor = _check_doctor_or_patient_access(db, user, effective_patient_id, require_doctor_write=True)
+    assert doctor is not None
+    if target_doc_id is not None and target_doc_id != doctor.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Doctors cannot author ambient scribe drafts under another clinician.")
+    effective_doc_id = doctor.id
 
     patient_user = db.get(User, effective_patient_id)
-    doc_record = db.get(Doctor, effective_doc_id)
+    doc_record = doctor
     patient_name = patient_user.full_name if patient_user else "Patient"
     doctor_name = doc_record.full_name if doc_record else "Physician"
 
@@ -2119,7 +2176,7 @@ def list_patient_vitals(
     metric: str | None = Query(None, description="Filter by vital sign metric"),
     start_date: datetime | None = Query(None),
     end_date: datetime | None = Query(None),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -2359,6 +2416,7 @@ def validate_prescription(
     - Fluoroquinolones & Macrolides warnings
     - Duplicate medication classes
     """
+    _check_doctor_or_patient_access(db, user, payload.patient_user_id)
     res = validate_prescription_safety(
         db,
         payload.patient_user_id,
@@ -2390,6 +2448,12 @@ def get_encounter_patient_guide(
     """Generates localized patient discharge guide (EN/HI).
     Enforces clinical primacy: only verified, finalized clinical notes/prescriptions are used.
     """
+    appt = db.get(Appointment, appointment_id)
+    if not appt:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Appointment not found.")
+    _check_doctor_or_patient_access(db, user, appt.patient_user_id)
+    if user.role == "doctor" and appt.doctor_id != user.doctor_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You are not assigned to this appointment encounter.")
     try:
         guide = generate_patient_guide_from_encounter(db, appointment_id, language=lang)
     except ValueError as exc:
@@ -2438,8 +2502,8 @@ def update_dpdp_consent(
 
 # Generates HMAC-SHA256 signature for secure patient record share tokens.
 def _generate_share_signature(payload_str: str) -> str:
-    key = (settings.jwt_secret_key or "carevoice_share_key").encode()
-    return hmac.new(key, payload_str.encode(), hashlib.sha256).hexdigest()[:16]
+    key = settings.jwt_secret_key.encode("utf-8")
+    return hmac.new(key, payload_str.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
 
 # Generates a time-limited, PIN-protected shareable token for patient records.
@@ -2481,10 +2545,19 @@ def create_share_link(
 @router.get("/shared/{token}")
 def access_shared_record(
     token: str,
-    pin: str = Query(..., description="Access PIN"),
+    request: Request,
+    pin: str = Query(..., min_length=4, max_length=8, description="Access PIN"),
     db: Session = Depends(get_db),
 ):
     """Accesses a PIN-protected shared patient record bundle."""
+    enforce_rate_limit(
+        request,
+        f"shared:{token[:24]}",
+        limit=10,
+        window_seconds=60,
+        message="Too many share-link access attempts. Please wait before trying again.",
+        bucket_prefix="/api/v1/records/shared",
+    )
     try:
         decoded = base64.urlsafe_b64decode(token.encode()).decode()
         parts = decoded.split(":")
@@ -2515,8 +2588,10 @@ def access_shared_record(
     if not patient:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient record not found.")
 
-    # Return longitudinal bundle
-    fhir_bundle = generate_fhir_r4_bundle(db, patient_id)
+    # Return longitudinal bundle (finalized records only — Clinician Primacy)
+    record_audit(db, request, "records.share_link.accessed", resource_type="user", resource_id=patient_id)
+    db.commit()
+    fhir_bundle = generate_fhir_r4_bundle(db, patient_id, include_drafts=False)
     allergies = db.scalars(select(PatientAllergy).where(PatientAllergy.patient_user_id == patient_id)).all()
     notes = db.scalars(
         select(ClinicalNote).where(ClinicalNote.patient_user_id == patient_id, ClinicalNote.status == "finalized")

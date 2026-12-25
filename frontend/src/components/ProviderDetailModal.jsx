@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import Modal from "./Modal";
 import { apiRequest, formatMoney } from "../services/api";
+import { safeHttpUrl } from "../services/roleAccess";
 
 // Accessible loading placeholder with spinning indicator for modal dialogues.
 function LoadingState({ label = "Loading…" }) {
@@ -106,7 +107,7 @@ function ProviderDetailContent({ type, detail, language }) {
 
         <div className="cv-modal-section">
           <h3>{hi ? "वेबसाइट" : "Website"}</h3>
-          <p>{detail.website ? <a href={detail.website} target="_blank" rel="noreferrer">{detail.website}</a> : "—"}</p>
+          <p>{safeHttpUrl(detail.website) ? <a href={safeHttpUrl(detail.website)} target="_blank" rel="noopener noreferrer">{detail.website}</a> : "—"}</p>
         </div>
       </div>
 

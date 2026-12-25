@@ -48,6 +48,9 @@ export async function apiRequest(path, token, options = {}) {
     }
   }
   if (!response.ok) {
+    if (response.status === 401 && token && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent("carevoice:unauthorized"));
+    }
     const detail = data?.detail;
     const message = typeof detail === "string"
       ? detail

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import VoiceAssistant from "./components/VoiceAssistant";
 import { InlineSpinner, PageLoader, TopProgressBar } from "./components/Loaders";
+import { AlertIcon, BellIcon, NavIcon, SignOutIcon } from "./components/NavIcons";
 import {
   AppointmentsPage,
   CareDirectoryPage,
@@ -10,12 +10,18 @@ import {
   ProviderDashboardPage,
   ScreenTitle,
   TriagePage,
-  UnavailablePage,
 } from "./components/PortalScreens";
 import PublicTriage from "./components/PublicTriage";
 import { useToast } from "./components/ToastProvider";
 import { useAutoRefresh } from "./hooks/useAutoRefresh";
 import { apiRequest, readCachedUser } from "./services/api";
+import {
+  clearStaleUrlHash,
+  getDefaultPageForRole,
+  getNavigationForRole,
+  getSafePageForRole,
+  isPageAllowedForRole,
+} from "./services/roleAccess";
 
 function readAndClearPendingBooking() {
   try {
@@ -32,6 +38,7 @@ import "./App.css";
 import "./portal.css";
 import "./healthcare.css";
 
+const VoiceAssistant = lazy(() => import("./components/VoiceAssistant"));
 const Billing = lazy(() => import("./components/Billing"));
 const AdminManagement = lazy(() => import("./components/AdminManagement"));
 const DoctorWorkspace = lazy(() =>
@@ -54,25 +61,6 @@ const PublicTriageModal = lazy(() =>
 );
 
 const emptyProfile = { full_name: "", email: "", age: "", gender: "prefer_not_to_say" };
-const navigation = [
-  { id: "Overview", icon: "⌂", en: "Overview", hi: "अवलोकन" },
-  { id: "Find care", icon: "♙", en: "Find care", hi: "देखभाल खोजें" },
-  { id: "Appointments", icon: "▦", en: "Appointments", hi: "अपॉइंटमेंट" },
-  { id: "Health records", icon: "📁", en: "Health records", hi: "स्वास्थ्य रिकॉर्ड" },
-  { id: "Symptom check", icon: "✳", en: "Symptom check", hi: "लक्षण जाँच" },
-  { id: "Assistant", icon: "◉", en: "CareVoice assistant", hi: "CareVoice सहायक" },
-  { id: "Profile", icon: "♡", en: "Health profile", hi: "स्वास्थ्य प्रोफ़ाइल" },
-  { id: "Privacy", icon: "🛡️", en: "DPDP Privacy", hi: "DPDP गोपनीयता" },
-  { id: "Notifications", icon: "♧", en: "Notifications", hi: "सूचनाएँ" },
-  { id: "Billing", icon: "₹", en: "Billing", hi: "बिलिंग" },
-];
-const providerNavigation = [
-  { id: "Provider dashboard", icon: "▦", en: "Provider dashboard", hi: "प्रदाता डैशबोर्ड" },
-  { id: "Doctor workspace", icon: "🩺", en: "Doctor workspace", hi: "डॉक्टर कार्यक्षेत्र" },
-];
-const administrationNavigation = [
-  { id: "Administration", icon: "⚙", en: "Administration", hi: "प्रशासन" },
-];
 
 // Safely retrieves a key from localStorage with exception resilience and default fallback.
 function storageGet(key, fallback = "") {
@@ -80,22 +68,6 @@ function storageGet(key, fallback = "") {
     return window.localStorage.getItem(key) || fallback;
   } catch {
     return fallback;
-  }
-}
-
-// Determines canonical role-based landing route ensuring each persona enters their dedicated workstation.
-function getDefaultPageForRole(role) {
-  switch (role) {
-    case "doctor":
-      return "Doctor workspace";
-    case "hospital_admin":
-    case "platform_admin":
-      return "Administration";
-    case "hospital_staff":
-      return "Provider dashboard";
-    case "patient":
-    default:
-      return "Overview";
   }
 }
 
@@ -113,6 +85,8 @@ export default function App() {
   const [recentAppointment, setRecentAppointment] = useState(null);
   const [billingRequest, setBillingRequest] = useState(null);
   const [bookingDoctorPrefill, setBookingDoctorPrefill] = useState(null);
+  const [specialtyPrefill, setSpecialtyPrefill] = useState("");
+  const [assistantPromptPrefill, setAssistantPromptPrefill] = useState("");
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [profile, setProfile] = useState(emptyProfile);
@@ -228,7 +202,9 @@ export default function App() {
   // Switches between landing, login, register, and initial administrator bootstrap authentication modes.
   function changeAuthMode(mode) {
     const nextPath = mode === "bootstrap" ? "/setup/administrator" : "/";
-    if (window.location.pathname !== nextPath) window.history.pushState({}, "", nextPath);
+    if (window.location.pathname !== nextPath || window.location.hash) {
+      window.history.pushState({}, "", nextPath);
+    }
     setAuthMode(mode);
     setError("");
     setNotice("");
@@ -262,6 +238,7 @@ export default function App() {
         if (!active) return;
         setUser(account);
         setPage(getDefaultPageForRole(account.role));
+        clearStaleUrlHash();
         setPatients(patientRows);
         try {
           window.localStorage.setItem("ahva_user", JSON.stringify(account));
@@ -356,13 +333,64 @@ export default function App() {
     setMobileMenuOpen(false);
   }
 
-  // Handles navigation item clicks, switching views and dismissing mobile drawers.
-  const handleNavClick = (pageId) => {
-    setPage(pageId);
+  // Handles navigation item clicks, enforcing role guards, clearing stale hashes, and dismissing mobile drawers.
+  const handleNavClick = useCallback((pageId) => {
+    const safeTarget = user?.role ? getSafePageForRole(user.role, pageId) : pageId;
+    setPage(safeTarget);
+    clearStaleUrlHash();
     setMobileMenuOpen(false);
     setError("");
     setNotice("");
-  };
+  }, [user?.role]);
+
+  // Hard client-side route guard: redirect immediately if page is outside the active role's allowlist.
+  useEffect(() => {
+    if (!token || !user?.role) return;
+    if (!isPageAllowedForRole(user.role, page)) {
+      setPage(getDefaultPageForRole(user.role));
+    }
+    clearStaleUrlHash();
+  }, [token, user?.role, page]);
+
+  // Soft inactivity warning before the 20-minute session expires.
+  useEffect(() => {
+    if (!token || !user) return undefined;
+    let warnTimer;
+    const resetTimer = () => {
+      window.clearTimeout(warnTimer);
+      warnTimer = window.setTimeout(() => {
+        toast(
+          language === "hi"
+            ? "निष्क्रियता के कारण आपका सत्र शीघ्र समाप्त हो सकता है। सुरक्षा के लिए सक्रिय रहें या पुनः साइन इन करें।"
+            : "Your session may expire soon due to inactivity. Interact with the portal or sign in again to stay secure.",
+          "warning",
+          { language, duration: 7000 },
+        );
+      }, 18 * 60 * 1000);
+    };
+    const events = ["pointerdown", "keydown", "scroll"];
+    events.forEach((evt) => window.addEventListener(evt, resetTimer, { passive: true }));
+    resetTimer();
+    return () => {
+      window.clearTimeout(warnTimer);
+      events.forEach((evt) => window.removeEventListener(evt, resetTimer));
+    };
+  }, [token, user, language, toast]);
+
+  // Global 401 listener: automatically clear local credentials when backend rejects an expired/revoked token.
+  useEffect(() => {
+    const onUnauthorized = () => {
+      if (token) {
+        clearLocalSession(
+          language === "hi"
+            ? "आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।"
+            : "Your session has expired. Please sign in again.",
+        );
+      }
+    };
+    window.addEventListener("carevoice:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("carevoice:unauthorized", onUnauthorized);
+  }, [token, language]);
 
   // Syncs updated account attributes into React component state and local storage.
   function updateCurrentUser(account) {
@@ -416,7 +444,13 @@ export default function App() {
       const body = authMode === "register"
         ? { full_name: auth.full_name, email: auth.email, password: auth.password }
         : authMode === "bootstrap"
-          ? auth
+          ? {
+              full_name: auth.full_name,
+              email: auth.email,
+              password: auth.password,
+              password_confirmation: auth.password_confirmation,
+              bootstrap_token: auth.bootstrap_token,
+            }
           : authMode === "login"
             ? (auth.email.includes("@")
               ? { email: auth.email, password: auth.password }
@@ -459,7 +493,9 @@ export default function App() {
       }
       setNotice(authMode === "register" ? "Your account was created." : "You’re signed in.");
       setBootstrapStatus({ setup_available: false, reason: "complete" });
-      if (authMode === "bootstrap") window.history.replaceState({}, "", "/");
+      if (authMode === "bootstrap" || window.location.hash) {
+        window.history.replaceState({}, "", "/");
+      }
     } catch (reason) {
       setError(reason.message || "We couldn’t complete sign-in. Please try again.");
     } finally {
@@ -544,6 +580,21 @@ export default function App() {
     }
   }
 
+  const handleTriageAskAssistant = useCallback(({ symptoms, result }) => {
+    const contextLines = [
+      symptoms ? `Symptoms: ${symptoms}` : "",
+      result?.urgency ? `Pre-screen result: ${result.urgency}` : "",
+      result?.specialty_hint ? `Suggested specialty: ${result.specialty_hint}` : "",
+    ].filter(Boolean);
+    setAssistantPromptPrefill(contextLines.join(" | "));
+    handleNavClick("Assistant");
+  }, [handleNavClick]);
+
+  const handleTriageExploreSpecialty = useCallback((hint) => {
+    setSpecialtyPrefill(String(hint || "").trim());
+    handleNavClick("Find care");
+  }, [handleNavClick]);
+
   if (!token || !user) {
     if (token && accountLoading) {
       return (
@@ -582,19 +633,13 @@ export default function App() {
   const isHindi = language === "hi";
   const isAdmin = user?.role === "platform_admin" || user?.role === "hospital_admin";
   const isDoctor = user?.role === "doctor";
-  const canAccessBilling = user?.role === "patient" || ["hospital_staff", "hospital_admin", "platform_admin"].includes(user?.role);
+  const isPatient = user?.role === "patient";
+  const canAccessBilling = isPageAllowedForRole(user?.role, "Billing");
   const homePage = getDefaultPageForRole(user?.role);
-  const visibleNavigation = user?.role === "patient"
-    ? navigation
-    : [
-        ...(isDoctor ? [{ id: "Doctor workspace", icon: "🩺", en: "Doctor workspace", hi: "डॉक्टर कार्यक्षेत्र" }] : []),
-        ...(isAdmin ? administrationNavigation : []),
-        ...providerNavigation.filter((item) => item.id !== "Doctor workspace"),
-        ...navigation.filter((item) => ["Find care", "Appointments", "Notifications"].includes(item.id)),
-        ...(canAccessBilling ? navigation.filter((item) => item.id === "Billing") : []),
-      ];
-  const currentPage = visibleNavigation.find((item) => item.id === page);
-  const pageLabel = currentPage ? (isHindi ? currentPage.hi : currentPage.en) : page;
+  const safePage = getSafePageForRole(user?.role, page);
+  const visibleNavigation = getNavigationForRole(user?.role);
+  const currentPage = visibleNavigation.find((item) => item.id === safePage);
+  const pageLabel = currentPage ? (isHindi ? currentPage.hi : currentPage.en) : safePage;
 
   return (
     <div className="cv-app-shell">
@@ -629,9 +674,9 @@ export default function App() {
                 ? pendingReviewCount
                 : 0;
             return (
-              <button key={item.id} className={`cv-nav-item ${page === item.id ? "active" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => handleNavClick(item.id)}>
-                <span aria-hidden="true">{item.icon}</span>
-                <span>{isHindi ? item.hi : item.en}</span>
+              <button key={item.id} className={`cv-nav-item ${safePage === item.id ? "active" : ""}`} aria-current={safePage === item.id ? "page" : undefined} onClick={() => handleNavClick(item.id)}>
+                <span className="cv-nav-icon" aria-hidden="true"><NavIcon name={item.id} /></span>
+                <span className="cv-nav-text">{isHindi ? item.hi : item.en}</span>
                 {badgeCount > 0 && (
                   <span className="cv-nav-badge" aria-label={isHindi ? `${badgeCount} नए` : `${badgeCount} pending`}>
                     {badgeCount > 99 ? "99+" : badgeCount}
@@ -641,11 +686,24 @@ export default function App() {
             );
           })}
         </nav>
-        <div className="cv-sidebar-emergency"><span aria-hidden="true">!</span><div><strong>{isHindi ? "आपातकाल?" : "Need urgent help?"}<br /><a href="tel:112">112</a> / <a href="tel:108">108</a></strong><p>{isHindi ? "सुरक्षा जाँच में देरी न करें।" : "Do not delay urgent care for an online check."}</p></div></div>
-        <div className="cv-sidebar-account">
-          <span className="cv-avatar" aria-hidden="true">{user?.full_name?.trim().charAt(0)?.toUpperCase() || "U"}</span>
-          <span className="cv-account-name"><strong>{user?.full_name || (isHindi ? "खाता" : "Account")}</strong><small>{roleLabel(user?.role, isHindi)}</small></span>
-          <button type="button" onClick={signOut} className="cv-signout" aria-label={isHindi ? "साइन आउट" : "Sign out"} title={isHindi ? "साइन आउट" : "Sign out"}>↪</button>
+        <div className="cv-sidebar-footer">
+          <div className="cv-sidebar-emergency" role="region" aria-label={isHindi ? "आपातकालीन सहायता" : "Emergency helpline"}>
+            <span className="cv-sidebar-emergency-icon" aria-hidden="true"><AlertIcon size={16} /></span>
+            <div className="cv-sidebar-emergency-copy">
+              <strong>
+                {isHindi ? "आपातकाल?" : "Need urgent help?"}
+                <span className="cv-sidebar-emergency-numbers">
+                  <a href="tel:112">112</a> <span aria-hidden="true">/</span> <a href="tel:108">108</a>
+                </span>
+              </strong>
+              <p>{isHindi ? "सुरक्षा जाँच में देरी न करें।" : "Do not delay urgent care for an online check."}</p>
+            </div>
+          </div>
+          <div className="cv-sidebar-account">
+            <span className="cv-avatar" aria-hidden="true">{user?.full_name?.trim().charAt(0)?.toUpperCase() || "U"}</span>
+            <span className="cv-account-name"><strong>{user?.full_name || (isHindi ? "खाता" : "Account")}</strong><small>{roleLabel(user?.role, isHindi)}</small></span>
+            <button type="button" onClick={signOut} className="cv-signout" aria-label={isHindi ? "साइन आउट" : "Sign out"} title={isHindi ? "साइन आउट" : "Sign out"}><SignOutIcon size={16} /></button>
+          </div>
         </div>
       </aside>
 
@@ -674,7 +732,7 @@ export default function App() {
           <div className="cv-topbar-actions">
             <button
               type="button"
-              className={`cv-button cv-button-quiet cv-bell-btn ${page === "Notifications" ? "active" : ""}`}
+              className={`cv-button cv-button-quiet cv-bell-btn ${safePage === "Notifications" ? "active" : ""}`}
               onClick={() => handleNavClick("Notifications")}
               aria-label={
                 unreadNotifications > 0
@@ -683,7 +741,7 @@ export default function App() {
               }
               title={isHindi ? "सूचना इनबॉक्स" : "Notification inbox"}
             >
-              <span aria-hidden="true">🔔</span>
+              <span aria-hidden="true"><BellIcon size={17} /></span>
               {unreadNotifications > 0 && <span className="cv-bell-count">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}
             </button>
             <LanguageToggle language={language} setLanguage={changeLanguage} />
@@ -695,22 +753,21 @@ export default function App() {
         <div className="cv-content">
           {accountLoading ? <PageLoader label={isHindi ? "आपका खाता लोड हो रहा है…" : "Loading your account…"} metricCount={4} rowCount={3} /> : (
             <Suspense fallback={<PageLoader label={isHindi ? "मॉड्यूल लोड हो रहा है…" : "Loading workspace module…"} metricCount={3} rowCount={3} />}>
-              {page === "Overview" && (user?.role === "patient"
-                ? <DashboardPage user={user} patient={patients[0]} token={token} onNavigate={setPage} language={language} />
-                : <ProviderDashboardPage user={user} token={token} onUserUpdated={updateCurrentUser} language={language} onNavigate={setPage} onQueueUpdated={refreshNavBadges} />)}
-              {page === "Provider dashboard" && <ProviderDashboardPage user={user} token={token} onUserUpdated={updateCurrentUser} language={language} onNavigate={setPage} onQueueUpdated={refreshNavBadges} />}
-              {page === "Doctor workspace" && isDoctor && <DoctorWorkspace token={token} user={user} language={language} onNavigate={setPage} />}
-              {page === "Administration" && isAdmin && <AdminManagement token={token} user={user} onUserUpdated={updateCurrentUser} onSessionInvalidated={signOut} language={language} />}
-              {page === "Find care" && <CareDirectoryPage token={token} onNavigate={setPage} onAppointmentBooked={(appointment) => { setRecentAppointment(appointment); setPage("Appointments"); refreshNavBadges(); }} language={language} canBook={user?.role === "patient"} patient={patients[0]} preselectedDoctor={bookingDoctorPrefill} onPreselectedHandled={() => setBookingDoctorPrefill(null)} />}
-              {page === "Appointments" && <AppointmentsPage token={token} language={language} user={user} patient={patients[0]} recentAppointment={recentAppointment} onNavigate={(nextPage, request) => { if (nextPage === "Billing") setBillingRequest(request || null); setPage(nextPage); }} />}
-              {page === "Health records" && <PatientHealthRecords token={token} user={user} language={language} onNavigate={setPage} />}
-              {page === "Symptom check" && <TriagePage language={language} token={token} onNavigate={setPage} />}
-              {page === "Assistant" && <><ScreenTitle title={isHindi ? "CareVoice सहायक" : "CareVoice assistant"} description={isHindi ? "सामान्य स्वास्थ्य जानकारी के लिए लिखें या बोलें।" : "Type or speak for general health information. This is not a diagnosis or a substitute for care."} /><VoiceAssistant token={token} language={language} onNavigate={setPage} onBookDoctor={user?.role === "patient" ? (doc) => { setBookingDoctorPrefill(doc); setPage("Find care"); } : undefined} /></>}
-              {page === "Profile" && user?.role === "patient" && <ProfilePage profile={profile} setProfile={setProfile} patient={patients[0]} busy={busy} onSave={saveProfile} onDelete={deleteProfile} token={token} user={user} onUserUpdated={updateCurrentUser} language={language} />}
-              {page === "Privacy" && <DPDPPrivacyCenter token={token} user={user} language={language} onNavigate={setPage} />}
-              {page === "Notifications" && <NotificationsPage token={token} user={user} onUserUpdated={updateCurrentUser} language={language} onUnreadChange={setUnreadNotifications} />}
-              {page === "Billing" && canAccessBilling && <Billing token={token} user={user} language={language} target={billingRequest} onTargetHandled={() => setBillingRequest(null)} />}
-              {page === "Medical records" && <PatientHealthRecords token={token} user={user} language={language} onNavigate={setPage} />}
+              <div key={safePage} className="cv-view-enter">
+                {safePage === "Overview" && isPatient && <DashboardPage user={user} patient={patients[0]} token={token} onNavigate={handleNavClick} language={language} />}
+                {safePage === "Provider dashboard" && isPageAllowedForRole(user?.role, "Provider dashboard") && <ProviderDashboardPage user={user} token={token} onUserUpdated={updateCurrentUser} language={language} onNavigate={handleNavClick} onQueueUpdated={refreshNavBadges} />}
+                {safePage === "Doctor workspace" && isDoctor && <DoctorWorkspace token={token} user={user} language={language} onNavigate={handleNavClick} />}
+                {safePage === "Administration" && isAdmin && <AdminManagement token={token} user={user} onUserUpdated={updateCurrentUser} onSessionInvalidated={signOut} language={language} />}
+                {safePage === "Find care" && isPageAllowedForRole(user?.role, "Find care") && <CareDirectoryPage token={token} onNavigate={handleNavClick} onAppointmentBooked={(appointment) => { setRecentAppointment(appointment); handleNavClick("Appointments"); refreshNavBadges(); }} language={language} canBook={isPatient} patient={patients[0]} preselectedDoctor={bookingDoctorPrefill} onPreselectedHandled={() => setBookingDoctorPrefill(null)} specialtyPrefill={specialtyPrefill} onSpecialtyPrefillHandled={() => setSpecialtyPrefill("")} />}
+                {safePage === "Appointments" && isPageAllowedForRole(user?.role, "Appointments") && <AppointmentsPage token={token} language={language} user={user} patient={patients[0]} recentAppointment={recentAppointment} onNavigate={(nextPage, request) => { if (nextPage === "Billing") setBillingRequest(request || null); handleNavClick(nextPage); }} />}
+                {safePage === "Health records" && isPatient && <PatientHealthRecords token={token} user={user} language={language} onNavigate={handleNavClick} />}
+                {safePage === "Symptom check" && isPatient && <TriagePage language={language} onNavigate={handleNavClick} onAskAssistant={handleTriageAskAssistant} onExploreSpecialty={handleTriageExploreSpecialty} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} />}
+                {safePage === "Assistant" && isPatient && <><ScreenTitle title={isHindi ? "CareVoice सहायक" : "CareVoice assistant"} description={isHindi ? "सामान्य स्वास्थ्य जानकारी के लिए लिखें या बोलें।" : "Type or speak for general health information. This is not a diagnosis or a substitute for care."} /><VoiceAssistant token={token} language={language} onNavigate={handleNavClick} initialPrompt={assistantPromptPrefill} onInitialPromptConsumed={() => setAssistantPromptPrefill("")} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} /></>}
+                {safePage === "Profile" && isPatient && <ProfilePage profile={profile} setProfile={setProfile} patient={patients[0]} busy={busy} onSave={saveProfile} onDelete={deleteProfile} token={token} user={user} onUserUpdated={updateCurrentUser} language={language} />}
+                {safePage === "Privacy" && isPatient && <DPDPPrivacyCenter token={token} user={user} language={language} onNavigate={handleNavClick} />}
+                {safePage === "Notifications" && isPageAllowedForRole(user?.role, "Notifications") && <NotificationsPage token={token} user={user} onUserUpdated={updateCurrentUser} language={language} onUnreadChange={setUnreadNotifications} />}
+                {safePage === "Billing" && canAccessBilling && <Billing token={token} user={user} language={language} target={billingRequest} onTargetHandled={() => setBillingRequest(null)} />}
+              </div>
             </Suspense>
           )}
         </div>
@@ -732,6 +789,33 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
   const [directorySpecialty, setDirectorySpecialty] = useState("");
   const [trustPopover, setTrustPopover] = useState(null); // "profile" | "safety" | "lang" | null
   const [liveCounts, setLiveCounts] = useState({ loaded: false, hospitals: 0, doctors: 0 });
+  const landingRef = useRef(null);
+
+  useEffect(() => {
+    if (mode !== "landing") return undefined;
+    const root = landingRef.current;
+    if (!root) return undefined;
+    const targets = root.querySelectorAll(".cv-reveal");
+    if (!targets.length) return undefined;
+    const prefersReduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    if (prefersReduced || typeof window.IntersectionObserver !== "function") {
+      targets.forEach((el) => el.classList.add("is-visible"));
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-visible");
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -24px 0px" },
+    );
+    targets.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [mode]);
 
   useEffect(() => {
     if (mode !== "landing") return undefined;
@@ -753,7 +837,7 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
   }, [mode]);
 
   return (
-    <main className="cv-public-shell">
+    <main className="cv-public-shell" ref={landingRef}>
       <header className="cv-public-header">
         <a className="cv-brand" href="#home" onClick={(event) => { event.preventDefault(); setMode("landing"); }}>
           <span className="cv-brand-mark" aria-hidden="true">✚</span>
@@ -775,7 +859,7 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
               <span className="cv-hero-kicker"><i aria-hidden="true" /> {hi ? "आपकी देखभाल, एक साथ" : "CARE THAT FEELS MORE CONNECTED"}</span>
               <h1>{hi ? <>स्वास्थ्य सेवा<br />जो <em>आपकी सुने।</em></> : <>Healthcare that<br />listens to <em>you.</em></>}</h1>
               <p>{hi ? "अपॉइंटमेंट प्रबंधित करें, अपने क्लिनिक की डायरेक्टरी खोजें और सामान्य स्वास्थ्य जानकारी पाएँ।" : "Manage appointments, explore your clinic’s care directory, and find general health information in one thoughtful portal."}</p>
-              <div className="cv-hero-actions"><button className="cv-button cv-button-primary" onClick={() => setMode("register")}>{hi ? "शुरू करें" : "Get started"} <span aria-hidden="true">→</span></button><button className="cv-button cv-button-secondary" onClick={() => setMode("login")}>{hi ? "पहले से खाता है? साइन इन" : "I already have an account"}</button></div>
+              <div className="cv-hero-actions"><button className="cv-button cv-button-primary cv-cta-btn" onClick={() => setMode("register")}><span>{hi ? "शुरू करें" : "Get started"}</span> <span className="cv-cta-arrow" aria-hidden="true">→</span></button><button className="cv-button cv-button-secondary" onClick={() => setMode("login")}>{hi ? "पहले से खाता है? साइन इन" : "I already have an account"}</button></div>
               <div className="cv-hero-trust">
                 <button type="button" className="cv-trust-chip" onClick={() => setTrustPopover(trustPopover === "profile" ? null : "profile")} aria-expanded={trustPopover === "profile"}>✓ {hi ? "आपके खाते से जुड़ी प्रोफ़ाइल" : "Account-scoped profile"}</button>
                 <button type="button" className="cv-trust-chip" onClick={() => setActiveLandingModal("triage")}>✓ {hi ? "नियम-आधारित आपातकालीन जाँच" : "Rule-based emergency checks"}</button>
@@ -808,17 +892,17 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
                 </div>
               )}
               <div className="cv-feature-lines">
-                <button type="button" className="cv-feature-line-btn" onClick={() => setActiveLandingModal("care-path")}>
+                <button type="button" className="cv-feature-line-btn cv-reveal" onClick={() => setActiveLandingModal("care-path")}>
                   <span>01</span>
                   <b>{hi ? "अपने क्लिनिक से जुड़ें" : "Connect with your clinic"}</b>
                   <small>{hi ? "अपॉइंटमेंट, प्रोफ़ाइल और बिलिंग →" : "Appointments, profile, and billing →"}</small>
                 </button>
-                <button type="button" className="cv-feature-line-btn" onClick={() => { setDirectorySpecialty(""); setActiveLandingModal("directory"); }}>
+                <button type="button" className="cv-feature-line-btn cv-reveal" onClick={() => { setDirectorySpecialty(""); setActiveLandingModal("directory"); }}>
                   <span>02</span>
                   <b>{hi ? "स्थानीय देखभाल खोजें" : "Find local care"}</b>
                   <small>{hi ? "डॉक्टर और अस्पताल की लाइव सूची देखें →" : "Explore live doctor and hospital listings →"}</small>
                 </button>
-                <button type="button" className="cv-feature-line-btn" onClick={() => setActiveLandingModal("triage")}>
+                <button type="button" className="cv-feature-line-btn cv-reveal" onClick={() => setActiveLandingModal("triage")}>
                   <span>03</span>
                   <b>{hi ? "सुरक्षा से शुरुआत करें" : "Start with safety"}</b>
                   <small>{hi ? "नियम-आधारित लक्षण जाँच, AI की ज़रूरत नहीं →" : "Deterministic symptom triage, no AI needed →"}</small>
@@ -827,7 +911,7 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
               <div className="cv-panel-decoration" aria-hidden="true">+</div>
             </aside>
           </section>
-          <section className="cv-public-lower" id="care">
+          <section className="cv-public-lower cv-reveal" id="care">
             <div className="cv-section-intro"><span className="eyebrow">{hi ? "स्पष्ट और सुलभ देखभाल" : "CARE, WITH CLARITY"}</span><h2>{hi ? "आपकी स्वास्थ्य यात्रा के लिए सहायता" : "Support for your health journey"}</h2><p>{hi ? "अपने क्लिनिक खाते से जुड़ी सुविधाओं के लिए साइन इन करें।" : "Explore live clinic capabilities or sign in to access your account-scoped portal."}</p></div>
             <div className="cv-public-feature-grid">
               <article><span className="cv-icon-tile">▦</span><h3>{hi ? "अपॉइंटमेंट" : "Appointments"}</h3><p>{hi ? "अपने क्लिनिक की सेवा से मुलाक़ात बुक करें, देखें या रद्द करें।" : "Book, review, and cancel visits using your clinic’s appointment service."}</p><button type="button" className="cv-text-button" onClick={() => setActiveLandingModal("care-path")}>{hi ? "कैसे काम करता है →" : "See how it works →"}</button></article>
@@ -835,7 +919,7 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
               <article><span className="cv-icon-tile">◉</span><h3>CareVoice</h3><p>{hi ? "सामान्य प्रश्न पूछें; यह सहायक पेशेवर देखभाल का विकल्प नहीं है।" : "Ask general questions; the assistant is not a substitute for professional care."}</p><button type="button" className="cv-text-button" onClick={() => setActiveLandingModal("triage")}>{hi ? "लक्षण सुरक्षा जाँच →" : "Try symptom safety check →"}</button></article>
             </div>
           </section>
-          <section className="cv-public-lower cv-pilot-section" id="clinics">
+          <section className="cv-public-lower cv-pilot-section cv-reveal" id="clinics">
             <div className="cv-section-intro">
               <span className="eyebrow">{hi ? "क्लिनिक और पायलट कार्यक्रम" : "FOR CLINICS & PILOTS"}</span>
               <h2>{hi ? "सुरक्षित, चरणबद्ध क्लिनिक रोलआउट।" : "A safe, phased rollout built for real clinics."}</h2>

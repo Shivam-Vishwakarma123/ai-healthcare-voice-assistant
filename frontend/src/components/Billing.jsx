@@ -5,6 +5,8 @@ import Modal from "./Modal";
 import InvoiceReceiptModal from "./InvoiceReceiptModal";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, SkeletonMetricGrid, SkeletonRowList, TopProgressBar } from "./Loaders";
+import { RefreshIcon } from "./NavIcons";
+import { useAnimatedNumber } from "../hooks/useAnimatedNumber";
 import { razorpayPaymentDisplayConfig } from "../services/razorpayCheckoutConfig";
 
 let razorpaySdkPromise;
@@ -57,6 +59,8 @@ export default function Billing({ token, user, language = "en", target, onTarget
   const hi = language === "hi";
   const toast = useToast();
   const isStaff = ["hospital_staff", "hospital_admin", "platform_admin"].includes(user?.role);
+  const canRefund = ["hospital_admin", "platform_admin"].includes(user?.role);
+  const canPay = user?.role === "patient";
 
   // Fetches invoices, gateway configuration, transaction logs, refunds, and billable encounters.
   const load = useCallback(async () => {
@@ -330,8 +334,8 @@ export default function Billing({ token, user, language = "en", target, onTarget
         <SkeletonMetricGrid count={2} />
       ) : loaded && (
         <div className="metrics">
-          <Metric label={hi ? "बकाया राशि" : "Outstanding balance"} value={formatMoney(dueMinor)} note={`${invoices.filter((item) => item.status === "unpaid").length} ${hi ? "बकाया इनवॉइस" : "unpaid invoices"}`} />
-          <Metric label={hi ? "भुगतान किए गए इनवॉइस" : "Paid invoices"} value={formatMoney(paidMinor)} note={`${invoices.filter((item) => item.status === "paid").length} ${hi ? "भुगतान दर्ज" : "payments recorded"}`} />
+          <AnimatedMoneyMetric label={hi ? "बकाया राशि" : "Outstanding balance"} amountMinor={dueMinor} note={`${invoices.filter((item) => item.status === "unpaid").length} ${hi ? "बकाया इनवॉइस" : "unpaid invoices"}`} />
+          <AnimatedMoneyMetric label={hi ? "भुगतान किए गए इनवॉइस" : "Paid invoices"} amountMinor={paidMinor} note={`${invoices.filter((item) => item.status === "paid").length} ${hi ? "भुगतान दर्ज" : "payments recorded"}`} />
         </div>
       )}
       {isStaff && <form className="card form-card invoice-form" onSubmit={createInvoice}>
@@ -346,24 +350,37 @@ export default function Billing({ token, user, language = "en", target, onTarget
           <button className="primary" type="submit" disabled={creatingInvoice}>{creatingInvoice && <InlineSpinner />}{creatingInvoice ? (hi ? "बन रहा है…" : "Creating…") : (hi ? "इनवॉइस बनाएँ" : "Create invoice")}</button>
       </form>}
       <section className="card">
-          <div className="card-head">
-            <div><span className="eyebrow">{hi ? "भुगतान इतिहास" : "PAYMENT HISTORY"}</span><h3>{hi ? "इनवॉइस" : "Invoices"}</h3></div>
-            <div className="cv-title-actions-group">
+          <div className="cv-card-header-bar">
+            <div className="cv-card-header-left">
+              <span className="eyebrow">{hi ? "भुगतान इतिहास" : "PAYMENT HISTORY"}</span>
+              <div className="cv-card-title-row">
+                <h3>{hi ? "इनवॉइस" : "Invoices"}</h3>
+                {loaded && (paymentMode === "demo" ? <span className="pill muted-pill">{hi ? "केवल डेमो चेकआउट" : "Demo checkout only"}</span> : providerCheckoutEnabled ? <span className="pill">{providerTestMode ? (hi ? "Razorpay टेस्ट मोड तैयार" : "Razorpay Test Mode ready") : (hi ? "गेटवे चेकआउट तैयार" : "Gateway checkout ready")}</span> : <span className="pill muted-pill">{hi ? "भुगतान गेटवे सेटअप आवश्यक" : "Gateway setup required"}</span>)}
+              </div>
+            </div>
+            <div className="cv-utility-toolbar">
               <span className="cv-sync-meta">
                 {hi ? "अंतिम अपडेट" : "Last updated"} {new Intl.DateTimeFormat(hi ? "hi-IN" : "en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(lastUpdated)} IST
               </span>
-              <button type="button" className="primary" onClick={() => triggerRefresh().catch(() => toast(hi ? "बिलिंग जानकारी लोड नहीं हो सकी। फिर से प्रयास करें।" : "Billing information could not be loaded. Please try again.", "error"))} disabled={loading || refreshing}>{(loading || refreshing) && <InlineSpinner />}{hi ? "रीफ़्रेश करें" : "Refresh"}</button>
+              <button
+                type="button"
+                className="cv-refresh-btn"
+                onClick={() => triggerRefresh().catch(() => toast(hi ? "बिलिंग जानकारी लोड नहीं हो सकी। फिर से प्रयास करें।" : "Billing information could not be loaded. Please try again.", "error"))}
+                disabled={loading || refreshing}
+              >
+                <RefreshIcon spinning={loading || refreshing} />
+                <span>{hi ? "रीफ़्रेश करें" : "Refresh"}</span>
+              </button>
             </div>
-            {loaded && (paymentMode === "demo" ? <span className="pill muted-pill">{hi ? "केवल डेमो चेकआउट" : "Demo checkout only"}</span> : providerCheckoutEnabled ? <span className="pill">{providerTestMode ? (hi ? "Razorpay टेस्ट मोड तैयार" : "Razorpay Test Mode ready") : (hi ? "गेटवे चेकआउट तैयार" : "Gateway checkout ready")}</span> : <span className="pill muted-pill">{hi ? "भुगतान गेटवे सेटअप आवश्यक" : "Gateway setup required"}</span>)}
           </div>
           {loaded && paymentMode === "demo" && <div className="gateway-note" role="note">{hi ? "डेमो मोड कार्ड भुगतान नहीं खोलता। Razorpay का टेस्ट चेकआउट उपयोग करने के लिए सर्वर पर PAYMENT_MODE=test और केवल Razorpay Test Mode की कुंजियाँ सेट करें।" : "Demo mode does not open hosted checkout. To use Razorpay Test Mode checkout, set PAYMENT_MODE=test and configure only Razorpay Test Mode keys on the server."}</div>}
           {loaded && paymentMode !== "demo" && providerCheckoutEnabled && <p className="muted">{providerTestMode ? (hi ? "यह Razorpay Test Mode है। कार्ड और UPI सहित उपलब्ध भुगतान विकल्प टेस्ट खाते की Checkout सेटिंग पर निर्भर करते हैं। कोई वास्तविक राशि नहीं ली जाती।" : "Razorpay Test Mode is active. Available methods, including UPI and Cards, depend on the Test Mode account's Checkout configuration. No real payment is charged.") : (hi ? "भुगतान Razorpay के सुरक्षित होस्टेड चेकआउट में होंगे। उपलब्ध तरीके Razorpay खाते की चेकआउट सेटिंग पर निर्भर करते हैं; कार्ड या बैंक विवरण CareVoice में सेव नहीं होते।" : "Payment opens Razorpay's secure hosted checkout. Available methods follow the Razorpay account's Checkout configuration; CareVoice does not store card or bank details.")}</p>}
           {loaded && paymentMode !== "demo" && !providerCheckoutEnabled && <p className="muted">{hi ? "Razorpay चेकआउट कॉन्फ़िगर नहीं है। सर्वर की .env फ़ाइल में Test Mode की RAZORPAY_KEY_ID और RAZORPAY_KEY_SECRET सेट करें।" : "Razorpay checkout is not configured. Set Test Mode RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in the server .env file."}</p>}
           {loading ? <SkeletonRowList count={3} variant="invoice" /> : !loaded ? null : !invoices.length ? <div className="empty-row"><span className="empty-symbol">₹</span><div><b>{hi ? "अभी कोई इनवॉइस नहीं" : "No invoices yet"}</b><p>{hi ? "क्लिनिक द्वारा जारी इनवॉइस यहाँ दिखेंगे।" : "Invoices issued by your clinic will show here."}</p></div></div> :
-          <div className="invoice-list">{invoices.map((invoice) => {
+          <div className="invoice-list">{invoices.map((invoice, index) => {
             const payment = payments.find((item) => item.invoice_id === invoice.id && item.status === "paid") || payments.find((item) => item.invoice_id === invoice.id);
             const simulatedPayment = payment?.is_demo === true;
-            return <article className="invoice-row" id={`invoice-${invoice.id}`} tabIndex={-1} key={invoice.id}>
+            return <article className="invoice-row cv-stagger-item" style={{ "--stagger-index": Math.min(index, 6) }} id={`invoice-${invoice.id}`} tabIndex={-1} key={invoice.id}>
               <div><b>{invoice.invoice_number}</b><p>{invoice.description} · {new Date(invoice.created_at).toLocaleDateString(hi ? "hi-IN" : "en-IN")}</p></div>
               <strong>{formatMoney(invoice.amount_minor, invoice.currency)}</strong>
               <span className={`invoice-status ${invoice.status}`}>{invoice.status === "paid" ? simulatedPayment ? (hi ? "डेमो · वास्तविक भुगतान नहीं" : "DEMO · not a real payment") : (hi ? "भुगतान हुआ" : "Paid") : invoice.status === "unpaid" ? (hi ? "बकाया" : "Unpaid") : invoice.status}</span>
@@ -377,7 +394,7 @@ export default function Billing({ token, user, language = "en", target, onTarget
                     {hi ? "रसीद देखें" : "View receipt"}
                   </button>
                 )}
-                {invoice.status === "unpaid" && (
+                {canPay && invoice.status === "unpaid" && (
                   <button
                     className="cv-button cv-button-primary"
                     type="button"
@@ -424,7 +441,7 @@ export default function Billing({ token, user, language = "en", target, onTarget
                 {hi ? "रद्द विज़िट — एडमिन रिफंड समीक्षा योग्य" : "Cancelled Visit · Eligible for Admin Refund Review"}
               </span>
             )}
-            {!["hospital_staff", "doctor", "patient"].includes(user?.role) && payment.status === "paid" && (!payment.appointment_id || payment.appointment_status === "cancelled") && (
+            {canRefund && payment.status === "paid" && (!payment.appointment_id || payment.appointment_status === "cancelled") && (
               <button
                 className="cv-button cv-button-primary"
                 type="button"
@@ -545,7 +562,8 @@ export default function Billing({ token, user, language = "en", target, onTarget
   );
 }
 
-// Renders a high-level statistical KPI summary card with metric label, value, and explanatory caption.
-function Metric({ label, value, note }) {
-  return <div className="metric"><span className="metric-label">{label}</span><b>{value}</b><small>{note}</small></div>;
+// Renders a high-level statistical KPI summary card with smooth animated INR count-up.
+function AnimatedMoneyMetric({ label, amountMinor, note }) {
+  const animatedMinor = useAnimatedNumber(amountMinor, 520);
+  return <div className="metric"><span className="metric-label">{label}</span><b>{formatMoney(Math.round(animatedMinor))}</b><small>{note}</small></div>;
 }

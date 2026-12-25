@@ -20,18 +20,22 @@ class ClinicalNoteBase(BaseModel):
 
 
 class ClinicalNoteCreate(ClinicalNoteBase):
-    patient_user_id: int
-    appointment_id: int | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    patient_user_id: int = Field(gt=0)
+    appointment_id: int | None = Field(default=None, gt=0)
     is_ai_draft: bool = False
 
 
 class ClinicalNoteUpdate(BaseModel):
-    chief_complaint: str | None = None
-    history_of_present_illness: str | None = None
-    examination_findings: str | None = None
-    assessment: str | None = None
-    plan: str | None = None
-    follow_up_instructions: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    chief_complaint: str | None = Field(default=None, max_length=1000)
+    history_of_present_illness: str | None = Field(default=None, max_length=8000)
+    examination_findings: str | None = Field(default=None, max_length=8000)
+    assessment: str | None = Field(default=None, max_length=4000)
+    plan: str | None = Field(default=None, max_length=4000)
+    follow_up_instructions: str | None = Field(default=None, max_length=4000)
 
 
 class ClinicalNoteRead(ClinicalNoteBase):
@@ -53,10 +57,12 @@ class ClinicalNoteRead(ClinicalNoteBase):
 
 
 class ClinicalNoteAIDraftRequest(BaseModel):
-    patient_user_id: int
-    appointment_id: int | None = None
-    conversation_id: int | None = None
-    symptoms_context: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    patient_user_id: int = Field(gt=0)
+    appointment_id: int | None = Field(default=None, gt=0)
+    conversation_id: int | None = Field(default=None, gt=0)
+    symptoms_context: str | None = Field(default=None, max_length=4000)
 
 
 # ============================================================================
@@ -75,7 +81,7 @@ class PrescriptionItemBase(BaseModel):
 
 
 class PrescriptionItemCreate(PrescriptionItemBase):
-    pass
+    model_config = ConfigDict(extra="forbid")
 
 
 class PrescriptionItemRead(PrescriptionItemBase):
@@ -86,13 +92,15 @@ class PrescriptionItemRead(PrescriptionItemBase):
 
 
 class PrescriptionCreate(BaseModel):
-    patient_user_id: int
-    appointment_id: int | None = None
-    diagnosis: str | None = None
-    notes: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    patient_user_id: int = Field(gt=0)
+    appointment_id: int | None = Field(default=None, gt=0)
+    diagnosis: str | None = Field(default=None, max_length=1000)
+    notes: str | None = Field(default=None, max_length=4000)
     allergy_warnings: list[str] = Field(default_factory=list)
     is_ai_draft: bool = False
-    items: list[PrescriptionItemCreate] = Field(default_factory=list)
+    items: list[PrescriptionItemCreate] = Field(default_factory=list, max_length=50)
 
 
 class PrescriptionRead(BaseModel):
@@ -118,10 +126,12 @@ class PrescriptionRead(BaseModel):
 
 
 class PrescriptionAIDraftRequest(BaseModel):
-    patient_user_id: int
-    appointment_id: int | None = None
-    diagnosis_hint: str
-    symptoms_context: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    patient_user_id: int = Field(gt=0)
+    appointment_id: int | None = Field(default=None, gt=0)
+    diagnosis_hint: str = Field(max_length=500)
+    symptoms_context: str | None = Field(default=None, max_length=4000)
 
 
 # ============================================================================
@@ -175,7 +185,9 @@ class MedicalReportRead(BaseModel):
 
 
 class MedicalReportGenerateRequest(BaseModel):
-    patient_user_id: int | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    patient_user_id: int | None = Field(default=None, gt=0)
     conversation_id: int | None = None
     appointment_id: int | None = None
     report_type: Literal[
@@ -193,10 +205,12 @@ class MedicalReportGenerateRequest(BaseModel):
 # ============================================================================
 
 class PatientAllergyCreate(BaseModel):
-    allergen_or_condition: str
+    model_config = ConfigDict(extra="forbid")
+
+    allergen_or_condition: str = Field(min_length=1, max_length=240)
     category: Literal["allergy", "chronic_condition", "medication_reaction"] = "allergy"
     severity: Literal["mild", "moderate", "severe", "life_threatening"] = "mild"
-    reaction: str | None = None
+    reaction: str | None = Field(default=None, max_length=500)
 
 
 class PatientAllergyRead(BaseModel):
@@ -232,6 +246,8 @@ class MedicalDocumentRead(BaseModel):
 
 
 class PatientVitalCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     recorded_at: datetime | None = None
     bp_systolic: int | None = Field(None, ge=50, le=280)
     bp_diastolic: int | None = Field(None, ge=30, le=180)
@@ -345,7 +361,9 @@ class DoctorWorkspaceResponse(BaseModel):
 # ============================================================================
 
 class AmbientScribeRequest(BaseModel):
-    transcript: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    transcript: str | None = Field(default=None, max_length=12000)
     patient_user_id: int | None = None
     doctor_id: int | None = None
     appointment_id: int | None = None
@@ -370,6 +388,8 @@ class AmbientScribeResponse(BaseModel):
 
 
 class VitalsEvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     spo2: float | None = None
     heart_rate: int | None = None
     systolic_bp: int | None = None
@@ -397,8 +417,10 @@ class VitalsEvaluationResponse(BaseModel):
 
 
 class PrescriptionValidationRequest(BaseModel):
-    patient_user_id: int
-    medications: list[str]
+    model_config = ConfigDict(extra="forbid")
+
+    patient_user_id: int = Field(gt=0)
+    medications: list[str] = Field(max_length=50)
     conditions: list[str] = Field(default_factory=list)
     vitals: dict[str, Any] = Field(default_factory=dict)
 
@@ -427,15 +449,19 @@ class PatientGuideResponse(BaseModel):
 
 
 class ConsentUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     consent_to_store: bool = True
     consent_to_share_with_doctors: bool = True
     consent_anonymized_research: bool = False
 
 
 class ShareLinkRequest(BaseModel):
-    patient_user_id: int
+    model_config = ConfigDict(extra="forbid")
+
+    patient_user_id: int = Field(gt=0)
     pin: str = Field(min_length=4, max_length=8)
-    expires_hours: int = 48
+    expires_hours: int = Field(default=48, ge=1, le=48)
 
 
 class ShareLinkResponse(BaseModel):

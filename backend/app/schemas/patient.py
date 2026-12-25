@@ -9,6 +9,8 @@ from app.core.validators import strip_full_name as normalize_full_name
 Gender = Literal["female", "male", "other", "prefer_not_to_say"]
 
 class PatientCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: str = Field(min_length=2, max_length=120)
     email: str
     age: int = Field(ge=0, le=120)
@@ -25,6 +27,8 @@ class PatientCreate(BaseModel):
         return normalize_email(value)
 
 class PatientUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     email: str | None = None
     age: int | None = Field(default=None, ge=0, le=120)

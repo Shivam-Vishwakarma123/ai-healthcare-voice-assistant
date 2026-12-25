@@ -7,14 +7,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import _as_utc, get_current_user
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.upload_security import safe_download_filename
 from app.models.billing import Invoice, Payment, PaymentWebhookEvent, Refund
 from app.models.providers import Appointment, Doctor, Hospital
 from app.models.user import User
@@ -39,6 +41,8 @@ def _payment_service() -> PaymentService:
 
 # Validates request data for issuing a medical invoice to a patient or appointment.
 class InvoiceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     patient_user_id: int = Field(gt=0)
     hospital_id: int | None = Field(default=None, gt=0)
     appointment_id: int | None = Field(default=None, gt=0)
@@ -77,6 +81,8 @@ class InvoiceRead(BaseModel):
 
 # Specifies the invoice identifier to initiate a payment checkout session.
 class CheckoutCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     invoice_id: int = Field(gt=0)
 
 
@@ -93,6 +99,8 @@ class CheckoutOrder(BaseModel):
 
 # Encapsulates Razorpay signature verification parameters returned after client payment.
 class CheckoutVerify(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     invoice_id: int = Field(gt=0)
     razorpay_order_id: str = Field(min_length=1, max_length=80)
     razorpay_payment_id: str = Field(min_length=1, max_length=80)
@@ -101,6 +109,8 @@ class CheckoutVerify(BaseModel):
 
 # Carries the user-chosen outcome for a simulated demo payment transaction.
 class DemoCheckoutComplete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     order_id: str = Field(min_length=1, max_length=80)
     outcome: Literal["success", "failed", "cancelled"]
 
@@ -120,6 +130,8 @@ class DemoPaymentResult(BaseModel):
 
 # Validates refund creation requests including payment reference and clinical justification.
 class RefundCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     payment_id: int = Field(gt=0)
     amount_minor: int = Field(gt=0, le=100_000_000)
     reason: str = Field(min_length=3, max_length=500)
@@ -246,7 +258,7 @@ def download_invoice_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="invoice-{invoice.invoice_number}.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="invoice-{safe_download_filename(invoice.invoice_number, str(invoice.id))}.pdf"'},
     )
 
 
@@ -329,7 +341,7 @@ def download_payment_receipt_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="receipt-{invoice.invoice_number}.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="receipt-{safe_download_filename(invoice.invoice_number, str(invoice.id))}.pdf"'},
     )
 
 
@@ -629,6 +641,7 @@ def create_patient_appointment_invoice(
 # Initiates a gateway checkout session and creates a tracking payment record.
 @router.post("/checkout", response_model=CheckoutOrder)
 async def create_checkout(payload: CheckoutCreate, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    enforce_rate_limit(request, f"user:{user.id}", limit=20, window_seconds=60, message="Too many checkout requests. Please wait before retrying.")
     if user.role != "patient":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the invoice owner can start checkout.")
     invoice = db.scalar(
@@ -858,6 +871,7 @@ def complete_demo_checkout(
 # Verifies Razorpay checkout HMAC signatures and captures the authorized payment transaction.
 @router.post("/verify", response_model=InvoiceRead)
 async def verify_checkout(payload: CheckoutVerify, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    enforce_rate_limit(request, f"user:{user.id}", limit=20, window_seconds=60, message="Too many payment verification attempts. Please wait before retrying.")
     if user.role != "patient":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the invoice owner can verify checkout.")
     invoice = db.scalar(

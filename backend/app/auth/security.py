@@ -1,4 +1,9 @@
+import hashlib
+import hmac
+import logging
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from uuid import uuid4
 
 from fastapi import Depends, HTTPException, Request, status
@@ -14,11 +19,56 @@ from app.models.providers import Doctor
 from app.models.security import AuthSession
 from app.models.user import User
 
+logger = logging.getLogger(__name__)
+
 ALGORITHM = "HS256"
 ROLE_NAMES = {"patient", "doctor", "hospital_staff", "hospital_admin", "platform_admin"}
 password_hash = PasswordHash.recommended()
 dummy_password_hash = password_hash.hash("not-a-real-user-password")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+
+# Lightweight in-memory session context binding (IP + User-Agent digest) keyed by jti.
+# Avoids unmigrated DB column drift while detecting anomalous session replay across networks.
+_session_fingerprints: OrderedDict[str, str] = OrderedDict()
+_fingerprint_lock = Lock()
+_MAX_SESSION_FINGERPRINTS = 20_000
+
+
+def _compute_client_fingerprint(request: Request | None) -> str | None:
+    if request is None:
+        return None
+    ip = request.client.host if request.client else ""
+    ua = (request.headers.get("user-agent") or "")[:512]
+    if not ip and not ua:
+        return None
+    key = settings.jwt_secret_key.encode("utf-8")
+    return hmac.new(key, f"{ip}|{ua}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _store_session_fingerprint(session_id: str, request: Request | None) -> None:
+    fp = _compute_client_fingerprint(request)
+    if not fp:
+        return
+    with _fingerprint_lock:
+        _session_fingerprints[session_id] = fp
+        _session_fingerprints.move_to_end(session_id)
+        while len(_session_fingerprints) > _MAX_SESSION_FINGERPRINTS:
+            _session_fingerprints.popitem(last=False)
+
+
+def _check_session_fingerprint(session_id: str, request: Request | None) -> None:
+    fp = _compute_client_fingerprint(request)
+    if not fp:
+        return
+    with _fingerprint_lock:
+        stored = _session_fingerprints.get(session_id)
+    if stored and not hmac.compare_digest(stored, fp):
+        logger.warning("Session client fingerprint mismatch detected for session_id=%s", session_id[:8])
+
+
+def _drop_session_fingerprint(session_id: str) -> None:
+    with _fingerprint_lock:
+        _session_fingerprints.pop(session_id, None)
 
 
 # Hashes a plaintext password securely using the recommended Argon2 algorithm.
@@ -41,15 +91,15 @@ def create_access_token(user_id: int, role: str, session_id: str) -> str:
         "sub": str(user_id),
         "role": role,
         "jti": session_id,
-        "iat": now,
-        "exp": now + timedelta(minutes=settings.access_token_minutes),
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=settings.access_token_minutes)).timestamp()),
         "type": "access",
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=ALGORITHM)
 
 
 # Creates a persistent database authentication session and returns its signed JWT.
-def issue_access_token(db: Session, user: User) -> str:
+def issue_access_token(db: Session, user: User, request: Request | None = None) -> str:
     now = datetime.now(timezone.utc)
     session = AuthSession(
         id=str(uuid4()),
@@ -58,6 +108,7 @@ def issue_access_token(db: Session, user: User) -> str:
     )
     db.add(session)
     db.flush()
+    _store_session_fingerprint(session.id, request)
     return create_access_token(user.id, user.role, session.id)
 
 
@@ -69,9 +120,10 @@ def revoke_user_sessions(db: Session, user_id: int, now: datetime | None = None)
     ).all()
     for session in sessions:
         session.revoked_at = revoked_at
+        _drop_session_fingerprint(session.id)
 
 
-# Validates the bearer token, session revocation status, and user authorization.
+# Validates the bearer token, strict JWT algorithm header, session revocation status, and user authorization.
 def get_current_user(
     request: Request,
     token: str = Depends(oauth2_scheme),
@@ -83,10 +135,22 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[ALGORITHM])
+        header = jwt.get_unverified_header(token)
+        if not isinstance(header, dict) or header.get("alg") != ALGORITHM:
+            raise unauthorized
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[ALGORITHM],
+            options={"require_exp": True, "require_iat": True, "require_sub": True},
+        )
         user_id = int(payload.get("sub", ""))
         session_id = str(payload.get("jti", ""))
-        if payload.get("type") != "access" or not session_id:
+        if payload.get("type") != "access" or not session_id or len(session_id) > 64:
+            raise unauthorized
+        # Reject tokens whose iat is significantly in the future (clock skew tolerance 60s)
+        iat_val = int(payload.get("iat"))
+        if iat_val > int(datetime.now(timezone.utc).timestamp()) + 60:
             raise unauthorized
     except (JWTError, ValueError, TypeError):
         raise unauthorized
@@ -100,6 +164,8 @@ def get_current_user(
         or _as_utc(auth_session.expires_at) <= now
     ):
         raise unauthorized
+
+    _check_session_fingerprint(session_id, request)
 
     user = db.get(User, user_id)
     if user is None or not user.is_active:

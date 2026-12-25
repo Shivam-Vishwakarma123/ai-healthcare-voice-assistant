@@ -10,6 +10,7 @@ from sqlalchemy import String, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import _as_utc, get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
@@ -1107,6 +1108,13 @@ def create_appointment(
     db: Session = Depends(get_db),
     user: User = Depends(patient_user),
 ):
+    enforce_rate_limit(
+        request,
+        f"user:{user.id}",
+        limit=20,
+        window_seconds=60,
+        message="Too many appointment booking attempts. Please wait before trying again.",
+    )
     start = payload.scheduled_for.astimezone(timezone.utc)
     fingerprint = _request_fingerprint(
         "book",
