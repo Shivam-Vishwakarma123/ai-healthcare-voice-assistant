@@ -4,6 +4,7 @@ import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { formatAppointmentDatePart, formatAppointmentDateTime } from "../services/appointments";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
+import { RefreshIcon } from "./NavIcons";
 import "../patientDashboard.css";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
@@ -482,12 +483,12 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
           <div className="cv-welcome-actions">
             <button
               type="button"
-              className="cv-button cv-button-secondary"
+              className="cv-refresh-btn"
               onClick={() => loadDashboardData(true)}
               disabled={refreshing}
               aria-label={isHindi ? "डैशबोर्ड रीफ्रेश करें" : "Refresh dashboard data"}
             >
-              <span aria-hidden="true">{refreshing ? <InlineSpinner /> : "🔄"}</span>
+              <RefreshIcon spinning={refreshing} />
               <span>{refreshing ? (isHindi ? "रिफ्रेश हो रहा है…" : "Refreshing…") : (isHindi ? "ताज़ा करें" : "Refresh")}</span>
             </button>
             <button

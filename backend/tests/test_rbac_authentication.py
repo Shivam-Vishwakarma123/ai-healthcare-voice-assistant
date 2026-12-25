@@ -150,7 +150,7 @@ def test_invalid_expired_and_role_tampered_tokens_are_rejected(rbac_client):
         assert response.status_code == 401
 
 
-def test_register_ignores_client_supplied_role_and_test_account_flags(rbac_client):
+def test_register_rejects_client_supplied_role_and_test_account_flags(rbac_client):
     client, sessions = rbac_client
     response = client.post(
         "/api/v1/auth/register",
@@ -162,14 +162,10 @@ def test_register_ignores_client_supplied_role_and_test_account_flags(rbac_clien
             "is_test_account": True,
         },
     )
-    assert response.status_code == 201
-    assert response.json()["user"]["role"] == "patient"
-    assert "is_test_account" not in response.json()["user"]
+    assert response.status_code == 422
     with sessions.begin() as db:
         account = db.scalar(select(User).where(User.email == "role-spoof@example.test"))
-        assert account is not None
-        assert account.role == "patient"
-        assert not account.is_test_account
+        assert account is None
 
 
 def test_test_account_seeding_refuses_production(monkeypatch):

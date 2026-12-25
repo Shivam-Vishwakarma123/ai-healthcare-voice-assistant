@@ -40,12 +40,16 @@ class QualificationRead(BaseModel):
 
 
 class QualificationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     degree: str = Field(min_length=1, max_length=120)
     institution: str = Field(min_length=1, max_length=180)
     completion_year: int | None = Field(default=None, ge=1950, le=2100)
 
 
 class ScheduleInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     day_of_week: int = Field(ge=0, le=6)
     starts_at: time
     ends_at: time
@@ -75,6 +79,8 @@ class ScheduleRead(ScheduleInput):
 
 
 class DoctorProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     bio: str | None = Field(default=None, max_length=2000)
     specialty: str | None = Field(default=None, min_length=2, max_length=120)
     specialties: list[str] | None = Field(default=None, max_length=10)
@@ -84,6 +90,8 @@ class DoctorProfileUpdate(BaseModel):
 
 
 class HospitalProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=2, max_length=180)
     city: str | None = Field(default=None, min_length=1, max_length=80)
     state: str | None = Field(default=None, min_length=1, max_length=80)
@@ -100,6 +108,8 @@ class HospitalProfileUpdate(BaseModel):
 
 
 class VerificationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     verification_status: str = Field(pattern="^(pending|verified|rejected)$")
 
 
@@ -152,6 +162,8 @@ class HospitalPage(BaseModel):
 
 
 class RecommendationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     symptoms: str = Field(default="", max_length=1000)
     specialty: str | None = Field(default=None, max_length=120)
     city: str | None = Field(default=None, max_length=80)
@@ -160,6 +172,8 @@ class RecommendationRequest(BaseModel):
 
 
 class HospitalCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(min_length=2, max_length=180)
     city: str = Field(min_length=1, max_length=80)
     state: str = Field(min_length=1, max_length=80)
@@ -176,6 +190,8 @@ class HospitalCreate(BaseModel):
 
 
 class DoctorCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: str = Field(min_length=2, max_length=120)
     specialty: str = Field(min_length=2, max_length=120)
     fee_minor: int = Field(default=0, ge=0, le=10_000_000)
@@ -184,6 +200,8 @@ class DoctorCreate(BaseModel):
 
 
 class AppointmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     doctor_id: int = Field(gt=0)
     scheduled_for: datetime
     notes: str | None = Field(default=None, max_length=500)
@@ -197,6 +215,8 @@ class AppointmentCreate(BaseModel):
 
 
 class AppointmentReschedule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     scheduled_for: datetime
     consultation_type: str = Field(default="in_person", pattern="^(in_person|online|phone)$")
     reason: str | None = Field(default=None, max_length=500)
@@ -209,6 +229,8 @@ class AppointmentReschedule(BaseModel):
 
 
 class AppointmentCancel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     reason: str | None = Field(default=None, max_length=500)
 
 

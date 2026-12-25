@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../services/api";
+import { safeHttpUrl } from "../services/roleAccess";
 import { useToast } from "./ToastProvider";
 import Modal from "./Modal";
 import { InlineSpinner, ThinkingIndicator, TopProgressBar } from "./Loaders";
@@ -15,13 +16,17 @@ function assistantErrorMessage(message, hindi) {
 }
 
 // Interactive AI voice and text health assistant providing clinical triage, RAG evidence citations, and doctor discovery.
-export default function VoiceAssistant({ token, language = "en", onNavigate, onBookDoctor }) {
+export default function VoiceAssistant({ token, language = "en", onNavigate, onBookDoctor, initialPrompt = "", onInitialPromptConsumed }) {
   const toast = useToast();
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
+  const [handoffNotice, setHandoffNotice] = useState(false);
   const [busy, setBusy] = useState(false);
   const [savingReport, setSavingReport] = useState(false);
   const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [copiedIndex, setCopiedIndex] = useState(null);
   const [transcriptionBusy, setTranscriptionBusy] = useState(false);
   const [speechConfig, setSpeechConfig] = useState(null);
   const [speechConfigError, setSpeechConfigError] = useState("");
@@ -48,7 +53,61 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
   const mediaStreamRef = useRef(null);
   const recordedChunksRef = useRef([]);
   const recordingTimeoutRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const analyserFrameRef = useRef(null);
+  const chatEndRef = useRef(null);
   const hi = language === "hi";
+  const orbState = busy || transcriptionBusy ? "thinking" : listening ? "listening" : speaking ? "speaking" : "idle";
+
+  useEffect(() => {
+    if (!initialPrompt) return;
+    setDraft(initialPrompt);
+    setHandoffNotice(true);
+    onInitialPromptConsumed?.();
+  }, [initialPrompt, onInitialPromptConsumed]);
+
+  useEffect(() => {
+    if (messages.length > 0 || busy) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages.length, busy]);
+
+  function stopMicVisualizer() {
+    if (analyserFrameRef.current) {
+      cancelAnimationFrame(analyserFrameRef.current);
+      analyserFrameRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setMicLevel(0);
+  }
+
+  function startMicVisualizer(stream) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx || !stream) return;
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      source.connect(analyser);
+      audioCtxRef.current = ctx;
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteFrequencyData(bins);
+        let sum = 0;
+        for (let i = 0; i < bins.length; i += 1) sum += bins[i];
+        const avg = bins.length ? sum / bins.length / 255 : 0;
+        setMicLevel(Math.min(1, avg * 1.8));
+        analyserFrameRef.current = requestAnimationFrame(tick);
+      };
+      analyserFrameRef.current = requestAnimationFrame(tick);
+    } catch {
+      // Graceful CSS fallback if Web Audio is unavailable
+    }
+  }
 
   useEffect(() => {
     if (!error) return;
@@ -74,6 +133,8 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
         mediaRecorderRef.current.stop();
       }
       mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      stopMicVisualizer();
+      window.speechSynthesis?.cancel?.();
       window.clearTimeout(recordingTimeoutRef.current);
     };
   }, [token]);
@@ -375,6 +436,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       mediaStreamRef.current = stream;
       mediaRecorderRef.current = recorder;
       recordedChunksRef.current = [];
+      startMicVisualizer(stream);
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) recordedChunksRef.current.push(event.data);
       };
@@ -405,6 +467,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
 
   // Releases hardware microphone media stream tracks when voice capture terminates.
   function stopMediaStream() {
+    stopMicVisualizer();
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
     mediaStreamRef.current = null;
   }
@@ -451,14 +514,49 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       return;
     }
     window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(content));
+    const utterance = new SpeechSynthesisUtterance(content);
+    utterance.lang = hi ? "hi-IN" : "en-IN";
+    utterance.onstart = () => setSpeaking(true);
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  }
+
+  async function copyReply(content, index) {
+    try {
+      await navigator.clipboard?.writeText(content);
+      setCopiedIndex(index);
+      toast(hi ? "उत्तर कॉपी हो गया।" : "Reply copied to clipboard.", "success", { language, duration: 2200 });
+      window.setTimeout(() => setCopiedIndex((cur) => (cur === index ? null : cur)), 2000);
+    } catch {
+      toast(hi ? "कॉपी नहीं हो सका।" : "Could not copy reply.", "error", { language });
+    }
   }
 
   return (
     <section className="voice-layout">
       <TopProgressBar active={busy || transcriptionBusy} label={hi ? "सहायक प्रक्रिया चल रही है…" : "Assistant working…"} />
       <div className="card voice-card">
-        <div className="voice-orb" aria-hidden="true">◉</div>
+        <div className={`voice-orb-stage state-${orbState}`} style={{ "--mic-level": micLevel.toFixed(3) }} aria-hidden="true">
+          <span className="voice-orb-ring voice-orb-ring-outer" />
+          <span className="voice-orb-ring voice-orb-ring-mid" />
+          <div className={`voice-orb state-${orbState}`}>
+            <div className="voice-eq-bars">
+              <span /><span /><span /><span /><span />
+            </div>
+          </div>
+        </div>
+        <div className={`voice-state-pill state-${orbState}`} aria-live="polite">
+          <i aria-hidden="true" />
+          {orbState === "listening"
+            ? (hi ? "सुन रहा है…" : "Listening…")
+            : orbState === "thinking"
+            ? (hi ? "सत्यापित स्रोत देख रहा है…" : "Thinking & checking safety…")
+            : orbState === "speaking"
+            ? (hi ? "बोल रहा है…" : "Speaking…")
+            : (hi ? "तैयार · वॉइस या टेक्स्ट" : "Ready · Voice or text")}
+        </div>
         <span className="eyebrow">{hi ? "AI वॉइस सहायक" : "AI VOICE ASSISTANT"}</span>
         <h2>{hi ? "आपको किस बारे में मदद चाहिए?" : "What would you like help with?"}</h2>
         <p>
@@ -544,7 +642,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
             </p>
           )}
           {messages.map((message, index) => (
-            <article className={`chat-message ${message.role}`} key={`${index}-${message.role}`}>
+            <article className={`chat-message cv-msg-enter ${message.role}`} style={{ animationDelay: `${Math.min(index, 4) * 35}ms` }} key={`${index}-${message.role}`}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                 <b>{message.role === "user" ? (hi ? "आप" : "You") : "CareVoice"}</b>
                 {message.role === "assistant" && message.urgency && (
@@ -605,9 +703,13 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
                   <ul>
                     {message.citations.map((citation) => (
                       <li key={`${citation.source_url}-${citation.version}`}>
-                        <a href={citation.source_url} target="_blank" rel="noreferrer">
-                          {citation.title}
-                        </a>
+                        {safeHttpUrl(citation.source_url) ? (
+                          <a href={safeHttpUrl(citation.source_url)} target="_blank" rel="noopener noreferrer">
+                            {citation.title}
+                          </a>
+                        ) : (
+                          <strong>{citation.title}</strong>
+                        )}
                         <span className="cv-source-licence"> · {citation.licence}</span>
                         <br />
                         <small>
@@ -669,6 +771,9 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
                   <button className="text-button" type="button" onClick={() => speak(message.content)}>
                     🔊 {hi ? "ज़ोर से सुनें" : "Read aloud"}
                   </button>
+                  <button className="text-button cv-copy-btn" type="button" onClick={() => copyReply(message.content, index)}>
+                    {copiedIndex === index ? (hi ? "✓ कॉपी हुआ" : "✓ Copied") : (hi ? "📋 कॉपी" : "📋 Copy")}
+                  </button>
                   {token && index === messages.length - 1 && (
                     <button
                       className="cv-button cv-button-quiet"
@@ -699,7 +804,17 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
               subtext={hi ? "आपातकालीन नियम व सत्यापित स्वास्थ्य स्रोत" : "Safety triage & verified public-health sources"}
             />
           )}
+          <div ref={chatEndRef} aria-hidden="true" />
         </div>
+
+        {handoffNotice && (
+          <div className="cv-handoff-banner" role="status">
+            <span>
+              ✓ {hi ? "लक्षण जाँच से संदर्भ जोड़ा गया — भेजने से पहले समीक्षा करें।" : "Symptom context pre-filled from Symptom Check — review before sending."}
+            </span>
+            <button type="button" className="cv-toast-dismiss" onClick={() => setHandoffNotice(false)} aria-label={hi ? "बंद करें" : "Dismiss"}>✕</button>
+          </div>
+        )}
 
         <div className="cv-quick-chips-bar" aria-label={hi ? "त्वरित लक्षण संदर्भ" : "Quick clinical context chips"}>
           {(hi

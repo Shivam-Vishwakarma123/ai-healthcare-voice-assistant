@@ -77,8 +77,7 @@ def test_first_admin_bootstrap_requires_token_and_is_one_time(db_sessions, monke
                 "role": "platform_admin",
             },
         )
-        assert registered.status_code == 201
-        assert registered.json()["user"]["role"] == "patient"
+        assert registered.status_code == 422
 
     with db_sessions() as db:
         admin = db.scalar(select(User).where(User.email == "platform@example.test"))

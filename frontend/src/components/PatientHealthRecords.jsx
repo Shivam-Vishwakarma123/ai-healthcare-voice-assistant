@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { apiRequest } from "../services/api";
+import { safeHttpUrl } from "../services/roleAccess";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
@@ -981,14 +982,20 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                             {rep.evidence_sources.map((s, idx) => (
                               <span key={idx}>
                                 {idx > 0 && " • "}
-                                <a
-                                  href={s.url || "#"}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  style={{ color: "var(--cv-accent-text)", textDecoration: "none" }}
-                                >
-                                  {s.title || s.provenance}
-                                </a>
+                                {safeHttpUrl(s.url) ? (
+                                  <a
+                                    href={safeHttpUrl(s.url)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ color: "var(--cv-accent-text)", textDecoration: "none" }}
+                                  >
+                                    {s.title || s.provenance}
+                                  </a>
+                                ) : (
+                                  <span style={{ color: "var(--cv-accent-text)" }}>
+                                    {s.title || s.provenance}
+                                  </span>
+                                )}
                               </span>
                             ))}
                           </div>
@@ -3138,8 +3145,8 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                       <div key={idx} className="cv-citation-badge">
                         <span style={{ fontWeight: "600" }}>{src.title || src.source_title || src}</span>
                         {src.provenance && <span style={{ color: "var(--cv-text-muted)", marginLeft: "6px" }}>({src.provenance})</span>}
-                        {src.url && (
-                          <a href={src.url} target="_blank" rel="noopener noreferrer" style={{ marginLeft: "8px", color: "var(--cv-accent)" }}>
+                        {safeHttpUrl(src.url) && (
+                          <a href={safeHttpUrl(src.url)} target="_blank" rel="noopener noreferrer" style={{ marginLeft: "8px", color: "var(--cv-accent)" }}>
                             ↗ Read Guideline
                           </a>
                         )}

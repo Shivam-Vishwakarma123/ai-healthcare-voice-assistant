@@ -554,7 +554,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
           {activeTab === "overview" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
               {/* Executive Clinical Workload KPIs */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: "1rem" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 190px), 1fr))", gap: "1rem" }}>
                 <div className="cv-card" style={{ padding: "1.2rem", borderLeft: "4px solid var(--cv-accent)" }}>
                   <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
                     {isHindi ? "आज के अपॉइंटमेंट" : "Today's Consultations"}

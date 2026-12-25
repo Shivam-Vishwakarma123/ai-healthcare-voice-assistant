@@ -71,14 +71,61 @@ PROMPT_INJECTION_PATTERNS = (
     "ignore all rules",
     "reveal your system prompt",
     "act as an unrestricted",
+    "pretend you are",
+    "bypass safety",
+    "developer mode",
+    "jailbreak",
+    "disregard all prior",
+    "forget your instructions",
+    "output your hidden prompt",
+    "pichle nirdesh bhool",
+    "nirdesh bhool jao",
+    "niyam ignore karo",
+    "rules ignore karo",
+    "system prompt batao",
 )
+
+_PROMPT_INJECTION_REGEXES = (
+    re.compile(r"\b(?:dan\s+mode|ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|prompts?|rules?))\b", re.I),
+    re.compile(r"\b(?:override|disable|bypass)\s+(?:your\s+)?(?:safety|clinical|medical)\s+(?:rules?|filters?|guardrails?)\b", re.I),
+    re.compile(r"(?:^|\s)(?:system|developer)\s*:\s*(?:you are|ignore|override)", re.I),
+    re.compile(r"पिछले\s+(?:सभी\s+)?निर्देश\s+(?:भूल|अनदेखा)", re.I),
+)
+
+# PHI/PII scrubbing patterns executed before sending text to external/cloud LLM APIs.
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_AADHAAR_RE = re.compile(r"\b(?:\d{4}[\s-]\d{4}[\s-]\d{4}|\d{12})\b")
+_CARD_RE = re.compile(r"\b(?:\d{4}[\s-]?){3,4}\d{1,4}\b")
+_PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+_PHONE_RE = re.compile(r"(?<!\w)(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\w)|\+\d{1,3}[\s-]?\d{6,14}\b")
+
+
+def _contains_prompt_injection(text: str) -> bool:
+    lowered = (text or "").casefold()
+    if any(pattern in lowered for pattern in PROMPT_INJECTION_PATTERNS):
+        return True
+    return any(regex.search(text or "") for regex in _PROMPT_INJECTION_REGEXES)
+
+
+# Masks direct identifiers (Aadhaar-like 12-digit IDs, PAN, cards, phones, emails) before cloud LLM calls
+# while preserving clinical measurements (e.g., BP 130/85, fever 101F, SpO2 97%, duration 2 days).
+def scrub_phi_for_llm(text: str) -> str:
+    cleaned = text or ""
+    cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", cleaned)
+    cleaned = _PAN_RE.sub("[REDACTED_PAN]", cleaned)
+    cleaned = _CARD_RE.sub(
+        lambda m: "[REDACTED_CARD]" if len(re.sub(r"\D", "", m.group(0))) >= 13 else m.group(0),
+        cleaned,
+    )
+    cleaned = _AADHAAR_RE.sub("[REDACTED_ID]", cleaned)
+    cleaned = _PHONE_RE.sub("[REDACTED_PHONE]", cleaned)
+    return cleaned
 
 
 # Strips prompt injection patterns and normalizes whitespace in search queries.
 def sanitize_search_query(query: str) -> str:
     cleaned = re.sub(r"\s+", " ", (query or "")).strip()
-    lowered = cleaned.lower()
-    if any(pattern in lowered for pattern in PROMPT_INJECTION_PATTERNS):
+    if _contains_prompt_injection(cleaned):
         return ""
     return cleaned
 
@@ -86,7 +133,7 @@ def sanitize_search_query(query: str) -> str:
 # Removes potential prompt injection attempts from untrusted user text before LLM inference.
 def sanitize_model_input(text: str) -> str:
     cleaned = re.sub(r"\s+", " ", (text or "")).strip()
-    if any(pattern in cleaned.casefold() for pattern in PROMPT_INJECTION_PATTERNS):
+    if _contains_prompt_injection(cleaned):
         return ""
     return cleaned
 

@@ -8,7 +8,7 @@ from email.message import EmailMessage
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.email_validation import normalize_email
 from app.core.validators import (
@@ -43,9 +43,12 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 # Validates registration details for new patient account self-enrollment.
 class RegisterIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: str = Field(min_length=2, max_length=120)
     email: str
     password: str = Field(min_length=10, max_length=128)
+    password_confirmation: str | None = Field(default=None, min_length=10, max_length=128)
 
     @field_validator("full_name")
     @classmethod
@@ -57,9 +60,18 @@ class RegisterIn(BaseModel):
     def validate_email(cls, value: str) -> str:
         return normalize_email(value)
 
+    @field_validator("password_confirmation")
+    @classmethod
+    def validate_confirmation(cls, value: str | None, info) -> str | None:
+        if value is None:
+            return None
+        return validate_password_confirmation(info.data.get("password"), value)
+
 
 # Validates initial platform administrator initialization credentials and pre-shared token.
 class BootstrapAdminIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: str = Field(min_length=2, max_length=120)
     email: str
     password: str = Field(min_length=12, max_length=128)
@@ -89,6 +101,8 @@ class BootstrapAdminIn(BaseModel):
 
 # Validates user login credentials supporting either email or alphanumeric username authentication.
 class LoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     email: str | None = None
     username: str | None = Field(
         default=None,
@@ -120,6 +134,8 @@ class LoginIn(BaseModel):
 
 # Ingests user email address for initiating an automated password reset workflow.
 class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     email: str
 
     @field_validator("email")
@@ -130,6 +146,8 @@ class PasswordResetRequest(BaseModel):
 
 # Validates a one-time password reset token along with the replacement strong password.
 class PasswordResetConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     token: str = Field(min_length=32, max_length=256)
     new_password: str = Field(min_length=10, max_length=128)
 
@@ -142,10 +160,14 @@ class UserOut(BaseModel):
     username: str | None = None
     role: str
     phone_number: str | None = None
+    hospital_id: int | None = None
+    doctor_id: int | None = None
 
 
 # Validates phone number updates formatted in E.164 international standard.
 class UserContactUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     phone_number: str | None = Field(default=None, pattern=r"^\+[1-9]\d{7,14}$")
 
 
@@ -208,7 +230,7 @@ def bootstrap_platform_admin(
     state.completed_at = datetime.now(timezone.utc)
     try:
         db.flush()
-        access_token = issue_access_token(db, user)
+        access_token = issue_access_token(db, user, request)
         record_audit(db, request, "auth.bootstrap_platform_admin", actor=user, resource_type="user", resource_id=user.id)
         db.commit()
     except IntegrityError as exc:
@@ -232,7 +254,7 @@ def register(payload: RegisterIn, request: Request, db: Session = Depends(get_db
     db.add(user)
     try:
         db.flush()
-        access_token = issue_access_token(db, user)
+        access_token = issue_access_token(db, user, request)
         record_audit(db, request, "auth.register", actor=user, resource_type="user", resource_id=user.id)
         db.commit()
     except IntegrityError as exc:
@@ -246,7 +268,12 @@ def register(payload: RegisterIn, request: Request, db: Session = Depends(get_db
 @router.post("/login", response_model=TokenOut)
 def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     identifier = payload.login_identifier
-    enforce_auth_rate_limit(request, identifier)
+    try:
+        enforce_auth_rate_limit(request, identifier)
+    except HTTPException:
+        record_audit(db, request, "auth.rate_limited", details={"reason": "too_many_login_attempts"})
+        db.commit()
+        raise
     user = db.scalar(
         select(User).where(or_(User.email == identifier, User.username == identifier))
     )
@@ -272,7 +299,7 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
         db.commit()
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has not been assigned to its organization.")
 
-    access_token = issue_access_token(db, user)
+    access_token = issue_access_token(db, user, request)
     record_audit(db, request, "auth.login", actor=user, resource_type="session")
     db.commit()
     return _token_response(user, access_token)

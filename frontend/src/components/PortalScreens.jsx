@@ -1,13 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import PublicTriage from "./PublicTriage";
-import VoiceAssistant from "./VoiceAssistant";
 import Modal from "./Modal";
 import ProviderDetailModal from "./ProviderDetailModal";
 import AppointmentHistoryModal from "./AppointmentHistoryModal";
 import AppointmentRescheduleModal from "./AppointmentRescheduleModal";
 import AppointmentReceiptModal from "./AppointmentReceiptModal";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
+import { useAnimatedNumber } from "../hooks/useAnimatedNumber";
+import { AlertIcon, PhoneIcon, RefreshIcon, SparklesIcon } from "./NavIcons";
 import { apiRequest, formatMoney } from "../services/api";
+import { safeHttpUrl } from "../services/roleAccess";
 import { createIdempotencyKey, formatAppointmentDatePart, formatAppointmentDateTime, getISTDate } from "../services/appointments";
 import { getAppointmentPaymentAction, getAppointmentPaymentState } from "../services/appointmentPayments";
 import NotificationContactForm from "./NotificationContactForm";
@@ -28,6 +30,7 @@ const ClinicModeBadge = lazy(() =>
 const EscalationQueuePanel = lazy(() =>
   import("./ClinicPilotHub").then((mod) => ({ default: mod.EscalationQueuePanel })),
 );
+const ClinicPilotHub = lazy(() => import("./ClinicPilotHub"));
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
@@ -133,7 +136,7 @@ function ProviderInlineDetails({ type, detail, loading, error, onRetry, language
       <dl>
         <div><dt>{hi ? "पता" : "Address"}</dt><dd>{detail.address || "—"}</dd></div>
         <div><dt>{hi ? "फ़ोन" : "Phone"}</dt><dd>{detail.phone ? <a href={`tel:${detail.phone}`}>{detail.phone}</a> : "—"}</dd></div>
-        <div><dt>{hi ? "वेबसाइट" : "Website"}</dt><dd>{detail.website ? <a href={detail.website} target="_blank" rel="noreferrer">{detail.website}</a> : "—"}</dd></div>
+        <div><dt>{hi ? "वेबसाइट" : "Website"}</dt><dd>{safeHttpUrl(detail.website) ? <a href={safeHttpUrl(detail.website)} target="_blank" rel="noopener noreferrer">{detail.website}</a> : "—"}</dd></div>
         <div><dt>{hi ? "विभाग" : "Departments"}</dt><dd>{detail.departments || "—"}</dd></div>
       </dl>
     </div>
@@ -171,12 +174,35 @@ function AppointmentSlotPicker({ token, doctorId, consultationType, value, onCha
   return (
     <>
       <label>{hi ? "तारीख (IST)" : "Date (IST)"}<input required type="date" min={getISTDate()} value={day} onChange={(event) => { setDay(event.target.value); onChange(""); }} /></label>
-      <label>{hi ? "उपलब्ध समय (IST)" : "Available time (IST)"}
-        <select required value={value} onChange={(event) => onChange(event.target.value)} disabled={loading || slots.length === 0}>
-          <option value="">{loading ? (hi ? "समय लोड हो रहा है…" : "Loading times…") : (hi ? "समय चुनें" : "Select a time")}</option>
-          {slots.map((slot) => <option key={slot.scheduled_for} value={slot.scheduled_for}>{formatAppointmentDateTime(slot.scheduled_for, hi ? "hi-IN" : "en-IN")}</option>)}
-        </select>
-      </label>
+      <div className="cv-slot-picker-group">
+        <span className="cv-field-label">{hi ? "उपलब्ध समय (IST)" : "Available time slots (IST)"}</span>
+        <input type="hidden" required value={value} readOnly />
+        {loading && <div className="cv-slot-grid" aria-busy="true">{Array.from({ length: 6 }).map((_, i) => <span key={i} className="cv-skeleton cv-slot-skeleton" aria-hidden="true" />)}</div>}
+        {!loading && !error && slots.length > 0 && (
+          <div className="cv-slot-grid" role="group" aria-label={hi ? "उपलब्ध अपॉइंटमेंट स्लॉट" : "Available appointment slots"}>
+            {slots.map((slot) => {
+              const selected = value === slot.scheduled_for;
+              const timeLabel = new Intl.DateTimeFormat(hi ? "hi-IN" : "en-IN", {
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: true,
+                timeZone: "Asia/Kolkata",
+              }).format(new Date(slot.scheduled_for));
+              return (
+                <button
+                  key={slot.scheduled_for}
+                  type="button"
+                  aria-pressed={selected}
+                  className={`cv-slot-pill ${selected ? "active" : ""}`}
+                  onClick={() => onChange(slot.scheduled_for)}
+                >
+                  {timeLabel}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
       {loading && <p className="cv-subtle" role="status">{hi ? "प्रकाशित समय-सारणी से उपलब्धता जाँची जा रही है…" : "Checking the clinician’s published availability…"}</p>}
       {!loading && !error && slots.length === 0 && <p className="cv-subtle">{hi ? "इस तारीख को कोई समय उपलब्ध नहीं है। दूसरी तारीख चुनें।" : "No slots are available on this date. Choose another date."}</p>}
       {error && <p className="cv-error" role="alert">{error}</p>}
@@ -195,33 +221,77 @@ function InlineError({ message, onRetry }) {
   );
 }
 
-// Public emergency symptom safety checker and triage portal with hotlines and voice consultation.
-export function TriagePage({ language = "en", token, onNavigate }) {
+// Deterministic Emergency & Safety Pre-Screening page (zero LLM/hallucination) with 1-click AI & directory handoffs.
+export function TriagePage({ language = "en", onNavigate, onAskAssistant, onExploreSpecialty, onBookDoctor }) {
   const hi = language === "hi";
   return (
     <>
-      <ScreenTitle eyebrow={hi ? "लक्षण सुरक्षा जाँच" : "SYMPTOM SAFETY CHECK"} title={hi ? "आप कैसा महसूस कर रहे हैं?" : "How are you feeling?"} description={hi ? "तत्काल, नियम-आधारित मार्गदर्शन के लिए बताएँ कि क्या हो रहा है। यह निदान नहीं है।" : "Describe what is happening for immediate, rule-based guidance. This is not a diagnosis."} />
+      <ScreenTitle
+        eyebrow={hi ? "नियम-आधारित सुरक्षा जाँच" : "DETERMINISTIC SAFETY PRE-SCREENING"}
+        title={hi ? "आप कैसा महसूस कर रहे हैं?" : "How are you feeling?"}
+        description={hi
+          ? "तत्काल, नियम-आधारित आपातकालीन जाँच (बिना LLM)। परिणाम से सीधे CareVoice AI सहायक या सत्यापित डॉक्टर पर जाएँ।"
+          : "Immediate, rule-based emergency & safety pre-screening (zero LLM). Hand off in one click to CareVoice AI Assistant or a verified doctor."}
+      />
       <div className="cv-triage-layout">
-        <PublicTriage language={language} onNavigate={onNavigate} />
-        <aside className="cv-card cv-safety-note">
-          <span className="cv-icon-tile" aria-hidden="true">!</span>
-          <h2>{hi ? "आपातकालीन सहायता चाहिए?" : "Need emergency help?"}</h2>
-          <p>{hi ? "यदि तत्काल खतरा हो सकता है तो ऑनलाइन जवाब की प्रतीक्षा न करें।" : "Do not wait for an online response if you may be in immediate danger."}</p>
-          <a className="cv-emergency-link" href="tel:112">{hi ? "112 पर कॉल करें" : "Call 112"}</a>
-          <a className="cv-emergency-link" href="tel:108">{hi ? "एम्बुलेंस 108" : "Ambulance 108"}</a>
-          <small>{hi ? "यह जाँच आपातकाल को खारिज नहीं कर सकती। योग्य चिकित्सक से संपर्क करें।" : "This safety checker cannot rule out an emergency. Contact a qualified clinician for care."}</small>
+        <PublicTriage
+          authenticated
+          language={language}
+          onNavigate={onNavigate}
+          onAskAssistant={onAskAssistant}
+          onExploreSpecialty={onExploreSpecialty}
+          onBookDoctor={onBookDoctor}
+        />
+        <aside className="cv-triage-aside" aria-label={hi ? "आपातकालीन सहायता एवं अगला कदम" : "Emergency help and next steps"}>
+          <section className="cv-card cv-emergency-card" aria-labelledby="cv-triage-emergency-title">
+            <div className="cv-emergency-card-head">
+              <span className="cv-emergency-icon-badge" aria-hidden="true"><AlertIcon size={20} /></span>
+              <div>
+                <h2 id="cv-triage-emergency-title">{hi ? "आपातकालीन सहायता चाहिए?" : "Need emergency help?"}</h2>
+                <p>{hi ? "यदि तत्काल खतरा हो सकता है तो ऑनलाइन जवाब की प्रतीक्षा न करें।" : "Do not wait for an online response if you may be in immediate danger."}</p>
+              </div>
+            </div>
+            <div className="cv-emergency-hotline-list">
+              <a className="cv-emergency-hotline" href="tel:112">
+                <PhoneIcon size={15} />
+                <span>{hi ? "112 पर कॉल करें (राष्ट्रीय)" : "Call 112 (National)"}</span>
+              </a>
+              <a className="cv-emergency-hotline" href="tel:108">
+                <PhoneIcon size={15} />
+                <span>{hi ? "एम्बुलेंस 108" : "Ambulance 108"}</span>
+              </a>
+              <a className="cv-helpline-mental" href="tel:14416">
+                <PhoneIcon size={15} />
+                <span>{hi ? "टेली-मानस 14416 (24×7)" : "Tele-MANAS 14416 (24×7)"}</span>
+              </a>
+            </div>
+          </section>
+
+          <section className="cv-card cv-assistant-handoff-card" aria-labelledby="cv-triage-next-title">
+            <div className="cv-assistant-handoff-head">
+              <span className="cv-assistant-icon-badge" aria-hidden="true"><SparklesIcon size={18} /></span>
+              <h2 id="cv-triage-next-title">{hi ? "आपातकालीन लक्षण नहीं हैं?" : "No urgent red flags?"}</h2>
+            </div>
+            <p>
+              {hi
+                ? "गैर-आपातकालीन स्वास्थ्य शिक्षा, स्रोत उद्धरण और डॉक्टर मिलान के लिए समर्पित CareVoice AI सहायक खोलें।"
+                : "Open the dedicated CareVoice AI Assistant for cited health education, voice chat, and doctor matching."}
+            </p>
+            <button
+              type="button"
+              className="cv-button cv-button-primary cv-full cv-cta-btn"
+              onClick={() => onNavigate?.("Assistant")}
+            >
+              <span>{hi ? "CareVoice सहायक खोलें" : "Open CareVoice Assistant"}</span>
+              <span className="cv-cta-arrow" aria-hidden="true">→</span>
+            </button>
+          </section>
+
+          <p className="cv-triage-disclaimer-muted">
+            {hi ? "यह जाँच आपातकाल को खारिज नहीं कर सकती। देखभाल के लिए योग्य चिकित्सक से संपर्क करें।" : "This safety checker cannot rule out an emergency. Contact a qualified clinician for care."}
+          </p>
         </aside>
       </div>
-      <section className="cv-section" aria-label={hi ? "सामान्य AI सहायता" : "General AI assistance"}>
-        <ScreenTitle
-          eyebrow={hi ? "वैकल्पिक सामान्य जानकारी" : "OPTIONAL GENERAL INFORMATION"}
-          title={hi ? "लक्षणों के बारे में पूछें" : "Ask about your symptoms"}
-          description={hi
-            ? "टाइप करें या बोलें। आपातकालीन सुरक्षा जाँच हमेशा AI से पहले होती है।"
-            : "Type or speak. Deterministic emergency checks always run before AI or source retrieval."}
-        />
-        <VoiceAssistant token={token} language={language} onNavigate={onNavigate} />
-      </section>
     </>
   );
 }
@@ -330,7 +400,7 @@ export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, 
         title={hi ? "सूचनाएँ" : "Notifications"}
         description={hi ? "आपकी देखभाल, अपॉइंटमेंट और बिलिंग से जुड़े वास्तविक समय के अपडेट।" : "Real-time updates, reminders, and activity receipts for your care."}
         action={
-          <div className="cv-title-actions-group">
+          <div className="cv-utility-toolbar">
             <span className="cv-sync-meta">{formatSyncLabel(lastUpdated, hi)}</span>
             {unreadCount > 0 && (
               <button
@@ -345,12 +415,12 @@ export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, 
             )}
             <button
               type="button"
-              className="cv-button cv-button-secondary"
+              className="cv-refresh-btn"
               onClick={() => triggerRefresh()}
               disabled={loading || refreshing}
             >
-              {(loading || refreshing) && <InlineSpinner />}
-              {loading || refreshing ? (hi ? "लोड हो रहा है…" : "Refreshing…") : (hi ? "ताज़ा करें" : "Refresh")}
+              <RefreshIcon spinning={loading || refreshing} />
+              <span>{loading || refreshing ? (hi ? "लोड हो रहा है…" : "Refreshing…") : (hi ? "ताज़ा करें" : "Refresh")}</span>
             </button>
           </div>
         }
@@ -506,13 +576,13 @@ export function DashboardPage({ user, patient, token, onNavigate, language = "en
           ? (hi ? "अपने क्लिनिक की उपलब्ध सेवाएँ और अपॉइंटमेंट देखें।" : "A live snapshot of appointments and care-directory availability.")
           : (hi ? `${firstName}, आपके केयर पोर्टल में आपका स्वागत है।` : `Welcome back, ${firstName}. Your care, organized in one place.`)}
         action={
-          <div className="cv-title-actions-group">
+          <div className="cv-utility-toolbar">
             <span className="cv-sync-meta">{formatSyncLabel(lastUpdated, hi)}</span>
-            <button className="cv-button cv-button-quiet" type="button" onClick={() => triggerRefresh()} disabled={loading || refreshing}>
-              {(loading || refreshing) && <InlineSpinner />}
-              {hi ? "ताज़ा करें" : "Refresh"}
+            <button className="cv-refresh-btn" type="button" onClick={() => triggerRefresh()} disabled={loading || refreshing}>
+              <RefreshIcon spinning={loading || refreshing} />
+              <span>{hi ? "ताज़ा करें" : "Refresh"}</span>
             </button>
-            <button className="cv-button cv-button-primary" onClick={() => onNavigate("Symptom check")}>{hi ? "लक्षण जाँचें" : "Check symptoms"} <span aria-hidden="true">→</span></button>
+            <button className="cv-button cv-button-primary cv-cta-btn" onClick={() => onNavigate("Symptom check")}><span>{hi ? "लक्षण जाँचें" : "Check symptoms"}</span> <span className="cv-cta-arrow" aria-hidden="true">→</span></button>
           </div>
         }
       />
@@ -875,9 +945,11 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
         const created = await apiRequest(`/providers/hospitals/${dashboard.hospital.id}/doctors`, token, {
           method: "POST",
           body: JSON.stringify({
-            ...newDoctor,
+            full_name: newDoctor.full_name,
+            specialty: newDoctor.specialty,
             fee_minor: Math.round(Number(newDoctor.fee) * 100),
             experience_years: Number(newDoctor.experience_years),
+            bio: newDoctor.bio,
           }),
         });
         setCreatedDoctorPrompt({ id: created.id, full_name: created.full_name, specialty: created.specialty });
@@ -952,11 +1024,11 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
         title={user?.role === "doctor" ? (hi ? "डॉक्टर डैशबोर्ड" : "Clinician dashboard") : user?.role?.startsWith("hospital_") ? (hi ? "अस्पताल डैशबोर्ड" : "Hospital dashboard") : (hi ? "प्लेटफ़ॉर्म सत्यापन कार्यक्षेत्र" : "Platform verification workbench")}
         description={hi ? "प्रोफ़ाइल, समय-सारणी और सत्यापन की स्थिति सुरक्षित रूप से प्रबंधित करें।" : "Manage persistent provider profiles, published schedules, and verification using role-scoped APIs."}
         action={
-          <div className="cv-title-actions-group">
+          <div className="cv-utility-toolbar">
             <span className="cv-sync-meta">{formatSyncLabel(lastUpdated, hi)}</span>
-            <button type="button" className="cv-button cv-button-quiet" onClick={() => triggerRefresh()} disabled={loading || refreshing}>
-              {(loading || refreshing) && <InlineSpinner />}
-              {hi ? "ताज़ा करें" : "Refresh"}
+            <button type="button" className="cv-refresh-btn" onClick={() => triggerRefresh()} disabled={loading || refreshing}>
+              <RefreshIcon spinning={loading || refreshing} />
+              <span>{hi ? "ताज़ा करें" : "Refresh"}</span>
             </button>
           </div>
         }
@@ -1454,6 +1526,16 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                       )) : <p className="cv-subtle">{hi ? "अभी डॉक्टर प्रोफ़ाइल नहीं हैं।" : "No matching clinician profiles assigned to this hospital."}</p>;
                     })()}
                   </section>
+                  {user?.role === "hospital_admin" && (
+                    <Suspense fallback={<SkeletonLoader lines={4} label={hi ? "क्लिनिक पायलट हब लोड हो रहा है…" : "Loading clinic pilot hub…"} />}>
+                      <ClinicPilotHub
+                        token={token}
+                        user={user}
+                        hospitals={[dashboard.hospital]}
+                        language={language}
+                      />
+                    </Suspense>
+                  )}
                 </>
               )}
             </>
@@ -1676,7 +1758,18 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
 }
 
 // Searchable directory of verified doctors and hospitals with AI matching and slot booking workflows.
-export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, language = "en", canBook = true, patient = null, preselectedDoctor = null, onPreselectedHandled }) {
+export function CareDirectoryPage({
+  token,
+  onNavigate,
+  onAppointmentBooked,
+  language = "en",
+  canBook = true,
+  patient = null,
+  preselectedDoctor = null,
+  onPreselectedHandled,
+  specialtyPrefill = "",
+  onSpecialtyPrefillHandled,
+}) {
   const toast = useToast();
   const [doctors, setDoctors] = useState([]);
   const [hospitals, setHospitals] = useState([]);
@@ -1734,6 +1827,15 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
       if (!signal?.aborted) setLoading(false);
     }
   }
+  useEffect(() => {
+    if (!specialtyPrefill) return;
+    setQuery(specialtyPrefill);
+    setRecommendationInput((prev) => ({ ...prev, specialty: specialtyPrefill }));
+    setDoctorOffset(0);
+    setHospitalOffset(0);
+    onSpecialtyPrefillHandled?.();
+  }, [specialtyPrefill, onSpecialtyPrefillHandled]);
+
   useEffect(() => {
     const controller = new AbortController();
     loadDirectory(controller.signal);
@@ -1958,7 +2060,7 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
       {recommendationsLoaded && recommendations.length === 0 && <EmptyState title={hi ? "कोई मेल नहीं मिला" : "No matching providers"} description={hi ? "प्रकाशित सत्यापित प्रोफ़ाइल आपके दिए मानदंडों से मेल नहीं खातीं। मानदंड बदलकर फिर प्रयास करें।" : "No verified published profiles match those criteria. Adjust the filters and try again."} />}
       {recommendations.length > 0 && <section className="cv-section" aria-label={hi ? "मेल खाते प्रदाता" : "Matching providers"}>
         <div className="cv-section-heading"><h2>{hi ? "मेल खाते विकल्प" : "Matching options"}</h2><span className="cv-count">{recommendations.length}</span></div>
-        <div className="cv-doctor-grid">{recommendations.map((item) => <article className="cv-doctor-card" key={item.doctor_id}>
+        <div className="cv-doctor-grid">{recommendations.map((item, idx) => <article className="cv-doctor-card cv-stagger-item" style={{ "--stagger-index": Math.min(idx, 6) }} key={item.doctor_id}>
           <h3>{item.doctor_name}</h3><p className="cv-specialty">{item.specialty}</p><p className="cv-location">{item.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")}</p>
           <p><strong>{hi ? "मानदंड मिलान" : "Criteria match"}: {Math.round(item.score * 100)}%</strong></p>
           <ul>{item.match_reasons.map((reason) => <li key={reason}>{localizeMatchReason(reason, language)}</li>)}</ul>
@@ -1974,8 +2076,8 @@ export function CareDirectoryPage({ token, onNavigate, onAppointmentBooked, lang
         <>
           {directoryError ? null : <section className="cv-section">
             <div className="cv-section-heading"><div><span className="eyebrow">{hi ? "चिकित्सक" : "CLINICIANS"}</span><h2>{hi ? "डॉक्टर" : "Doctors"}</h2></div><span className="cv-count">{directoryTotals.doctors}</span></div>
-            {doctors.length ? <div className="cv-doctor-grid">{doctors.map((doctor) => (
-              <article className="cv-doctor-card" key={doctor.id}>
+            {doctors.length ? <div className="cv-doctor-grid">{doctors.map((doctor, idx) => (
+              <article className="cv-doctor-card cv-stagger-item" style={{ "--stagger-index": Math.min(idx, 6) }} key={doctor.id}>
                 <div className="cv-doctor-avatar" aria-hidden="true">{doctor.full_name?.trim().charAt(0)?.toUpperCase() || "D"}</div>
                 <div className="cv-doctor-name"><h3>{doctor.full_name}</h3><span className={`cv-verification ${doctor.verified ? "" : "unverified"}`}>{doctor.verified ? (hi ? "सत्यापित" : "Verified") : (hi ? "असत्यापित" : "Not verified")}</span></div>
                 <p className="cv-specialty">{(doctor.specialties || [doctor.specialty]).join(" · ")}</p>
@@ -2249,11 +2351,11 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
   };
 
   function listItems(rows, emptyTitle, emptyDescription) {
-    return rows.length ? <div className="cv-appointment-list">{rows.map((appointment) => {
+    return rows.length ? <div className="cv-appointment-list">{rows.map((appointment, idx) => {
       const paymentState = getAppointmentPaymentState(appointment);
       const paymentAction = getAppointmentPaymentAction(paymentState);
       return (
-      <article className="cv-appointment-row" key={appointment.id}>
+      <article className="cv-appointment-row cv-stagger-item" style={{ "--stagger-index": Math.min(idx, 6) }} key={appointment.id}>
         <span className="cv-date-chip"><b>{formatAppointmentDatePart(appointment.scheduled_for, "day", hi ? "hi-IN" : "en-IN")}</b><small>{formatAppointmentDatePart(appointment.scheduled_for, "month", hi ? "hi-IN" : "en-IN")}</small></span>
         <div className="cv-appointment-details">
           <h3>{appointment.doctor_name || (hi ? "चिकित्सक" : "Clinician")}</h3>
@@ -2314,11 +2416,11 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
         title={hi ? "अपॉइंटमेंट" : "Appointments"}
         description={hi ? "IST में मुलाक़ातें देखें, बदलें और उनका इतिहास जाँचें।" : "View, manage, and review appointments. All appointment times are shown in IST."}
         action={
-          <div className="cv-title-actions-group">
+          <div className="cv-utility-toolbar">
             <span className="cv-sync-meta">{formatSyncLabel(lastUpdated, hi)}</span>
-            <button className="cv-button cv-button-quiet" type="button" onClick={() => triggerRefresh()} disabled={loading || refreshing}>
-              {(loading || refreshing) && <InlineSpinner />}
-              {hi ? "स्थिति रीफ़्रेश करें" : "Refresh status"}
+            <button className="cv-refresh-btn" type="button" onClick={() => triggerRefresh()} disabled={loading || refreshing}>
+              <RefreshIcon spinning={loading || refreshing} />
+              <span>{hi ? "स्थिति रीफ़्रेश करें" : "Refresh status"}</span>
             </button>
           </div>
         }
@@ -2411,7 +2513,9 @@ export function UnavailablePage({ title, description }) {
 
 // Compact dashboard KPI widget displaying an icon, label, primary numerical value, and note.
 function MetricCard({ icon, label, value, note }) {
-  return <article className="cv-metric"><span className="cv-icon-tile" aria-hidden="true">{icon}</span><span className="cv-metric-label">{label}</span><strong>{value}</strong><small>{note}</small></article>;
+  const isNum = typeof value === "number" && Number.isFinite(value);
+  const animated = useAnimatedNumber(isNum ? value : 0, 480);
+  return <article className="cv-metric cv-stagger-item"><span className="cv-icon-tile" aria-hidden="true">{icon}</span><span className="cv-metric-label">{label}</span><strong>{isNum ? Math.round(animated) : value}</strong><small>{note}</small></article>;
 }
 
 // Card snippet summarizing an upcoming appointment's date, doctor, specialty, and status.

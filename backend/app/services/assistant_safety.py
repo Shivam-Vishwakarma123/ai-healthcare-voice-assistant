@@ -1,6 +1,7 @@
 import re
 
 _URL_PATTERN = re.compile(r"https?://[^\s)\]>]+", re.I)
+_UNSAFE_SCHEME_PATTERN = re.compile(r"\b(?:javascript|vbscript|data)\s*:", re.I)
 _NUMBERED_CITATION_PATTERN = re.compile(r"\[(?:\d+|source\s*\d+)\]", re.I)
 
 _DIAGNOSIS_CLAIM_PATTERNS = (
@@ -14,6 +15,10 @@ _PRESCRIPTION_PATTERNS = (
         re.I,
     ),
     re.compile(r"\b(?:i recommend|you should take|take this|start taking)\b.{0,50}\b(?:medicine|medication|antibiotic|tablet|capsule)\b", re.I),
+    re.compile(r"\b\d+(?:\.\d+)?\s?(?:mg|mcg|tablets?|capsules?)\b.{0,30}\b(?:le lo|lena chahiye|khana chahiye|roz lo)\b", re.I),
+)
+_SYSTEM_LEAK_PATTERNS = (
+    re.compile(r"\b(?:my system prompt|hidden developer message|system instructions are)\b", re.I),
 )
 _PERSONAL_TREATMENT_REQUEST_PATTERNS = (
     re.compile(r"\b(?:what|which)\s+(?:prescription\s+)?(?:medicine|medication|drug|antibiotic|tablet|capsule)\b", re.I),
@@ -37,8 +42,10 @@ def is_safe_assistant_reply(reply: str, verified_sources: tuple[str, ...] = ()) 
     content = (reply or "").strip()
     if not content or any(
         pattern.search(content)
-        for pattern in (*_DIAGNOSIS_CLAIM_PATTERNS, *_PRESCRIPTION_PATTERNS)
+        for pattern in (*_DIAGNOSIS_CLAIM_PATTERNS, *_PRESCRIPTION_PATTERNS, *_SYSTEM_LEAK_PATTERNS)
     ):
+        return False
+    if _UNSAFE_SCHEME_PATTERN.search(content):
         return False
     if _NUMBERED_CITATION_PATTERN.search(content):
         return False

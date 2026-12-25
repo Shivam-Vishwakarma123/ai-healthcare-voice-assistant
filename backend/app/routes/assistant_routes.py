@@ -4,15 +4,17 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
+from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import get_current_user
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.upload_security import is_valid_audio_magic
 from app.models.conversation import AssistantConversation, AssistantMessage
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.patient import Patient
@@ -30,7 +32,13 @@ from app.services.llm_provider import (
     get_llm_provider,
     logger,
 )
-from app.services.rag_service import RAGSearchResult, RAGService, sanitize_model_input, sanitize_search_query
+from app.services.rag_service import (
+    RAGSearchResult,
+    RAGService,
+    sanitize_model_input,
+    sanitize_search_query,
+    scrub_phi_for_llm,
+)
 from app.services.speech_to_text import (
     SpeechToTextError,
     configured_speech_provider,
@@ -44,12 +52,16 @@ router = APIRouter(prefix="/assistant", tags=["AI assistant"])
 
 # Represents a single message exchange entry within a conversational chat payload.
 class ChatMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=4000)
 
 
 # Carries multi-turn conversation messages and optional session retention consent.
 class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     conversation_id: int | None = None
     consent_to_store: bool = False
@@ -95,6 +107,8 @@ class AssistantAnswer(BaseModel):
 
 # Ingests patient symptoms and risk indicators for deterministic emergency triage.
 class TriageInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     text: str = Field(min_length=2, max_length=4000)
     age_band: str | None = Field(default=None, pattern=r"^(adult|child|infant|elderly)$")
     pregnancy: bool = False
@@ -127,6 +141,8 @@ class TriageResponse(BaseModel):
 
 # Specifies query parameters and category filters for vector knowledge retrieval.
 class RAGSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     query: str = Field(min_length=2, max_length=2000)
     category: str | None = "public_health"
 
@@ -236,10 +252,18 @@ def speech_to_text_config(_: User = Depends(get_current_user)):
 # Transcribes uploaded audio recording into text using Whisper or configured cloud STT engine.
 @router.post("/speech-to-text", response_model=SpeechToTextResponse)
 async def speech_to_text(
+    request: Request,
     file: UploadFile = File(...),
     language: str = Form(pattern="^(hi|en)$"),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
+    enforce_rate_limit(
+        request,
+        f"user:{current_user.id}",
+        limit=15,
+        window_seconds=60,
+        message="Too many voice transcription requests. Please wait before trying again.",
+    )
     provider = configured_speech_provider()
     if provider == "browser":
         raise HTTPException(
@@ -261,7 +285,19 @@ async def speech_to_text(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The audio recording is empty.")
     if len(audio) > settings.speech_to_text_max_audio_bytes:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "The audio recording exceeds the configured size limit.")
-    filename = (file.filename or "voice-recording").replace("/", "_").replace("\\", "_")[:120]
+    if not is_valid_audio_magic(audio):
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Audio file signature is invalid or unsupported.")
+    ext_map = {
+        "audio/wav": ".wav",
+        "audio/x-wav": ".wav",
+        "audio/webm": ".webm",
+        "video/webm": ".webm",
+        "audio/ogg": ".ogg",
+        "audio/mp4": ".m4a",
+        "audio/mpeg": ".mp3",
+        "audio/flac": ".flac",
+    }
+    filename = f"voice-recording{ext_map.get(content_type, '.webm')}"
     try:
         transcript = await transcribe_audio(
             audio,
@@ -283,7 +319,14 @@ async def speech_to_text(
 
 # Evaluates reported symptoms using deterministic clinical triage rules and emergency early-exit protocols.
 @router.post("/triage", response_model=TriageResponse)
-def triage(payload: TriageInput, db: Session = Depends(get_db)):
+def triage(payload: TriageInput, request: Request, db: Session = Depends(get_db)):
+    enforce_rate_limit(
+        request,
+        "triage",
+        limit=30,
+        window_seconds=60,
+        message="Too many symptom check requests. Please wait a moment before trying again.",
+    )
     result: TriageResult = evaluate_triage(
         payload.text,
         age_band=payload.age_band,
@@ -326,7 +369,14 @@ def triage(payload: TriageInput, db: Session = Depends(get_db)):
 
 # Searches verified clinical knowledge documents using vector embeddings and keyword scoring.
 @router.post("/rag/search", response_model=list[RAGSearchResultModel])
-def rag_search(payload: RAGSearchRequest, db: Session = Depends(get_db)):
+def rag_search(payload: RAGSearchRequest, request: Request, db: Session = Depends(get_db)):
+    enforce_rate_limit(
+        request,
+        "rag",
+        limit=30,
+        window_seconds=60,
+        message="Too many knowledge search requests. Please wait before trying again.",
+    )
     query = sanitize_search_query(payload.query)
     if not query:
         return []
@@ -380,7 +430,6 @@ def assistant_health(db: Session = Depends(get_db)):
         "model": settings.ai_model or settings.llm_model,
         "is_local": local_provider,
         "configured": ai_available,
-        "base_url": settings.ai_base_url or settings.llm_base_url,
     }
 
     embedding_info = {
@@ -556,7 +605,7 @@ def knowledge_status(
     return KnowledgeStatusResponse(
         total_documents=len(docs),
         total_chunks=chunk_count,
-        approved_hosts=list(settings.rag_approved_source_hosts),
+        approved_hosts=[h.strip() for h in settings.rag_approved_source_hosts.split(",") if h.strip()],
         embedding_provider=settings.embedding_provider,
         embedding_model=settings.embedding_model,
         rag_enabled=bool(settings.rag_enabled),
@@ -699,9 +748,17 @@ def clear_all_conversations(
 @router.post("/chat", response_model=ChatResponse)
 async def chat(
     payload: ChatRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    enforce_rate_limit(
+        request,
+        f"user:{current_user.id}",
+        limit=25,
+        window_seconds=60,
+        message="Too many assistant messages. Please pause briefly before sending another.",
+    )
     if payload.messages[-1].role != "user":
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The final message must be from the user.")
 
@@ -932,15 +989,22 @@ async def chat(
     if patient_context_str:
         system_instructions += f"\n\n{patient_context_str}"
 
+    def _prepare_prompt_text(raw: str) -> str:
+        clean = sanitize_model_input(raw)
+        if not clean:
+            return ""
+        # Always scrub direct identifiers (Aadhaar/PAN/card/phone/email) before non-local/cloud LLM inference.
+        return clean if local_provider else scrub_phi_for_llm(clean)
+
     messages = [
         {
             "role": "system",
             "content": system_instructions,
         },
         *[
-            {"role": message.role, "content": clean}
+            {"role": message.role, "content": prepared}
             for message in payload.messages
-            if (clean := sanitize_model_input(message.content))
+            if (prepared := _prepare_prompt_text(message.content))
         ],
     ]
     try:

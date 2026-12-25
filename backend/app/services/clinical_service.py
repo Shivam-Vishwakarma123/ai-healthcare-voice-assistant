@@ -331,7 +331,7 @@ def draft_prescription_with_ai(
 
 
 # Constructs a standards-compliant HL7 FHIR R4 JSON bundle for patient data portability.
-def generate_fhir_r4_bundle(db: Session, patient_user_id: int) -> dict[str, Any]:
+def generate_fhir_r4_bundle(db: Session, patient_user_id: int, *, include_drafts: bool = False) -> dict[str, Any]:
     """Builds a standards-aligned HL7 FHIR R4 JSON Bundle for the patient's longitudinal record."""
     patient_user = db.get(User, patient_user_id)
     if not patient_user:
@@ -424,13 +424,16 @@ def generate_fhir_r4_bundle(db: Session, patient_user_id: int) -> dict[str, Any]
             "resource": enc_res,
         })
 
-    # 4. MedicationRequests (Prescriptions)
-    prescriptions = db.scalars(
-        select(Prescription).where(
-            Prescription.patient_user_id == patient_user_id,
-            Prescription.status.in_(["finalized", "draft"]),
+    # 4. MedicationRequests (Prescriptions) — Clinician Primacy: hide drafts by default
+    rx_query = select(Prescription).where(Prescription.patient_user_id == patient_user_id)
+    if include_drafts:
+        rx_query = rx_query.where(Prescription.status.in_(["finalized", "amended", "draft"]))
+    else:
+        rx_query = rx_query.where(
+            Prescription.status.in_(["finalized", "amended"]),
+            Prescription.is_ai_draft == False,  # noqa: E712
         )
-    ).all()
+    prescriptions = db.scalars(rx_query).all()
     for rx in prescriptions:
         for it in rx.items:
             med_req = {
@@ -883,9 +886,11 @@ def generate_patient_guide_from_encounter(db: Session, appointment_id: int, lang
             "Patient discharge guide requires verified clinical records."
         )
 
-    patient_name = appt.patient_user.full_name if appt.patient_user else "Patient"
-    doctor_name = appt.doctor.user.full_name if (appt.doctor and appt.doctor.user) else "Attending Physician"
-    specialty = appt.doctor.specialty if appt.doctor else "General Medicine"
+    patient_obj = db.get(User, appt.patient_user_id)
+    doctor_obj = db.get(Doctor, appt.doctor_id) if appt.doctor_id else None
+    patient_name = patient_obj.full_name if patient_obj else "Patient"
+    doctor_name = doctor_obj.full_name if doctor_obj else "Attending Physician"
+    specialty = doctor_obj.specialty if doctor_obj else "General Medicine"
 
     is_hi = language.strip().lower() == "hi"
 

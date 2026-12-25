@@ -1,16 +1,122 @@
 import { useState } from "react";
 import { apiRequest } from "../services/api";
 import { useToast } from "./ToastProvider";
+import Modal from "./Modal";
 import { InlineSpinner, ThinkingIndicator } from "./Loaders";
 
+// Accessible detailed summary modal displaying deterministic triage guidance, red flags, and next steps.
+export function SymptomGuidanceModal({ isOpen, onClose, result, symptoms, language = "en", onAskAssistant, onExploreSpecialty }) {
+  const hi = language === "hi";
+  if (!result) return null;
+  const isEmergency = result.urgency === "emergency";
+  const isUrgent = result.urgency === "urgent";
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={
+        isEmergency
+          ? (hi ? "आपातकालीन सुरक्षा मार्गदर्शन" : "Emergency Safety Guidance")
+          : isUrgent
+          ? (hi ? "तत्काल चिकित्सकीय मार्गदर्शन" : "Urgent Care Guidance")
+          : (hi ? "नियम-आधारित सुरक्षा सारांश" : "Deterministic Safety Summary")
+      }
+      size="medium"
+      language={language}
+    >
+      <div className="cv-guidance-modal-body">
+        <div className={`cv-guidance-banner ${isEmergency ? "emergency" : isUrgent ? "urgent" : "routine"}`} role={isEmergency ? "alert" : "status"}>
+          <strong>
+            {isEmergency
+              ? (hi ? "🚨 तत्काल आपातकालीन सहायता लें" : "🚨 Seek Immediate Emergency Care")
+              : isUrgent
+              ? (hi ? "⚠️ शीघ्र चिकित्सक से संपर्क करें" : "⚠️ Arrange Prompt Clinician Review")
+              : (hi ? "ℹ️ सामान्य देखभाल मार्गदर्शन" : "ℹ️ Routine Care Orientation")}
+          </strong>
+          <p>{result.summary}</p>
+        </div>
+
+        <p className="cv-triage-guidance">{result.guidance}</p>
+
+        {isEmergency && (
+          <div className="cv-emergency-banner-grid" aria-label={hi ? "आपातकालीन हेल्पलाइन" : "Emergency helplines"}>
+            <a href="tel:112" className="cv-emergency-card-link">
+              <strong>112</strong>
+              <span>{hi ? "राष्ट्रीय आपातकाल" : "National Emergency"}</span>
+            </a>
+            <a href="tel:108" className="cv-emergency-card-link">
+              <strong>108</strong>
+              <span>{hi ? "एम्बुलेंस सेवा" : "Ambulance Service"}</span>
+            </a>
+            <a href="tel:14416" className="cv-emergency-card-link">
+              <strong>14416</strong>
+              <span>{hi ? "टेली-मानस 24x7" : "Tele-MANAS 24x7"}</span>
+            </a>
+          </div>
+        )}
+
+        {result.possible_explanations?.length > 0 && (
+          <section className="cv-modal-section">
+            <h3>{hi ? "संभावित संदर्भ (निदान नहीं)" : "Possible context (not a diagnosis)"}</h3>
+            <ul className="cv-modal-list">
+              {result.possible_explanations.map((item, idx) => <li key={idx}>{item}</li>)}
+            </ul>
+          </section>
+        )}
+
+        {result.recommended_next_steps?.length > 0 && (
+          <section className="cv-modal-section">
+            <h3>{hi ? "अनुशंसित अगले कदम" : "Recommended next steps"}</h3>
+            <ul className="cv-modal-list">
+              {result.recommended_next_steps.map((step, idx) => <li key={idx}>{step}</li>)}
+            </ul>
+          </section>
+        )}
+
+        <p className="cv-modal-meta">
+          {result.disclaimer || (hi ? "यह नियम-आधारित जाँच निदान नहीं है।" : "Deterministic rule-based screening only — not a medical diagnosis.")}
+        </p>
+
+        <div className="cv-triage-handoff-row">
+          {onAskAssistant && !isEmergency && (
+            <button
+              type="button"
+              className="cv-button cv-button-primary"
+              onClick={() => { onClose(); onAskAssistant({ symptoms, result }); }}
+            >
+              {hi ? "CareVoice AI सहायक से पूछें →" : "Ask CareVoice AI Assistant →"}
+            </button>
+          )}
+          {onExploreSpecialty && !isEmergency && (
+            <button
+              type="button"
+              className="cv-button cv-button-secondary"
+              onClick={() => { onClose(); onExploreSpecialty(result.specialty_hint || ""); }}
+            >
+              {hi
+                ? `${result.specialty_hint || "सत्यापित"} डॉक्टर खोजें →`
+                : `Find Verified ${result.specialty_hint ? `${result.specialty_hint} ` : ""}Doctor →`}
+            </button>
+          )}
+          <button type="button" className="cv-button cv-button-quiet" onClick={onClose}>
+            {hi ? "बंद करें" : "Close"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 // Public unauthenticated triage widget running deterministic red-flag evaluations on patient symptom input.
-export default function PublicTriage({ language = "en", onNavigate, onExploreSpecialty }) {
+export default function PublicTriage({ language = "en", onNavigate, onExploreSpecialty, onAskAssistant, onBookDoctor, authenticated = false }) {
   const toast = useToast();
   const [symptoms, setSymptoms] = useState("");
   const [ageBand, setAgeBand] = useState("adult");
   const [pregnancy, setPregnancy] = useState(false);
   const [chronicCondition, setChronicCondition] = useState(false);
   const [result, setResult] = useState(null);
+  const [guidanceModalOpen, setGuidanceModalOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const hi = language === "hi";
@@ -61,7 +167,11 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
 
   return (
     <section className="public-triage" aria-labelledby="public-triage-title">
-      <span className="eyebrow">{hi ? "खाते की आवश्यकता नहीं" : "NO ACCOUNT REQUIRED"}</span>
+      <span className="eyebrow">
+        {authenticated
+          ? (hi ? "शून्य LLM · नियम-आधारित सुरक्षा जाँच" : "ZERO-LLM · DETERMINISTIC SAFETY CHECK")
+          : (hi ? "खाते की आवश्यकता नहीं" : "NO ACCOUNT REQUIRED")}
+      </span>
       <h2 id="public-triage-title">{hi ? "तत्काल लक्षण जाँचें" : "Check urgent symptoms"}</h2>
       <p className="cv-triage-intro">
         {hi
@@ -206,7 +316,24 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
             </div>
           )}
 
-          {result.emergency_numbers?.length > 0 && (
+          {result.urgency === "emergency" && (
+            <div className="cv-emergency-banner-grid" aria-label={hi ? "तत्काल आपातकालीन नंबर" : "Immediate emergency helplines"}>
+              <a href="tel:112" className="cv-emergency-card-link">
+                <strong>112</strong>
+                <span>{hi ? "राष्ट्रीय आपातकाल" : "National Emergency"}</span>
+              </a>
+              <a href="tel:108" className="cv-emergency-card-link">
+                <strong>108</strong>
+                <span>{hi ? "एम्बुलेंस सेवा" : "Ambulance Service"}</span>
+              </a>
+              <a href="tel:14416" className="cv-emergency-card-link">
+                <strong>14416</strong>
+                <span>{hi ? "टेली-मानस 24x7" : "Tele-MANAS 24x7"}</span>
+              </a>
+            </div>
+          )}
+
+          {result.emergency_numbers?.length > 0 && result.urgency !== "emergency" && (
             <div className="cv-triage-emergency-callout">
               <b>{hi ? "आपातकालीन नंबर पर तुरंत कॉल करें:" : "Call emergency helpline now:"}</b>
               <div className="cv-emergency-pills">
@@ -269,19 +396,35 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
             </div>
           )}
 
-          {result.specialty_hint && onExploreSpecialty && result.urgency !== "emergency" && (
-            <div style={{ marginTop: "10px" }}>
+          <div className="cv-triage-handoff-row">
+            <button
+              type="button"
+              className="cv-button cv-button-quiet"
+              onClick={() => setGuidanceModalOpen(true)}
+            >
+              {hi ? "विस्तृत सुरक्षा सारांश देखें" : "Open safety summary"}
+            </button>
+            {onAskAssistant && result.urgency !== "emergency" && (
+              <button
+                type="button"
+                className="cv-button cv-button-primary"
+                onClick={() => onAskAssistant({ symptoms: symptoms.trim(), result })}
+              >
+                {hi ? "CareVoice AI सहायक से पूछें →" : "Ask CareVoice AI Assistant →"}
+              </button>
+            )}
+            {(onExploreSpecialty || onNavigate) && result.urgency !== "emergency" && (
               <button
                 type="button"
                 className="cv-button cv-button-secondary"
-                onClick={() => onExploreSpecialty(result.specialty_hint)}
+                onClick={() => (onExploreSpecialty ? onExploreSpecialty(result.specialty_hint || "") : onNavigate?.("Find care"))}
               >
                 {hi
-                  ? `${result.specialty_hint} के सत्यापित डॉक्टर देखें →`
-                  : `Find verified ${result.specialty_hint} doctors →`}
+                  ? `${result.specialty_hint ? `${result.specialty_hint} के ` : ""}सत्यापित डॉक्टर खोजें →`
+                  : `Find Verified ${result.specialty_hint ? `${result.specialty_hint} ` : ""}Doctor →`}
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
           {result.recommended_doctors?.length > 0 && (
             <div className="cv-doctor-recommendations">
@@ -312,11 +455,11 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                       <span className="cv-doctor-card-fee">
                         ₹{Math.round(doc.fee_minor / 100)}
                       </span>
-                      {onNavigate && (
+                      {(onBookDoctor || onNavigate) && (
                         <button
                           type="button"
                           className="cv-doctor-book-btn"
-                          onClick={() => onNavigate("Find care")}
+                          onClick={() => (onBookDoctor ? onBookDoctor(doc) : onNavigate("Find care"))}
                         >
                           {hi ? "अपॉइंटमेंट बुक करें →" : "Book appointment →"}
                         </button>
@@ -329,6 +472,15 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
           )}
         </div>
       )}
+      <SymptomGuidanceModal
+        isOpen={guidanceModalOpen}
+        onClose={() => setGuidanceModalOpen(false)}
+        result={result}
+        symptoms={symptoms.trim()}
+        language={language}
+        onAskAssistant={onAskAssistant}
+        onExploreSpecialty={onExploreSpecialty}
+      />
       <p className="triage-disclaimer">
         {result?.disclaimer ||
           (hi

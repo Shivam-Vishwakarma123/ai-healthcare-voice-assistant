@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.email_validation import normalize_email
 from app.core.validators import (
@@ -28,6 +28,8 @@ ADMIN_ROLES = {"platform_admin", "hospital_admin"}
 
 # Validates administrative account modification payloads for role, affiliation, or active state changes.
 class UserAdminUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     role: str | None = None
     hospital_id: int | None = Field(default=None, gt=0)
     doctor_id: int | None = Field(default=None, gt=0)
@@ -49,6 +51,8 @@ class UserAdminUpdate(BaseModel):
 
 # Validates credential parameters and organization linkages for newly provisioned staff or clinician accounts.
 class AccountCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: str = Field(min_length=2, max_length=120)
     email: str
     role: str = Field(pattern="^(doctor|hospital_staff|hospital_admin)$")

@@ -6,6 +6,7 @@ import Modal from "./Modal";
 import NotificationContactForm from "./NotificationContactForm";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, SkeletonLoader, TopProgressBar } from "./Loaders";
+import { RefreshIcon } from "./NavIcons";
 
 const ClinicPilotHub = lazy(() => import("./ClinicPilotHub"));
 
@@ -86,6 +87,7 @@ export default function AdminManagement({
   });
   const hi = language === "hi";
   const platformAdmin = currentUser?.role === "platform_admin";
+  const scopedHospitalId = currentUser?.hospital_id ?? data?.hospitals?.[0]?.id ?? "";
 
   useEffect(() => {
     if (error) { toast(error, "error"); setError(""); }
@@ -295,11 +297,14 @@ export default function AdminManagement({
         <div><span className="eyebrow">{hi ? "प्रशासन" : "ADMINISTRATION"}</span><h2>{hi ? "प्रशासन कार्यक्षेत्र" : "Administration workspace"}</h2>
           <p>{hi ? "डेटा सीधे डेटाबेस से है। कोई डेमो रिकॉर्ड शामिल नहीं है।" : "Live database data only. Demo records are not included."}</p>
         </div>
-        <div className="cv-title-actions-group">
+        <div className="cv-utility-toolbar">
           <span className="cv-sync-meta">
             {hi ? "अंतिम अपडेट" : "Last updated"} {new Intl.DateTimeFormat(hi ? "hi-IN" : "en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(lastUpdated)} IST
           </span>
-          <button className="cv-button cv-button-quiet" onClick={() => triggerRefresh()} disabled={loading || refreshing}>{(loading || refreshing) && <InlineSpinner />}{hi ? "रीफ़्रेश" : "Refresh"}</button>
+          <button type="button" className="cv-refresh-btn" onClick={() => triggerRefresh()} disabled={loading || refreshing}>
+            <RefreshIcon spinning={loading || refreshing} />
+            <span>{hi ? "रीफ़्रेश" : "Refresh"}</span>
+          </button>
         </div>
       </div>
       {loading && <div className="cv-loading" role="status" style={{ display: "block", minHeight: "auto" }}><PageLoader label={hi ? "प्रशासन डेटा लोड हो रहा है…" : "Loading administration data…"} metricCount={4} rowCount={4} /></div>}
@@ -323,7 +328,7 @@ export default function AdminManagement({
                 onChange={(e) => setUserSearch(e.target.value)}
               />
               <div className="cv-filter-bar" role="tablist" aria-label={hi ? "भूमिका फ़िल्टर" : "Role filters"}>
-                {["all", "doctor", "hospital_staff", "hospital_admin", ...(platformAdmin ? ["patient", "platform_admin"] : [])].map((role) => (
+                {["all", "doctor", "hospital_staff", ...(platformAdmin ? ["hospital_admin", "patient", "platform_admin"] : [])].map((role) => (
                   <button
                     key={role}
                     type="button"
@@ -391,11 +396,11 @@ export default function AdminManagement({
                 {platformAdmin ? (
                   <label>{hi ? "अस्पताल" : "Hospital"}<select required value={accountForm.hospital_id} onChange={(event) => setAccountForm({ ...accountForm, hospital_id: event.target.value, doctor_id: "" })}><option value="">Select hospital</option>{data.hospitals.map((hospital) => <option key={hospital.id} value={hospital.id}>#{hospital.id} · {hospital.name} ({hospital.verification_status})</option>)}</select></label>
                 ) : (
-                  <label>{hi ? "असाइन अस्पताल" : "Assigned hospital"}<input readOnly value={`Hospital #${currentUser.hospital_id}`} /></label>
+                  <label>{hi ? "असाइन अस्पताल" : "Assigned hospital"}<input readOnly value={scopedHospitalId ? `Hospital #${scopedHospitalId}${data?.hospitals?.[0]?.name ? ` — ${data.hospitals[0].name}` : ""}` : "—"} /></label>
                 )}
               </div>
               {platformAdmin && <p className="cv-subtle">{hi ? "प्लेटफ़ॉर्म एडमिन किसी भी अस्पताल के लिए एडमिन, स्टाफ या डॉक्टर खाता बना सकता है।" : "Platform administrators may provision Hospital Admin, Hospital Staff, or Doctor accounts for any hospital."}</p>}
-              {!platformAdmin && <p className="cv-subtle">{hi ? `खाता आपके अस्पताल (#${currentUser.hospital_id}) तक ही सीमित रहेगा।` : `Hospital administrators may provision Doctor or Hospital Staff accounts scoped strictly to Hospital #${currentUser.hospital_id}.`}</p>}
+              {!platformAdmin && <p className="cv-subtle">{hi ? `खाता आपके अस्पताल (#${scopedHospitalId}) तक ही सीमित रहेगा।` : `Hospital administrators may provision Doctor or Hospital Staff accounts scoped strictly to Hospital #${scopedHospitalId}.`}</p>}
               {accountForm.role === "doctor" && <label>{hi ? "चिकित्सक प्रोफ़ाइल" : "Clinician profile"}<select required value={accountForm.doctor_id} onChange={(event) => setAccountForm({ ...accountForm, doctor_id: event.target.value })}><option value="">Select clinician</option>{data.doctors.filter((doctor) => Number(doctor.hospital_id) === Number(accountForm.hospital_id) && doctor.is_active).map((doctor) => <option key={doctor.id} value={doctor.id}>#{doctor.id} · {doctor.full_name} — {doctor.specialty}</option>)}</select></label>}
               <div className="cv-form-row">
                 <label>{hi ? "पासवर्ड (12+ अक्षर)" : "Password (12+ characters)"}<input required type="password" minLength={12} maxLength={128} autoComplete="new-password" value={accountForm.password} onChange={(event) => setAccountForm({ ...accountForm, password: event.target.value })} /></label>

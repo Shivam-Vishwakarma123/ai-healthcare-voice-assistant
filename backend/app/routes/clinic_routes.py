@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import _as_utc, get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
@@ -91,6 +92,8 @@ def _hash_ip(request: Request) -> str | None:
 # Schemas
 # ----------------------------------------------------------------------------
 class PilotConfigUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     hospital_id: int | None = Field(default=None, gt=0)
     rollout_phase: Literal["readiness", "pilot_narrow", "expand", "scale"] = "readiness"
     ai_operation_mode: Literal["shadow_review", "assisted", "autonomous_booking"] = "shadow_review"
@@ -131,6 +134,8 @@ class PilotConfigUpdate(BaseModel):
 
 
 class FAQCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     hospital_id: int | None = Field(default=None, gt=0)
     category: Literal["timings", "fees", "insurance", "cancellation", "general"] = "general"
     question_en: str = Field(min_length=3, max_length=300)
@@ -150,6 +155,8 @@ class FAQCreate(BaseModel):
 
 
 class FAQUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     category: Literal["timings", "fees", "insurance", "cancellation", "general"] | None = None
     question_en: str | None = Field(default=None, min_length=3, max_length=300)
     answer_en: str | None = Field(default=None, min_length=3, max_length=2000)
@@ -176,6 +183,8 @@ class FAQRead(BaseModel):
 
 
 class EscalationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     hospital_id: int | None = Field(default=None, gt=0)
     appointment_id: int | None = Field(default=None, gt=0)
     source: Literal["voice_assistant", "triage", "booking", "billing", "shadow_review"] = "voice_assistant"
@@ -193,11 +202,15 @@ class EscalationCreate(BaseModel):
 
 
 class EscalationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     status: Literal["open", "in_review", "resolved", "abandoned", "dismissed"] | None = None
     resolution_note: str | None = Field(default=None, max_length=2000)
 
 
 class ConsentRecordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     purpose: Literal["account_notice", "ai_chat_storage", "voice_recording", "billing_comms", "clinic_handoff"]
     granted: bool
     policy_version: str = Field(default=CURRENT_POLICY_VERSION, min_length=2, max_length=32)
@@ -682,6 +695,7 @@ def create_escalation(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("patient")),
 ):
+    enforce_rate_limit(request, f"user:{user.id}", limit=15, window_seconds=60, message="Too many callback requests. Please wait before trying again.")
     hospital_id = payload.hospital_id
     if payload.appointment_id is not None:
         appointment = db.get(Appointment, payload.appointment_id)

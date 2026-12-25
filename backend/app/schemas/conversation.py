@@ -50,5 +50,7 @@ class ConversationSummary(BaseModel):
 
 
 class ConversationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(default="Health consultation", min_length=1, max_length=200)
     consent_given: bool = Field(default=True)
