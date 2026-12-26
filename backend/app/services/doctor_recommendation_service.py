@@ -11,15 +11,18 @@ from app.schemas.providers import DoctorRecommendation, RecommendationRequest, S
 logger = logging.getLogger(__name__)
 
 _SPECIALTY_KEYWORDS = {
-    "general medicine": ["fever", "cold", "cough", "fatigue", "body pain", "weakness"],
-    "cardiology": ["chest pain", "palpitations", "breathlessness", "pressure in chest", "cardiac", "heart"],
-    "pulmonology": ["cough", "asthma", "wheezing", "shortness of breath", "breathing difficulty", "lungs"],
+    "general medicine": ["fever", "bukhar", "cold", "cough", "khasi", "fatigue", "body pain", "weakness"],
+    "cardiology": ["chest pain", "palpitations", "breathlessness", "pressure in chest", "cardiac", "heart", "blood pressure", "bp", "hypertension"],
+    "pulmonology": ["cough", "khasi", "asthma", "wheezing", "shortness of breath", "breathing difficulty", "lungs"],
+    "gastroenterology": ["stomach", "acidity", "digestion", "nausea", "vomiting", "ulti", "diarrhea", "dast", "pet dard", "gas", "abdominal"],
     "neurology": ["headache", "dizziness", "weakness", "numbness", "seizure", "stroke", "paralysis"],
-    "gynaecology": ["pregnancy", "period", "bleeding", "pelvic pain", "menstrual", "pregnant"],
+    "gynaecology": ["pregnancy", "period", "bleeding", "pelvic pain", "menstrual", "pregnant", "gynec"],
+    "obstetrics & gynecology": ["pregnancy", "period", "pelvic pain", "menstrual", "pregnant", "gynec"],
+    "women's health": ["pregnancy", "period", "pelvic pain", "menstrual", "pregnant", "gynec", "women"],
     "orthopedics": ["joint", "knee", "back pain", "leg pain", "ankle", "bone", "fracture", "sprain"],
-    "dermatology": ["rash", "skin", "itching", "hair loss", "allergy", "hives"],
-    "pediatrics": ["child", "infant", "baby", "newborn", "toddler"],
-    "psychiatry": ["anxiety", "stress", "panic", "sleep", "depression", "mental health", "distress"],
+    "dermatology": ["rash", "skin", "itching", "khujli", "hair loss", "allergy", "hives"],
+    "pediatrics": ["child", "infant", "baby", "newborn", "toddler", "baccha"],
+    "psychiatry": ["anxiety", "stress", "tanav", "panic", "sleep", "neend", "insomnia", "depression", "mental health", "distress"],
     "ent": ["ear", "nose", "throat", "sinus", "hearing", "nasal"],
 }
 

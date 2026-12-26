@@ -42,10 +42,12 @@ class Settings(BaseSettings):
     llm_provider: str = "ollama"
     llm_api_key: str = ""
     llm_base_url: str = "http://ollama:11434/v1"
-    llm_model: str = "llama3.2:1b-instruct-q4_K_M"
-    llm_primary_model: str = "gpt-6-astra"
-    llm_fallback_model: str = "llama3.2:1b-instruct-q4_K_M"
-    llm_alternative_model: str = "mistral:7b-instruct-v0.3-q4_K_M"
+    llm_model: str = "qwen2.5:1.5b"
+    llm_primary_model: str = "qwen2.5:1.5b"
+    llm_fallback_model: str = "qwen2.5:1.5b"
+    llm_alternative_model: str = "llama3.2:1b-instruct-q4_K_M"
+    ollama_num_gpu: int | None = None
+    ollama_num_ctx: int = 2048
     llm_temperature: float = 0.2
     llm_max_tokens: int = 512
     llm_timeout_seconds: float = 15.0

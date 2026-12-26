@@ -811,6 +811,7 @@ def download_patient_health_summary_pdf(
         recent_notes=recent_notes,
         upcoming_appointments=upcoming_appts,
         generated_at=now_utc,
+        patient_id=target_id,
     )
 
     record_audit(db, request, "records.summary.pdf_download", actor=user, details={"patient_user_id": target_id})
@@ -911,6 +912,7 @@ def create_ai_note_draft(
         appointment_id=payload.appointment_id,
         conversation_id=payload.conversation_id,
         symptoms_context=payload.symptoms_context,
+        clinician_notes=payload.clinician_notes,
     )
     record_audit(db, request, "records.notes.ai_draft", actor=user, details={"patient_user_id": payload.patient_user_id})
     db.commit()
@@ -1115,6 +1117,7 @@ def download_followup_plan_pdf(
             "Acute severe abdominal pain, persistent vomiting, or inability to tolerate fluids",
             "Neurological deficits, sudden severe headache, or confusion",
         ],
+        note_id=note.id,
     )
 
     record_audit(db, request, "records.followup.pdf_download", actor=user, resource_type="clinical_note", resource_id=note.id)
@@ -1796,6 +1799,7 @@ def download_diagnostic_report_summary_pdf(
         hospital_name=hospital.name if hospital else "CareVoice Clinical Network",
         verified_by=user.full_name if user.role == "doctor" else "Archived in Clinical Records",
         summary_notes=doc.notes,
+        document_id=doc.id,
     )
 
     record_audit(db, request, "records.documents.summary_pdf", actor=user, resource_type="medical_document", resource_id=doc.id)
@@ -2114,8 +2118,22 @@ async def create_ambient_scribe_draft(
     patient_name = patient_user.full_name if patient_user else "Patient"
     doctor_name = doc_record.full_name if doc_record else "Physician"
 
-    # GUARDRAIL 3: Structured SOAP Draft Generation (unapproved AI draft)
-    extracted = extract_ambient_clinical_soap(clean_text, patient_name=patient_name, doctor_name=doctor_name)
+    # GUARDRAIL 3: Structured SOAP Draft Generation (unapproved AI draft, allergy-aware)
+    allergy_rows = db.scalars(
+        select(PatientAllergy).where(
+            PatientAllergy.patient_user_id == effective_patient_id,
+            PatientAllergy.is_active.is_(True),
+        )
+    ).all()
+    chart_allergies = [
+        str(a.allergen_or_condition) for a in allergy_rows if a.allergen_or_condition
+    ]
+    extracted = extract_ambient_clinical_soap(
+        clean_text,
+        patient_name=patient_name,
+        doctor_name=doctor_name,
+        active_allergies=chart_allergies,
+    )
 
     note = ClinicalNote(
         patient_user_id=effective_patient_id,

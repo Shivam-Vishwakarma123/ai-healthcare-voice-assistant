@@ -534,6 +534,10 @@ def _create_sample_diagnostic_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=f"CareVoice Diagnostic Report - {test_title[:120]}",
+        author="CareVoice Health",
+        subject=f"Sample Diagnostic Report ({test_category})",
+        creator="CareVoice Health",
     )
     styles = getSampleStyleSheet()
 

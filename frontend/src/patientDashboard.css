@@ -796,28 +796,18 @@
 }
 
 /* --------------------------------------------------------------------------
-   7. Log Vitals Modal
+   7. Log Vitals Modal (inherits unified backdrop/viewport geometry from healthcare.css)
    -------------------------------------------------------------------------- */
-.cv-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 9999;
-}
-
 .cv-modal-dialog {
+  --modal-max-w: 540px;
+  position: relative;
+  margin: auto;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border, #d1e0d9);
-  border-radius: var(--radius-xl, 18px);
+  border-radius: 16px;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
-  width: 100%;
-  max-width: 540px;
-  max-height: calc(100dvh - 2rem);
+  width: min(100%, var(--modal-max-w, 540px));
+  max-height: min(88dvh, 760px);
   overflow: hidden;
   padding: 0;
   display: flex;
@@ -825,10 +815,10 @@
 }
 
 .cv-modal-dialog > .cv-modal-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 18px 24px 14px;
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 1.25rem 1.5rem 1rem;
   border-bottom: 1px solid var(--cv-border-soft);
   background: var(--cv-surface);
 }
@@ -838,7 +828,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 24px;
+  padding: 1.25rem 1.5rem;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -846,17 +836,10 @@
 
 .cv-modal-dialog > form > .cv-modal-actions,
 .cv-modal-dialog .cv-modal-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
+  position: relative;
+  flex: 0 0 auto;
   padding: 14px 0 4px;
   background: var(--cv-surface);
-}
-
-.cv-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
 }
 
 .cv-modal-header h3 {
@@ -868,13 +851,18 @@
 }
 
 .cv-modal-close-btn {
-  border: none;
-  background: transparent;
-  font-size: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  border: 1px solid var(--cv-border-soft);
+  background: var(--cv-surface-soft);
+  font-size: 18px;
   color: var(--cv-text-muted, #526b63);
   cursor: pointer;
   padding: 4px;
-  border-radius: 4px;
+  border-radius: 8px;
 }
 
 .cv-modal-close-btn:hover {

@@ -2022,36 +2022,48 @@ body.cv-menu-open {
 
 .cv-dialog-backdrop {
   position: fixed;
-  z-index: 30;
+  z-index: 1100;
   inset: 0;
-  display: grid;
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow-y: auto;
-  place-items: center;
-  padding: 20px;
-  background: var(--cv-overlay);
+  overscroll-behavior: contain;
+  padding: clamp(0.75rem, 2.5vw, 1.5rem);
+  background: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: cv-modal-fade-in 0.15s ease-out;
 }
 
 .cv-dialog {
   position: relative;
+  margin: auto;
   display: flex;
   flex-direction: column;
-  width: min(500px, 100%);
-  max-height: calc(100dvh - 2rem);
+  width: min(100%, var(--modal-max-w, 520px));
+  max-height: min(88dvh, 760px);
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--cv-border-control);
-  border-radius: 18px;
+  border-radius: 16px;
   background: var(--cv-surface);
   box-shadow: 0 25px 80px var(--cv-shadow-color);
+  animation: cv-modal-scale-up 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .cv-dialog-header {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 20px 24px 14px;
+  padding: 1.25rem 1.5rem 1rem;
   border-bottom: 1px solid var(--cv-border-soft);
+  background: var(--cv-surface);
   flex: 0 0 auto;
 }
 
@@ -2060,14 +2072,18 @@ body.cv-menu-open {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 24px 24px;
+  padding: 1.25rem 1.5rem;
 }
 
 .cv-dialog-footer {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
   gap: 10px;
-  padding: 14px 24px 18px;
+  padding: 1rem 1.5rem;
   border-top: 1px solid var(--cv-border-soft);
   background: var(--cv-surface);
   flex: 0 0 auto;
@@ -3105,12 +3121,11 @@ body.cv-menu-open {
   }
 
   .cv-dialog-backdrop {
-    padding: 12px;
-    place-items: center;
+    padding: clamp(0.75rem, 2.5vw, 1.25rem);
   }
 
   .cv-dialog {
-    max-height: calc(100dvh - 2rem);
+    max-height: min(88dvh, 760px);
     overflow: hidden;
     padding: 0;
   }
@@ -3893,57 +3908,66 @@ body.cv-menu-open {
 .cv-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  width: 100vw;
+  height: 100dvh;
+  z-index: 1100;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
-  background-color: var(--cv-overlay);
+  padding: clamp(0.75rem, 2.5vw, 1.5rem);
+  background: rgba(2, 6, 23, 0.72);
   backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   animation: cv-modal-fade-in 0.15s ease-out;
 }
 
 .cv-modal {
   position: relative;
+  margin: auto;
   display: flex;
   flex-direction: column;
-  width: 100%;
-  max-height: calc(100dvh - 2rem);
+  width: min(100%, var(--modal-max-w, 560px));
+  max-height: min(88dvh, 760px);
   border: 1px solid var(--cv-border);
   border-radius: 16px;
   background-color: var(--cv-surface);
   box-shadow: var(--cv-shadow);
   color: var(--cv-text-primary);
-  animation: cv-modal-scale-up 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: cv-modal-scale-up 0.16s cubic-bezier(0.16, 1, 0.3, 1);
   overflow: hidden;
 }
 
 .cv-modal-small {
-  max-width: 440px;
+  --modal-max-w: 440px;
 }
 
 .cv-modal-medium {
-  max-width: 600px;
+  --modal-max-w: 600px;
 }
 
 .cv-modal-large {
-  max-width: 760px;
+  --modal-max-w: 760px;
+}
+
+.cv-modal-wide {
+  --modal-max-w: 860px;
 }
 
 .cv-modal-clinical-record {
-  height: min(92dvh, calc(100dvh - 32px));
+  height: min(88dvh, 760px);
 }
 
 .cv-modal-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 20px 24px;
+  padding: 1.25rem 1.5rem 1rem;
   background-color: var(--cv-surface);
   border-bottom: 1px solid var(--cv-border-soft);
 }
@@ -3979,8 +4003,9 @@ body.cv-menu-open {
 }
 
 .cv-modal-body {
+  flex: 1 1 auto;
   min-height: 0;
-  padding: 24px;
+  padding: 1.25rem 1.5rem;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -4086,7 +4111,7 @@ body.cv-menu-open {
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: none;
   }
 }
 
@@ -6071,18 +6096,18 @@ body.cv-menu-open {
 /* Responsive Modal Breakpoints */
 @media (max-width: 767px) {
   .cv-modal-backdrop {
-    padding: 8px;
+    padding: clamp(0.75rem, 2.5vw, 1.25rem);
   }
 
   .cv-modal-large {
-    width: calc(100vw - 16px) !important;
-    max-width: calc(100vw - 16px) !important;
-    margin: 0 auto !important;
-    max-height: calc(100dvh - 16px) !important;
+    width: min(100%, 760px) !important;
+    max-width: 100% !important;
+    margin: auto !important;
+    max-height: min(88dvh, 760px) !important;
   }
 
   .cv-modal-clinical-record {
-    height: calc(100dvh - 16px);
+    height: min(88dvh, 760px);
   }
 
   .cv-modal-clinical-record .cv-modal-header {
@@ -6519,18 +6544,17 @@ body.cv-menu-open {
   line-height: 1.4;
 }
 
-/* Modal sticky footer & overflow safety */
+/* Modal footer & overflow safety */
 .cv-modal-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding: 14px 24px 18px;
+  padding: 1rem 1.5rem;
   border-top: 1px solid var(--cv-border-soft);
   background: var(--cv-surface);
 }
@@ -7557,10 +7581,9 @@ label.cv-consent-box > span {
    CareVoice Phase 4 — Interactive Voice Orb, View Transitions & Clinical Motion
    ============================================================================ */
 
-/* Smooth GPU-accelerated view entrance when switching workspace pages */
+/* Smooth view entrance when switching workspace pages (must end at transform: none) */
 .cv-view-enter {
-  animation: cv-view-slide-in 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
+  animation: cv-view-slide-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 @keyframes cv-view-slide-in {
@@ -7570,7 +7593,7 @@ label.cv-consent-box > span {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -7586,7 +7609,7 @@ label.cv-consent-box > span {
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
@@ -8476,8 +8499,7 @@ html[data-theme="dark"] {
 
 /* 4. Phase 3 Motion Choreography & Micro-Interactions */
 .cv-view-enter {
-  animation: cv-fade-slide-up 0.26s var(--cv-ease-out-expo) both;
-  will-change: opacity, transform;
+  animation: cv-fade-slide-up 0.26s var(--cv-ease-out-expo) backwards;
 }
 
 @keyframes cv-fade-slide-up {
@@ -8487,12 +8509,12 @@ html[data-theme="dark"] {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 .cv-stagger-item {
-  animation: cv-fade-slide-up 0.32s var(--cv-ease-out-expo) both;
+  animation: cv-fade-slide-up 0.32s var(--cv-ease-out-expo) backwards;
   animation-delay: calc(var(--stagger-index, 0) * 35ms);
 }
 
@@ -8505,7 +8527,7 @@ html[data-theme="dark"] {
 
 .cv-reveal.is-visible {
   opacity: 1;
-  transform: translateY(0);
+  transform: none;
 }
 
 /* Subtle ambient emerald mesh glow behind hero */
@@ -8678,6 +8700,10 @@ button.primary:disabled {
   .cv-stagger-item,
   .cv-msg-enter,
   .cv-reveal,
+  .cv-modal-backdrop,
+  .cv-dialog-backdrop,
+  .cv-modal,
+  .cv-dialog,
   .cv-hero::before,
   .voice-orb-stage .voice-orb-ring,
   .voice-orb-stage .voice-orb,

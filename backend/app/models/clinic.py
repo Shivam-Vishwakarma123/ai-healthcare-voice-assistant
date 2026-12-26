@@ -26,7 +26,20 @@ DEFAULT_ALLOWED_ACTIONS: list[str] = [
     "slot_discovery",
     "appointment_booking",
     "reminder_dispatch",
+    "refill_request_routing",
+    "followup_check",
 ]
+
+DEFAULT_ENABLED_WORKFLOWS: list[str] = [
+    "symptom_intake_and_guidance",
+    "appointment_scheduling_assist",
+    "clinic_faq_and_policy",
+    "medication_refill_request",
+    "post_visit_followup",
+    "human_escalation",
+]
+
+SAAS_PLAN_TIERS: tuple[str, ...] = ("pilot_free", "clinic_starter", "clinic_growth", "enterprise_custom")
 
 DEFAULT_ONBOARDING_CHECKLIST: dict[str, bool] = {
     "workflow_map": False,
@@ -67,6 +80,14 @@ class ClinicPilotConfig(Base):
         nullable=False,
         default="CareVoice is for health education, intake, and clinic navigation only — not a medical diagnosis or emergency service. Call 112 or 108 in an emergency.",
     )
+    agent_greeting_en: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    agent_greeting_hi: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    default_language: Mapped[str] = mapped_column(String(8), nullable=False, default="en")
+    enabled_workflows_json: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=lambda: list(DEFAULT_ENABLED_WORKFLOWS)
+    )
+    saas_plan_tier: Mapped[str] = mapped_column(String(24), nullable=False, default="pilot_free")
+    monthly_ai_session_quota: Mapped[int] = mapped_column(Integer, nullable=False, default=500)
     baseline_daily_calls: Mapped[int | None] = mapped_column(Integer, nullable=True)
     baseline_avg_wait_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     baseline_missed_bookings_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -166,3 +187,35 @@ class ConsentLedgerEntry(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AISessionEvent(Base):
+    """Privacy-safe operational telemetry for AI voice/chat sessions.
+
+    DPDP invariant: stores NO raw message text, NO user ID, NO name, phone, or email.
+    """
+
+    __tablename__ = "ai_session_events"
+    __table_args__ = (
+        Index("ix_ai_session_events_hospital_created", "hospital_id", "created_at"),
+        Index("ix_ai_session_events_intent_mode", "intent", "engine_mode"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    hospital_id: Mapped[int | None] = mapped_column(
+        ForeignKey("hospitals.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    user_role: Mapped[str] = mapped_column(String(24), nullable=False, default="patient")
+    intent: Mapped[str] = mapped_column(String(48), nullable=False, default="symptom_intake_and_guidance")
+    engine_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="live_llm")
+    urgency: Mapped[str] = mapped_column(String(32), nullable=False, default="routine")
+    language: Mapped[str] = mapped_column(String(8), nullable=False, default="en")
+    total_latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    triage_latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    llm_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    citations_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    escalated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_simulation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )

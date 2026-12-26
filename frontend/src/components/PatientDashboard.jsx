@@ -4,6 +4,7 @@ import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { formatAppointmentDatePart, formatAppointmentDateTime } from "../services/appointments";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
+import ModalPortal from "./ModalPortal";
 import { RefreshIcon } from "./NavIcons";
 import "../patientDashboard.css";
 
@@ -146,6 +147,43 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
   const [showLogModal, setShowLogModal] = useState(false);
   const [loggingBusy, setLoggingBusy] = useState(false);
   const [modalFeedback, setModalFeedback] = useState({ text: "", type: "" });
+  const logModalRef = useRef(null);
+  const logModalBodyRef = useRef(null);
+  useEffect(() => {
+    if (!showLogModal) return undefined;
+    const previouslyFocused = document.activeElement;
+    if (logModalBodyRef.current) logModalBodyRef.current.scrollTop = 0;
+    logModalRef.current
+      ?.querySelector("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)")
+      ?.focus?.({ preventScroll: true });
+    function onKeyDown(event) {
+      if (event.key === "Escape" && !loggingBusy) {
+        setShowLogModal(false);
+        return;
+      }
+      if (event.key === "Tab" && logModalRef.current) {
+        const focusable = [
+          ...logModalRef.current.querySelectorAll(
+            "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex='-1'])"
+          ),
+        ];
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus?.({ preventScroll: true });
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus?.({ preventScroll: true });
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previouslyFocused?.focus?.({ preventScroll: true });
+    };
+  }, [showLogModal, loggingBusy]);
   const [vitalForm, setVitalForm] = useState({
     bp_systolic: "",
     bp_diastolic: "",
@@ -229,15 +267,6 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
 
   const autoRefreshFn = useCallback(() => loadDashboardData(true), [token]);
   const { lastUpdated } = useAutoRefresh(autoRefreshFn, 30000, Boolean(token));
-
-  useEffect(() => {
-    if (!showLogModal) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === "Escape" && !loggingBusy) setShowLogModal(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showLogModal, loggingBusy]);
 
   // Set default active lab analyte once lab trends are loaded.
   useEffect(() => {
@@ -1816,14 +1845,16 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
          7. Log Vitals Observation Modal Dialog
          ---------------------------------------------------------------------- */}
       {showLogModal && (
+        <ModalPortal>
         <div
           className="cv-modal-backdrop"
           role="presentation"
-          onClick={(e) => {
+          onMouseDown={(e) => {
             if (e.target === e.currentTarget && !loggingBusy) setShowLogModal(false);
           }}
         >
           <div
+            ref={logModalRef}
             className="cv-modal-dialog"
             role="dialog"
             aria-modal="true"
@@ -1844,7 +1875,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               </button>
             </div>
 
-            <div className="cv-modal-dialog-body">
+            <div ref={logModalBodyRef} className="cv-modal-dialog-body">
               <p style={{ margin: "0", fontSize: "12px", color: "var(--cv-text-muted)" }}>
                 {isHindi
                   ? "अपने होम मॉनिटर या क्लिनिकल चेकअप से प्राप्त वाइटल रीडिंग्स दर्ज करें।"
@@ -2010,6 +2041,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
       </>
       )}

@@ -33,13 +33,15 @@ def _setup_test_db():
     return engine, session_factory, TestClient(app)
 
 
-def test_ai_settings_bidirectional_sync():
+def test_ai_settings_bidirectional_sync(monkeypatch):
     """Verify AI_* and LLM_*/EMBEDDING_* environment variables synchronize accurately."""
-    s1 = Settings(ai_provider="ollama", ai_model="llama3.2:1b-instruct-q4_K_M")
+    for key in ("AI_PROVIDER", "AI_MODEL", "LLM_PROVIDER", "LLM_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    s1 = Settings(_env_file=None, ai_provider="ollama", ai_model="qwen2.5:1.5b")
     assert s1.llm_provider == "ollama"
-    assert s1.llm_model == "llama3.2:1b-instruct-q4_K_M"
+    assert s1.llm_model == "qwen2.5:1.5b"
 
-    s2 = Settings(llm_provider="openai_compatible", llm_model="gpt-6-astra")
+    s2 = Settings(_env_file=None, llm_provider="openai_compatible", llm_model="gpt-6-astra")
     assert s2.ai_provider == "openai_compatible"
     assert s2.ai_model == "gpt-6-astra"
 

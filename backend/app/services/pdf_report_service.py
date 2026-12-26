@@ -18,6 +18,15 @@ from reportlab.platypus import (
 )
 
 
+_PDF_AUTHOR = "CareVoice Health"
+_PDF_CREATOR = "CareVoice Health"
+
+
+def _pdf_meta_text(value: str | None, fallback: str) -> str:
+    clean = " ".join(str(value or "").replace("\x00", " ").split()).strip()
+    return (clean or fallback)[:180]
+
+
 # Formats datetime objects into human-readable UTC timestamp strings.
 def _format_datetime(dt: datetime | None) -> str:
     if not dt:
@@ -46,6 +55,7 @@ def generate_medical_report_pdf(
     reviewed_at: datetime | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
+    short_report_id = _pdf_meta_text((report_id or "")[:8], "report")
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
@@ -53,6 +63,10 @@ def generate_medical_report_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=_pdf_meta_text(f"CareVoice Clinical Assessment Report - {short_report_id}", "CareVoice Clinical Assessment Report"),
+        author=_PDF_AUTHOR,
+        subject="Clinical Assessment Report",
+        creator=_PDF_CREATOR,
     )
 
     styles = getSampleStyleSheet()
@@ -253,6 +267,7 @@ def generate_prescription_pdf(
     finalized_at: datetime | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
+    rx_ref = _pdf_meta_text(prescription_number, "RX")
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
@@ -260,6 +275,10 @@ def generate_prescription_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=_pdf_meta_text(f"CareVoice Prescription - {rx_ref}", "CareVoice Prescription"),
+        author=_PDF_AUTHOR,
+        subject="Digital Prescription",
+        creator=_PDF_CREATOR,
     )
 
     styles = getSampleStyleSheet()
@@ -513,6 +532,10 @@ def generate_clinical_note_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=f"CareVoice Clinical Note - NOTE-{note_id:06d}",
+        author=_PDF_AUTHOR,
+        subject="Clinical Consultation Note",
+        creator=_PDF_CREATOR,
     )
     styles = getSampleStyleSheet()
 
@@ -724,8 +747,14 @@ def generate_patient_health_summary_pdf(
     recent_notes: list[dict[str, Any]],
     upcoming_appointments: list[dict[str, Any]],
     generated_at: datetime | None = None,
+    patient_id: int | str | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
+    passport_title = (
+        _pdf_meta_text(f"CareVoice Health Passport - Patient {patient_id}", "CareVoice Health Passport")
+        if patient_id is not None
+        else "CareVoice Health Passport"
+    )
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
@@ -733,6 +762,10 @@ def generate_patient_health_summary_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=passport_title,
+        author=_PDF_AUTHOR,
+        subject="Health Passport",
+        creator=_PDF_CREATOR,
     )
     styles = getSampleStyleSheet()
 
@@ -946,6 +979,10 @@ def generate_appointment_confirmation_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=f"CareVoice Appointment Confirmation - #{appointment_id:06d}",
+        author=_PDF_AUTHOR,
+        subject="Appointment Confirmation Slip",
+        creator=_PDF_CREATOR,
     )
     styles = getSampleStyleSheet()
 
@@ -1059,6 +1096,7 @@ def generate_invoice_pdf(
     doctor_name: str | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
+    inv_ref = _pdf_meta_text(invoice_number, "invoice")
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
@@ -1066,6 +1104,10 @@ def generate_invoice_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=_pdf_meta_text(f"CareVoice Invoice - {inv_ref}", "CareVoice Invoice"),
+        author=_PDF_AUTHOR,
+        subject="Billing Invoice",
+        creator=_PDF_CREATOR,
     )
     styles = getSampleStyleSheet()
 
@@ -1204,6 +1246,7 @@ def generate_payment_receipt_pdf(
     doctor_name: str | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
+    receipt_ref = _pdf_meta_text(receipt_number or invoice_number, "receipt")
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
@@ -1211,6 +1254,10 @@ def generate_payment_receipt_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=_pdf_meta_text(f"CareVoice Payment Receipt - {receipt_ref}", "CareVoice Payment Receipt"),
+        author=_PDF_AUTHOR,
+        subject="Payment Receipt",
+        creator=_PDF_CREATOR,
     )
     styles = getSampleStyleSheet()
 
@@ -1340,8 +1387,14 @@ def generate_diagnostic_report_summary_pdf(
     hospital_name: str | None = None,
     verified_by: str | None = None,
     summary_notes: str | None = None,
+    document_id: int | str | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
+    diag_title = (
+        _pdf_meta_text(f"CareVoice Diagnostic Summary - DOC-{document_id}", "CareVoice Diagnostic Summary")
+        if document_id is not None
+        else "CareVoice Diagnostic Summary"
+    )
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
@@ -1349,6 +1402,10 @@ def generate_diagnostic_report_summary_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=diag_title,
+        author=_PDF_AUTHOR,
+        subject="Diagnostic Report Summary",
+        creator=_PDF_CREATOR,
     )
     styles = getSampleStyleSheet()
 
@@ -1451,8 +1508,14 @@ def generate_followup_plan_pdf(
     follow_up_instructions: str,
     care_plan: str | None,
     warning_signs: list[str] | None = None,
+    note_id: int | str | None = None,
 ) -> bytes:
     buffer = io.BytesIO()
+    if note_id is not None:
+        note_ref = f"NOTE-{int(note_id):06d}" if str(note_id).isdigit() else _pdf_meta_text(str(note_id), "plan")
+        followup_title = _pdf_meta_text(f"CareVoice Follow-Up Care Plan - {note_ref}", "CareVoice Follow-Up Care Plan")
+    else:
+        followup_title = "CareVoice Follow-Up Care Plan"
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
@@ -1460,6 +1523,10 @@ def generate_followup_plan_pdf(
         leftMargin=40,
         topMargin=40,
         bottomMargin=40,
+        title=followup_title,
+        author=_PDF_AUTHOR,
+        subject="Follow-Up Care Plan",
+        creator=_PDF_CREATOR,
     )
     styles = getSampleStyleSheet()
 

@@ -150,6 +150,20 @@ NOTIFICATION_EVENT_CATALOG: dict[str, dict[str, str]] = {
         "message": "Your request was reviewed and closed by the clinic desk.",
         "message_hi": "क्लिनिक डेस्क द्वारा आपके अनुरोध की समीक्षा करके इसे बंद कर दिया गया है।",
     },
+    "escalation.refill_requested": {
+        "category": "escalation",
+        "title": "Refill request received",
+        "title_hi": "दवा रिफिल अनुरोध प्राप्त",
+        "message": "A patient submitted a prescription refill review request for the clinic team.",
+        "message_hi": "एक रोगी ने क्लिनिक टीम की समीक्षा के लिए दवा रिफिल अनुरोध भेजा है।",
+    },
+    "followup.reminder": {
+        "category": "appointments",
+        "title": "Clinic follow-up reminder",
+        "title_hi": "क्लिनिक फ़ॉलो-अप अनुस्मारक",
+        "message": "Your clinic team sent a follow-up reminder. Open your portal to review or book a visit.",
+        "message_hi": "आपकी क्लिनिक टीम ने फ़ॉलो-अप अनुस्मारक भेजा है। विवरण देखने या विज़िट बुक करने के लिए पोर्टल खोलें।",
+    },
 }
 
 

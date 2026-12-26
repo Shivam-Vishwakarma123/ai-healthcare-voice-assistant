@@ -762,7 +762,7 @@ export default function App() {
                 {safePage === "Appointments" && isPageAllowedForRole(user?.role, "Appointments") && <AppointmentsPage token={token} language={language} user={user} patient={patients[0]} recentAppointment={recentAppointment} onNavigate={(nextPage, request) => { if (nextPage === "Billing") setBillingRequest(request || null); handleNavClick(nextPage); }} />}
                 {safePage === "Health records" && isPatient && <PatientHealthRecords token={token} user={user} language={language} onNavigate={handleNavClick} />}
                 {safePage === "Symptom check" && isPatient && <TriagePage language={language} onNavigate={handleNavClick} onAskAssistant={handleTriageAskAssistant} onExploreSpecialty={handleTriageExploreSpecialty} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} />}
-                {safePage === "Assistant" && isPatient && <><ScreenTitle title={isHindi ? "CareVoice सहायक" : "CareVoice assistant"} description={isHindi ? "सामान्य स्वास्थ्य जानकारी के लिए लिखें या बोलें।" : "Type or speak for general health information. This is not a diagnosis or a substitute for care."} /><VoiceAssistant token={token} language={language} onNavigate={handleNavClick} initialPrompt={assistantPromptPrefill} onInitialPromptConsumed={() => setAssistantPromptPrefill("")} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} /></>}
+                {safePage === "Assistant" && isPatient && <><ScreenTitle title={isHindi ? "CareVoice सहायक" : "CareVoice assistant"} description={isHindi ? "सामान्य स्वास्थ्य जानकारी, लाइव डॉक्टर स्लॉट, क्लिनिक FAQ व स्टाफ हैंडऑफ़ के लिए लिखें या बोलें।" : "Type or speak for multi-turn intake, live IST slots, clinic FAQs, refill-request routing, or warm staff handoff."} /><VoiceAssistant token={token} user={user} language={language} onNavigate={handleNavClick} initialPrompt={assistantPromptPrefill} onInitialPromptConsumed={() => setAssistantPromptPrefill("")} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} /></>}
                 {safePage === "Profile" && isPatient && <ProfilePage profile={profile} setProfile={setProfile} patient={patients[0]} busy={busy} onSave={saveProfile} onDelete={deleteProfile} token={token} user={user} onUserUpdated={updateCurrentUser} language={language} />}
                 {safePage === "Privacy" && isPatient && <DPDPPrivacyCenter token={token} user={user} language={language} onNavigate={handleNavClick} />}
                 {safePage === "Notifications" && isPageAllowedForRole(user?.role, "Notifications") && <NotificationsPage token={token} user={user} onUserUpdated={updateCurrentUser} language={language} onUnreadChange={setUnreadNotifications} />}
@@ -931,9 +931,38 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
             </div>
             <div className="cv-pilot-phases-grid">
               <article><span>Phase 0</span><h3>{hi ? "तैयारी" : "Readiness"}</h3><p>{hi ? "सिंथेटिक डेटा, RBAC जाँच, OPD समय व सहमति नोटिस समीक्षा।" : "Synthetic data checks, RBAC isolation, OPD cleanup, and consent notice review."}</p></article>
-              <article><span>Phase 1</span><h3>{hi ? "सीमित पायलट" : "Narrow Pilot"}</h3><p>{hi ? "शैडो-मोड समीक्षा व एक स्पष्ट वर्कफ़्लो — मानव रिसेप्शन डेस्क नियंत्रण में।" : "Shadow-mode approval and one narrow workflow with human reception always in control."}</p></article>
-              <article><span>Phase 2</span><h3>{hi ? "विस्तार" : "Expand"}</h3><p>{hi ? "बेसलाइन बनाम लाइव एस्केलेशन, बुकिंग व बिलिंग मेट्रिक्स की तुलना।" : "Measure baseline vs. live bookings, escalations (excluding abandoned drop-offs), and billing."}</p></article>
+              <article><span>Phase 1</span><h3>{hi ? "सीमित पायलट" : "Narrow Pilot"}</h3><p>{hi ? "शैडो-मोड समीक्षा, लाइव स्लॉट/FAQ व रिफिल अनुरोध रूटिंग — मानव स्टाफ नियंत्रण में।" : "Shadow-mode review, live slots/FAQs, and refill-request routing with human staff in control."}</p></article>
+              <article><span>Phase 2</span><h3>{hi ? "विस्तार" : "Expand"}</h3><p>{hi ? "वॉइस सिम्युलेटर, गैर-PHI लेटेंसी टेलीमेट्री व एस्केलेशन दर (अधूरे ड्रॉप-ऑफ़ अलग रखकर) मापें।" : "Run the voice simulator and measure non-PHI latency, bookings, and escalations (abandoned excluded)."}</p></article>
               <article><span>Phase 3</span><h3>{hi ? "स्केल" : "Scale"}</h3><p>{hi ? "कानूनी DPDP समीक्षा, क्लिनिकल सत्यापन व समर्पित SIP टेलीफोनी के बाद विस्तार।" : "Scale only after legal DPDP review, clinical validation, and dedicated SIP trunking."}</p></article>
+            </div>
+            <div className="cv-public-feature-grid" style={{ marginTop: "18px" }}>
+              <article>
+                <span className="cv-icon-tile">◎</span>
+                <h3>{hi ? "प्रशासनिक वॉइस AI वर्कफ़्लो" : "Administrative Voice AI Workflows"}</h3>
+                <p>
+                  {hi
+                    ? "बहु-चरणीय लक्षण इनटेक, लाइव 30-मिनट IST डॉक्टर स्लॉट बुकिंग, क्लिनिक FAQ और संरचित रिफिल-समीक्षा हैंडऑफ़ — आपातकालीन 112/108 गेट के साथ।"
+                    : "Multi-turn intake, live 30-min IST slot booking, bilingual clinic FAQs, and structured refill-request routing behind a deterministic 112/108 emergency gate."}
+                </p>
+              </article>
+              <article>
+                <span className="cv-icon-tile">▤</span>
+                <h3>{hi ? "पर-क्लिनिक SaaS वॉइस स्टूडियो" : "Per-Clinic SaaS Voice Studio"}</h3>
+                <p>
+                  {hi
+                    ? "प्रत्येक अस्पताल अपना अभिवादन, सक्रिय वर्कफ़्लो, मासिक सत्र कोटा और 8-परिदृश्य वॉइस सिम्युलेटर सुरक्षित RBAC सीमा में प्रबंधित करता है।"
+                    : "Each hospital configures bilingual greetings, enabled workflows, zero-PHI usage quotas, and runs an 8-scenario safety & workflow simulator inside strict RBAC."}
+                </p>
+              </article>
+              <article>
+                <span className="cv-icon-tile">✚</span>
+                <h3>{hi ? "पंजीकृत चिकित्सक प्राथमिकता" : "Licensed Clinician Primacy"}</h3>
+                <p>
+                  {hi
+                    ? "CareVoice कभी निदान नहीं करता या दवा नहीं लिखता। AI SOAP व Rx ड्राफ़्ट डॉक्टर के E-Sign तक रोगियों से छिपे रहते हैं।"
+                    : "CareVoice never diagnoses or prescribes. AI-drafted SOAP notes and prescriptions stay hidden from patients until reviewed and E-signed by the attending doctor."}
+                </p>
+              </article>
             </div>
             <div className="cv-pilot-actions">
               <button type="button" className="cv-button cv-button-primary" onClick={() => setMode("login")}>

@@ -438,7 +438,7 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                 {result.recommended_doctors.map((doc) => (
                   <div key={doc.doctor_id} className="cv-doctor-card">
                     <div className="cv-doctor-card-header">
-                      <h4 className="cv-doctor-card-name">Dr. {doc.doctor_name}</h4>
+                      <h4 className="cv-doctor-card-name">{/^dr\.?\s/i.test(String(doc.doctor_name || "").trim()) ? doc.doctor_name : `Dr. ${doc.doctor_name}`}</h4>
                       <div className="cv-doctor-card-specialty">{doc.specialty}</div>
                       {doc.hospital_name && (
                         <div className="cv-doctor-card-hospital">🏥 {doc.hospital_name}</div>

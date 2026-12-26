@@ -24,6 +24,17 @@ const ALLOWED_ACTION_OPTIONS = [
   { key: "reminder_dispatch", en: "Reminder dispatch", hi: "रिमाइंडर भेजना" },
   { key: "callback_intake", en: "Callback request intake", hi: "कॉलबैक अनुरोध दर्ज" },
   { key: "triage_routing", en: "Deterministic triage routing", hi: "नियम-आधारित ट्राइएज" },
+  { key: "refill_request_routing", en: "Refill-request routing", hi: "रिफिल अनुरोध रूटिंग" },
+  { key: "followup_check", en: "Post-visit follow-up check", hi: "फ़ॉलो-अप जाँच" },
+];
+
+const WORKFLOW_MODULE_OPTIONS = [
+  { key: "symptom_intake_and_guidance", en: "Symptom intake & RAG", hi: "लक्षण जानकारी व RAG" },
+  { key: "appointment_scheduling_assist", en: "Live doctor & slot booking", hi: "लाइव डॉक्टर व स्लॉट" },
+  { key: "clinic_faq_and_policy", en: "Clinic FAQs & policies", hi: "क्लिनिक FAQ व नीतियाँ" },
+  { key: "medication_refill_request", en: "Refill-request handoff", hi: "दवा रिफिल हैंडऑफ़" },
+  { key: "post_visit_followup", en: "Post-visit follow-up", hi: "फ़ॉलो-अप जाँच" },
+  { key: "human_escalation", en: "Warm staff escalation", hi: "स्टाफ एस्केलेशन" },
 ];
 
 const CHECKLIST_ITEMS = [
@@ -223,6 +234,25 @@ export function EscalationQueuePanel({ token, user, language = "en" }) {
                     {hi ? "खारिज करें" : "Dismiss"}
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="cv-button cv-button-quiet"
+                  disabled={busyId !== null}
+                  onClick={async () => {
+                    setBusyId(`${item.id}-remind`);
+                    try {
+                      await apiRequest(`/escalations/${item.id}/send-followup-reminder`, token, { method: "POST" });
+                      toast(hi ? "गैर-PHI फ़ॉलो-अप अनुस्मारक भेजा गया।" : "Non-PHI follow-up reminder sent to patient.", "success", { language });
+                    } catch (err) {
+                      toast(err?.message || (hi ? "अनुस्मारक भेजा नहीं जा सका।" : "Could not send reminder."), "error", { language });
+                    } finally {
+                      setBusyId(null);
+                    }
+                  }}
+                >
+                  {busyId === `${item.id}-remind` && <InlineSpinner />}
+                  🔔 {hi ? "फ़ॉलो-अप रिमाइंडर" : "Send follow-up reminder"}
+                </button>
               </div>
             </article>
           ))}
@@ -239,9 +269,12 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
   const [selectedHospitalId, setSelectedHospitalId] = useState(
     user?.hospital_id ? String(user.hospital_id) : (hospitals[0]?.id ? String(hospitals[0].id) : "")
   );
-  const [activeTab, setActiveTab] = useState("config"); // config | faqs | metrics | readiness
+  const [activeTab, setActiveTab] = useState("config"); // config | faqs | metrics | simulator | readiness
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [simBusy, setSimBusy] = useState(false);
+  const [simResult, setSimResult] = useState(null);
+  const [simLang, setSimLang] = useState(language === "hi" ? "hi" : "en");
   const [config, setConfig] = useState(null);
   const [faqs, setFaqs] = useState([]);
   const [faqDraft, setFaqDraft] = useState(EMPTY_FAQ);
@@ -297,6 +330,12 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
         refund_policy_text: config.refund_policy_text || "",
         opd_hours_summary: config.opd_hours_summary || "",
         emergency_disclaimer_text: config.emergency_disclaimer_text || "",
+        agent_greeting_en: config.agent_greeting_en || "",
+        agent_greeting_hi: config.agent_greeting_hi || "",
+        default_language: config.default_language || "en",
+        enabled_workflows_json: config.enabled_workflows_json || WORKFLOW_MODULE_OPTIONS.map((w) => w.key),
+        saas_plan_tier: config.saas_plan_tier || "pilot_free",
+        monthly_ai_session_quota: Number(config.monthly_ai_session_quota || 500),
         baseline_daily_calls: config.baseline_daily_calls === "" || config.baseline_daily_calls == null ? null : Number(config.baseline_daily_calls),
         baseline_avg_wait_minutes: config.baseline_avg_wait_minutes === "" || config.baseline_avg_wait_minutes == null ? null : Number(config.baseline_avg_wait_minutes),
         baseline_missed_bookings_per_day: config.baseline_missed_bookings_per_day === "" || config.baseline_missed_bookings_per_day == null ? null : Number(config.baseline_missed_bookings_per_day),
@@ -368,6 +407,41 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
     });
   }
 
+  function toggleWorkflowModule(key) {
+    setConfig((prev) => {
+      const current = new Set(prev.enabled_workflows_json || WORKFLOW_MODULE_OPTIONS.map((w) => w.key));
+      if (current.has(key) && current.size > 1) current.delete(key);
+      else current.add(key);
+      return { ...prev, enabled_workflows_json: [...current] };
+    });
+  }
+
+  async function runSimulator() {
+    setSimBusy(true);
+    try {
+      const res = await apiRequest("/admin/voice-simulator/run", token, {
+        method: "POST",
+        body: JSON.stringify({
+          hospital_id: isPlatformAdmin && selectedHospitalId ? Number(selectedHospitalId) : undefined,
+          language: simLang,
+        }),
+      });
+      setSimResult(res);
+      toast(
+        hi
+          ? `सिमुलेशन पूर्ण: ${res.passed}/${res.total} परिदृश्य सफल।`
+          : `Simulation complete: ${res.passed}/${res.total} scenarios passed.`,
+        res.failed === 0 ? "success" : "warning",
+        { language },
+      );
+      loadTabData();
+    } catch (err) {
+      toast(err?.message || (hi ? "सिमुलेशन विफल रहा।" : "Could not run voice simulator."), "error", { language });
+    } finally {
+      setSimBusy(false);
+    }
+  }
+
   function toggleChecklist(key) {
     setConfig((prev) => ({
       ...prev,
@@ -403,9 +477,10 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
 
       <div className="cv-filter-bar" role="tablist" style={{ marginBottom: "16px" }}>
         {[
-          { id: "config", en: "Workflow & Checklist", hi: "वर्कफ़्लो व चेकलिस्ट" },
+          { id: "config", en: "Voice Studio & Checklist", hi: "वॉइस स्टूडियो व चेकलिस्ट" },
           { id: "faqs", en: `Clinic FAQs (${faqs.length})`, hi: `क्लिनिक FAQ (${faqs.length})` },
-          { id: "metrics", en: "Pilot Metrics", hi: "पायलट मेट्रिक्स" },
+          { id: "metrics", en: "SaaS & AI Metrics", hi: "SaaS व AI मेट्रिक्स" },
+          { id: "simulator", en: "Voice Simulator", hi: "वॉइस सिम्युलेटर" },
           { id: "readiness", en: "Go-Live Readiness", hi: "गो-लाइव तैयारी" },
         ].map((tab) => (
           <button
@@ -464,6 +539,64 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
             {hi ? "एस्केलेशन नियम" : "Escalation rules"}
             <textarea rows={2} value={config.escalation_rules_text || ""} onChange={(e) => setConfig({ ...config, escalation_rules_text: e.target.value })} />
           </label>
+
+          <div className="cv-voice-studio-box">
+            <h3 style={{ margin: "0 0 8px", fontSize: "0.98rem" }}>
+              🎙️ {hi ? "पर-क्लिनिक SaaS वॉइस एजेंट स्टूडियो" : "Per-Clinic SaaS Voice Agent Studio"}
+            </h3>
+            <p className="cv-subtle" style={{ marginTop: 0 }}>
+              {hi
+                ? "यह सेटिंग केवल इस अस्पताल के वॉइस सहायक को नियंत्रित करती है। रोगी बिलिंग Razorpay टेस्ट मोड में अलग रहती है।"
+                : "Scoped strictly to this hospital's voice agent. Patient appointment billing remains isolated in Razorpay Test Mode."}
+            </p>
+            <div className="cv-form-row">
+              <label>
+                {hi ? "अभिवादन संदेश (EN)" : "Agent greeting (EN)"}
+                <textarea rows={2} value={config.agent_greeting_en || ""} onChange={(e) => setConfig({ ...config, agent_greeting_en: e.target.value })} placeholder="Welcome to our clinic via CareVoice…" />
+              </label>
+              <label>
+                {hi ? "अभिवादन संदेश (HI)" : "Agent greeting (HI)"}
+                <textarea rows={2} value={config.agent_greeting_hi || ""} onChange={(e) => setConfig({ ...config, agent_greeting_hi: e.target.value })} placeholder="CareVoice के माध्यम से आपका स्वागत है…" />
+              </label>
+            </div>
+            <div className="cv-form-row">
+              <label>
+                {hi ? "डिफ़ॉल्ट भाषा" : "Default language"}
+                <select value={config.default_language || "en"} onChange={(e) => setConfig({ ...config, default_language: e.target.value })}>
+                  <option value="en">English (en)</option>
+                  <option value="hi">हिन्दी / Hinglish (hi)</option>
+                </select>
+              </label>
+              <label>
+                {hi ? "SaaS प्लान टियर (पायलट)" : "SaaS plan tier (clinic)"}
+                <select value={config.saas_plan_tier || "pilot_free"} onChange={(e) => setConfig({ ...config, saas_plan_tier: e.target.value })}>
+                  <option value="pilot_free">Pilot Free (Synthetic)</option>
+                  <option value="clinic_starter">Clinic Starter</option>
+                  <option value="clinic_growth">Clinic Growth</option>
+                  <option value="enterprise_custom">Enterprise Custom</option>
+                </select>
+              </label>
+              <label>
+                {hi ? "मासिक AI सत्र कोटा" : "Monthly AI session quota"}
+                <input type="number" min="50" max="500000" value={config.monthly_ai_session_quota ?? 500} onChange={(e) => setConfig({ ...config, monthly_ai_session_quota: e.target.value })} />
+              </label>
+            </div>
+            <div style={{ marginTop: "8px" }}>
+              <strong style={{ fontSize: "0.88rem" }}>{hi ? "सक्रिय वॉइस वर्कफ़्लो मॉड्यूल" : "Enabled voice workflow modules"}</strong>
+              <div className="cv-check-grid">
+                {WORKFLOW_MODULE_OPTIONS.map((wf) => (
+                  <label key={wf.key} className="cv-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={(config.enabled_workflows_json || WORKFLOW_MODULE_OPTIONS.map((w) => w.key)).includes(wf.key)}
+                      onChange={() => toggleWorkflowModule(wf.key)}
+                    />
+                    <span>{hi ? wf.hi : wf.en}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
 
           <div className="cv-pilot-rules-grid">
             <div>
@@ -630,6 +763,27 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
             <div className="cv-kpi-tile"><small>{hi ? "RAG ज्ञान आधार" : "RAG docs"}</small><strong>{metrics.knowledge_base?.active_documents}</strong><span>{metrics.knowledge_base?.total_chunks} chunks</span></div>
           </div>
           <div className="cv-public-dir-card" style={{ marginTop: "14px" }}>
+            <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem" }}>
+              📊 {hi ? "AI वॉइस सत्र उपयोग, कोटा व विलंबता (गैर-PHI)" : "AI Voice Session Usage, Quota & Measured Latency (Zero-PHI)"}
+            </h3>
+            {metrics.ai_usage ? (
+              <>
+                <div className="cv-progress-track" style={{ marginBottom: "8px" }}>
+                  <div className="cv-progress-fill" style={{ width: `${Math.min(100, metrics.ai_usage.quota_used_percent || 0)}%` }} />
+                </div>
+                <div className="cv-pilot-kpi-grid">
+                  <div className="cv-kpi-tile"><small>{hi ? "मासिक उपयोग" : "Monthly sessions"}</small><strong>{metrics.ai_usage.sessions_this_month}/{metrics.ai_usage.monthly_quota}</strong><span>{metrics.ai_usage.saas_plan_tier} ({metrics.ai_usage.quota_used_percent}%)</span></div>
+                  <div className="cv-kpi-tile"><small>{hi ? "औसत ट्राइएज समय" : "Avg triage latency"}</small><strong>{metrics.ai_usage.avg_triage_latency_ms != null ? `${metrics.ai_usage.avg_triage_latency_ms}ms` : "—"}</strong><span>{hi ? "नियम-आधारित गेट" : "Deterministic gate"}</span></div>
+                  <div className="cv-kpi-tile"><small>{hi ? "औसत कुल विलंबता" : "Avg total latency"}</small><strong>{metrics.ai_usage.avg_total_latency_ms != null ? `${metrics.ai_usage.avg_total_latency_ms}ms` : "—"}</strong><span>LLM: {metrics.ai_usage.avg_llm_latency_ms != null ? `${metrics.ai_usage.avg_llm_latency_ms}ms` : "—"}</span></div>
+                  <div className="cv-kpi-tile"><small>{hi ? "आपातकालीन गेट ट्रिगर" : "Emergency gate triggers"}</small><strong>{metrics.ai_usage.emergency_gate_triggers}</strong><span>{metrics.ai_usage.simulation_runs_this_month} sim runs</span></div>
+                </div>
+                <p className="cv-subtle" style={{ marginTop: "8px" }}>{metrics.ai_usage.telemetry_note}</p>
+              </>
+            ) : (
+              <p className="cv-subtle">{hi ? "अभी कोई AI टेलीमेट्री उपलब्ध नहीं है।" : "No AI telemetry recorded yet."}</p>
+            )}
+          </div>
+          <div className="cv-public-dir-card" style={{ marginTop: "14px" }}>
             <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem" }}>{hi ? "बेसलाइन बनाम लाइव तुलना" : "Baseline vs. Live Snapshot"}</h3>
             <ul className="cv-faq-mini-list">
               <li><strong>{hi ? "बेसलाइन दैनिक कॉल:" : "Baseline daily calls:"}</strong> {metrics.baseline?.daily_calls ?? "—"}</li>
@@ -638,6 +792,49 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
               <li><strong>{hi ? "बेसलाइन दैनिक एस्केलेशन:" : "Baseline daily escalations:"}</strong> {metrics.baseline?.daily_escalations ?? "—"}</li>
             </ul>
           </div>
+        </div>
+      )}
+
+      {!loading && activeTab === "simulator" && (
+        <div>
+          <p className="cv-subtle">
+            {hi
+              ? "लाइव सुरक्षा गेट, लाइव स्लॉट खोज, क्लिनिक FAQ, रिफिल इनकार और एस्केलेशन सारांश पर सुरक्षित सिंथेटिक परिदृश्य चलाएँ। कोई रोगी डेटा नहीं बदला जाता।"
+              : "Run safe synthetic test scenarios against the live backend triage, RAG, slot-lookup, FAQ, refill-refusal, and warm-handoff pipeline. Zero patient rows are modified."}
+          </p>
+          <div className="cv-inline-actions" style={{ marginBottom: "14px" }}>
+            <select className="cv-select" style={{ maxWidth: "160px" }} value={simLang} onChange={(e) => setSimLang(e.target.value)}>
+              <option value="en">English (en)</option>
+              <option value="hi">हिन्दी / Hinglish (hi)</option>
+            </select>
+            <button type="button" className="cv-button cv-button-primary" disabled={simBusy} onClick={runSimulator}>
+              {simBusy && <InlineSpinner />}
+              ▶ {hi ? "सिमुलेशन चलाएँ" : "Run 8 Safety & Workflow Scenarios"}
+            </button>
+          </div>
+          {simResult && (
+            <div>
+              <div className={`cv-alert ${simResult.failed === 0 ? "cv-alert-success" : "cv-alert-warning"}`} style={{ marginBottom: "12px" }}>
+                <strong>{simResult.passed}/{simResult.total} {hi ? "परिदृश्य सफल" : "scenarios passed"}</strong> · {simResult.synthetic_only_notice}
+              </div>
+              <div className="cv-simulator-grid">
+                {simResult.results.map((r) => (
+                  <article key={r.id} className={`cv-sim-card ${r.passed ? "pass" : "fail"}`}>
+                    <div className="cv-public-dir-head">
+                      <strong>{r.passed ? "✓" : "✕"} {r.title}</strong>
+                      <span className={`cv-badge ${r.passed ? "cv-badge-routine" : "cv-badge-urgent"}`}>{r.latency_ms}ms</span>
+                    </div>
+                    <div className="cv-subtle" style={{ marginTop: "4px" }}>
+                      Intent: <code>{r.actual_intent}</code> · Mode: <code>{r.engine_mode}</code> · Urgency: {r.urgency}
+                    </div>
+                    <div className="cv-subtle" style={{ marginTop: "2px" }}>
+                      Citations: {r.citations_count} · Doctors: {r.doctors_found} · Open slots: {r.open_slots_found} · FAQs: {r.faqs_found}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

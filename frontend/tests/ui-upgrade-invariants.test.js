@@ -54,7 +54,7 @@ test("healthcare.css enforces responsive toast positioning, modal viewport bound
   assert.ok(css.includes("z-index: 1200;"), "Toast region must sit at z-index 1200");
   assert.ok(css.includes("width: min(380px, calc(100vw - 2rem));"), "Desktop toast width must fit viewport");
   assert.ok(css.includes("@media (max-width: 639px)"), "Mobile toast breakpoint must be defined");
-  assert.ok(css.includes("max-height: calc(100dvh - 2rem);"), "Modals must constrain height to viewport");
+  assert.ok(css.includes("max-height: min(88dvh, 760px);") || css.includes("max-height: calc(100dvh - 2rem);"), "Modals must constrain height to viewport");
   assert.ok(css.includes("color: var(--cv-danger-fg);"), "Emergency pill must use danger foreground token for contrast");
   assert.ok(css.includes("cv-top-progress-bar"), "Top progress bar styles must be present");
   assert.ok(css.includes("cv-skeleton-shimmer"), "Skeleton shimmer animation must be present");

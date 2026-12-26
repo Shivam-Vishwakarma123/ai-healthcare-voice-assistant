@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import io
+import re
 from datetime import datetime, timezone
+from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -23,6 +25,25 @@ from app.models.conversation import AssistantConversation, AssistantMessage
 from app.models.patient import Patient
 from app.models.providers import Appointment, Doctor, Hospital
 from app.models.user import User
+
+
+def _assert_pdf_metadata(pdf_bytes: bytes, expected_title: str, expected_subject: str) -> None:
+    """Assert valid PDF header, no ReportLab '(anonymous)' defaults, and CareVoice /Info fields."""
+    assert pdf_bytes.startswith(b"%PDF-")
+    assert b"(anonymous)" not in pdf_bytes
+    assert b"anonymous" not in pdf_bytes.lower() or b"/Author (CareVoice Health)" in pdf_bytes
+    decoded = pdf_bytes.decode("latin-1", errors="ignore")
+    info_fields = {}
+    for key in ("Title", "Author", "Subject", "Creator"):
+        match = re.search(rf"/{key}\s*\(((?:\\.|[^\\)])*)\)", decoded)
+        assert match is not None, f"Missing PDF /{key} metadata"
+        val = match.group(1).replace(r"\(", "(").replace(r"\)", ")").replace(r"\\", "\\")
+        assert "anonymous" not in val.lower(), f"PDF /{key} leaked anonymous: {val!r}"
+        info_fields[key] = val
+    assert info_fields["Title"] == expected_title
+    assert info_fields["Author"] == "CareVoice Health"
+    assert info_fields["Subject"] == expected_subject
+    assert info_fields["Creator"] == "CareVoice Health"
 
 
 def _setup_test_db():
@@ -317,6 +338,7 @@ def test_prescription_allergy_checks_and_pdf_download():
         assert pdf_resp.status_code == 200
         assert pdf_resp.headers["content-type"] == "application/pdf"
         assert len(pdf_resp.content) > 1000
+        _assert_pdf_metadata(pdf_resp.content, f"CareVoice Prescription - {fin_resp.json()['prescription_number']}", "Digital Prescription")
 
         # 5. Bob (unauthorized patient) cannot download Alice's prescription
         bob_user = sessions().get(User, 2)
@@ -358,6 +380,7 @@ def test_medical_report_generation_and_fhir_export():
         assert pdf_resp.status_code == 200
         assert pdf_resp.headers["content-type"] == "application/pdf"
         assert len(pdf_resp.content) > 1000
+        _assert_pdf_metadata(pdf_resp.content, f"CareVoice Clinical Assessment Report - {report_uuid[:8]}", "Clinical Assessment Report")
 
         # 3. Export FHIR R4 Bundle
         fhir_resp = client.get("/api/v1/records/fhir/export")
@@ -498,36 +521,42 @@ def test_all_clinical_and_billing_pdf_endpoints():
         assert note_pdf_resp.status_code == 200
         assert note_pdf_resp.headers["content-type"] == "application/pdf"
         assert len(note_pdf_resp.content) > 1000
+        _assert_pdf_metadata(note_pdf_resp.content, "CareVoice Clinical Note - NOTE-000001", "Clinical Consultation Note")
 
         # B. Alice: Follow-up Plan PDF
         followup_pdf_resp = client.get("/api/v1/records/followup/1/pdf")
         assert followup_pdf_resp.status_code == 200
         assert followup_pdf_resp.headers["content-type"] == "application/pdf"
         assert len(followup_pdf_resp.content) > 1000
+        _assert_pdf_metadata(followup_pdf_resp.content, "CareVoice Follow-Up Care Plan - NOTE-000001", "Follow-Up Care Plan")
 
         # C. Alice: Longitudinal Health Summary PDF
         summary_pdf_resp = client.get("/api/v1/records/summary/pdf")
         assert summary_pdf_resp.status_code == 200
         assert summary_pdf_resp.headers["content-type"] == "application/pdf"
         assert len(summary_pdf_resp.content) > 1000
+        _assert_pdf_metadata(summary_pdf_resp.content, "CareVoice Health Passport - Patient 1", "Health Passport")
 
         # D. Alice: Diagnostic Document Summary PDF
         doc_pdf_resp = client.get("/api/v1/records/documents/1/summary/pdf")
         assert doc_pdf_resp.status_code == 200
         assert doc_pdf_resp.headers["content-type"] == "application/pdf"
         assert len(doc_pdf_resp.content) > 1000
+        _assert_pdf_metadata(doc_pdf_resp.content, "CareVoice Diagnostic Summary - DOC-1", "Diagnostic Report Summary")
 
         # E. Alice: Appointment Confirmation Slip PDF
         appt_pdf_resp = client.get("/api/v1/records/appointments/100/confirmation/pdf")
         assert appt_pdf_resp.status_code == 200
         assert appt_pdf_resp.headers["content-type"] == "application/pdf"
         assert len(appt_pdf_resp.content) > 1000
+        _assert_pdf_metadata(appt_pdf_resp.content, "CareVoice Appointment Confirmation - #000100", "Appointment Confirmation Slip")
 
         # F. Alice: Tax Invoice PDF (for unpaid and paid)
         inv_pdf_resp = client.get("/api/v1/billing/invoices/1/pdf")
         assert inv_pdf_resp.status_code == 200
         assert inv_pdf_resp.headers["content-type"] == "application/pdf"
         assert len(inv_pdf_resp.content) > 1000
+        _assert_pdf_metadata(inv_pdf_resp.content, "CareVoice Invoice - INV-2026-TEST-0001", "Billing Invoice")
 
         # G. Alice: Receipt for unpaid invoice should be rejected (400)
         unpaid_receipt_resp = client.get("/api/v1/billing/receipts/1/pdf")
@@ -539,6 +568,7 @@ def test_all_clinical_and_billing_pdf_endpoints():
         assert paid_receipt_resp.status_code == 200
         assert paid_receipt_resp.headers["content-type"] == "application/pdf"
         assert len(paid_receipt_resp.content) > 1000
+        _assert_pdf_metadata(paid_receipt_resp.content, "CareVoice Payment Receipt - REC-2026-TEST-0002", "Payment Receipt")
 
         # I. Security / BOLA checks: Bob cannot access Alice's documents
         app.dependency_overrides[get_current_user] = lambda: bob_user
@@ -553,9 +583,35 @@ def test_all_clinical_and_billing_pdf_endpoints():
         app.dependency_overrides[get_current_user] = lambda: doc_user
         doc_note_resp = client.get("/api/v1/records/notes/1/pdf")
         assert doc_note_resp.status_code == 200
+        _assert_pdf_metadata(doc_note_resp.content, "CareVoice Clinical Note - NOTE-000001", "Clinical Consultation Note")
         doc_summary_resp = client.get("/api/v1/records/summary/pdf?patient_user_id=1")
         assert doc_summary_resp.status_code == 200
+        _assert_pdf_metadata(doc_summary_resp.content, "CareVoice Health Passport - Patient 1", "Health Passport")
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_seed_demo_diagnostic_pdf_metadata(tmp_path: Path):
+    """Verify seeded sample diagnostic PDFs embed CareVoice metadata instead of '(anonymous)'."""
+    from app.seed_demo import _create_sample_diagnostic_pdf
+
+    out_pdf = tmp_path / "sample_cbc.pdf"
+    _create_sample_diagnostic_pdf(
+        filepath=str(out_pdf),
+        hospital_name="CareVoice Demo Lab",
+        patient_name="Synthetic Patient",
+        patient_age_gender="32 / F",
+        test_title="CBC Panel",
+        test_category="Hematology",
+        collection_date="26 Dec 2026",
+        parameters=[("Hemoglobin", "13.2", "g/dL", "12.0-15.5")],
+        interpretation="Within normal limits.",
+        signing_doctor="Dr. Demo Pathologist",
+    )
+    _assert_pdf_metadata(
+        out_pdf.read_bytes(),
+        "CareVoice Diagnostic Report - CBC Panel",
+        "Sample Diagnostic Report (Hematology)",
+    )
 

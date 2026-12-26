@@ -16,8 +16,10 @@ from app.core.database import get_db
 from app.models.billing import Invoice, Payment, Refund
 from app.models.clinic import (
     DEFAULT_ALLOWED_ACTIONS,
+    DEFAULT_ENABLED_WORKFLOWS,
     DEFAULT_ONBOARDING_CHECKLIST,
     LOCKED_FORBIDDEN_ACTIONS,
+    AISessionEvent,
     CareEscalation,
     ClinicPilotConfig,
     ConsentLedgerEntry,
@@ -29,6 +31,7 @@ from app.models.user import User
 from app.services.audit_service import record_audit
 from app.services.notification_service import notify_user
 from app.services.speech_to_text import configured_speech_provider
+from app.services.voice_agent_orchestrator import VALID_INTENTS, run_voice_agent_simulation
 
 admin_clinic_router = APIRouter(prefix="/admin", tags=["Clinic Pilot & Readiness"])
 escalation_router = APIRouter(prefix="/escalations", tags=["Human Escalations"])
@@ -44,7 +47,10 @@ ALLOWED_ACTION_KEYS = {
     "reminder_dispatch",
     "callback_intake",
     "triage_routing",
+    "refill_request_routing",
+    "followup_check",
 }
+VALID_WORKFLOW_KEYS = set(VALID_INTENTS)
 CHECKLIST_KEYS = set(DEFAULT_ONBOARDING_CHECKLIST.keys())
 
 
@@ -106,12 +112,28 @@ class PilotConfigUpdate(BaseModel):
         default="CareVoice is for health education, intake, and clinic navigation only — not a medical diagnosis or emergency service. Call 112 or 108 in an emergency.",
         max_length=1000,
     )
+    agent_greeting_en: str = Field(default="", max_length=1000)
+    agent_greeting_hi: str = Field(default="", max_length=1000)
+    default_language: Literal["en", "hi"] = "en"
+    enabled_workflows_json: list[str] = Field(default_factory=lambda: list(DEFAULT_ENABLED_WORKFLOWS))
+    saas_plan_tier: Literal["pilot_free", "clinic_starter", "clinic_growth", "enterprise_custom"] = "pilot_free"
+    monthly_ai_session_quota: int = Field(default=500, ge=50, le=500_000)
     baseline_daily_calls: int | None = Field(default=None, ge=0, le=100_000)
     baseline_avg_wait_minutes: int | None = Field(default=None, ge=0, le=1440)
     baseline_missed_bookings_per_day: int | None = Field(default=None, ge=0, le=100_000)
     baseline_daily_escalations: int | None = Field(default=None, ge=0, le=100_000)
     staff_champion_name: str | None = Field(default=None, max_length=120)
     onboarding_checklist_json: dict[str, bool] = Field(default_factory=lambda: dict(DEFAULT_ONBOARDING_CHECKLIST))
+
+    @field_validator("enabled_workflows_json")
+    @classmethod
+    def sanitize_workflows(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            key = str(item).strip().lower()
+            if key in VALID_WORKFLOW_KEYS and key not in cleaned:
+                cleaned.append(key)
+        return cleaned or list(DEFAULT_ENABLED_WORKFLOWS)
 
     @field_validator("allowed_actions_json")
     @classmethod
@@ -188,7 +210,15 @@ class EscalationCreate(BaseModel):
     hospital_id: int | None = Field(default=None, gt=0)
     appointment_id: int | None = Field(default=None, gt=0)
     source: Literal["voice_assistant", "triage", "booking", "billing", "shadow_review"] = "voice_assistant"
-    reason: Literal["low_confidence", "human_requested", "complex_query", "shadow_approval", "payment_help"] = "human_requested"
+    reason: Literal[
+        "low_confidence",
+        "human_requested",
+        "complex_query",
+        "shadow_approval",
+        "payment_help",
+        "refill_request",
+        "post_visit_followup",
+    ] = "human_requested"
     urgency: Literal["routine", "urgent", "emergency_redirected"] = "routine"
     summary: str = Field(min_length=5, max_length=1000)
 
@@ -234,6 +264,12 @@ def _serialize_pilot_config(hospital: Hospital, config: ClinicPilotConfig | None
             "refund_policy_text": _default_refund_policy_text(),
             "opd_hours_summary": "",
             "emergency_disclaimer_text": "CareVoice is for health education, intake, and clinic navigation only — not a medical diagnosis or emergency service. Call 112 or 108 in an emergency.",
+            "agent_greeting_en": "",
+            "agent_greeting_hi": "",
+            "default_language": "en",
+            "enabled_workflows_json": list(DEFAULT_ENABLED_WORKFLOWS),
+            "saas_plan_tier": "pilot_free",
+            "monthly_ai_session_quota": 500,
             "baseline_daily_calls": None,
             "baseline_avg_wait_minutes": None,
             "baseline_missed_bookings_per_day": None,
@@ -262,6 +298,12 @@ def _serialize_pilot_config(hospital: Hospital, config: ClinicPilotConfig | None
         "refund_policy_text": config.refund_policy_text or _default_refund_policy_text(),
         "opd_hours_summary": config.opd_hours_summary,
         "emergency_disclaimer_text": config.emergency_disclaimer_text,
+        "agent_greeting_en": getattr(config, "agent_greeting_en", "") or "",
+        "agent_greeting_hi": getattr(config, "agent_greeting_hi", "") or "",
+        "default_language": getattr(config, "default_language", "en") or "en",
+        "enabled_workflows_json": list(getattr(config, "enabled_workflows_json", None) or DEFAULT_ENABLED_WORKFLOWS),
+        "saas_plan_tier": getattr(config, "saas_plan_tier", "pilot_free") or "pilot_free",
+        "monthly_ai_session_quota": int(getattr(config, "monthly_ai_session_quota", 500) or 500),
         "baseline_daily_calls": config.baseline_daily_calls,
         "baseline_avg_wait_minutes": config.baseline_avg_wait_minutes,
         "baseline_missed_bookings_per_day": config.baseline_missed_bookings_per_day,
@@ -343,6 +385,12 @@ def upsert_pilot_config(
     config.refund_policy_text = payload.refund_policy_text.strip() or _default_refund_policy_text()
     config.opd_hours_summary = payload.opd_hours_summary.strip()
     config.emergency_disclaimer_text = payload.emergency_disclaimer_text.strip()
+    config.agent_greeting_en = payload.agent_greeting_en.strip()
+    config.agent_greeting_hi = payload.agent_greeting_hi.strip()
+    config.default_language = payload.default_language
+    config.enabled_workflows_json = list(payload.enabled_workflows_json)
+    config.saas_plan_tier = payload.saas_plan_tier
+    config.monthly_ai_session_quota = payload.monthly_ai_session_quota
     config.baseline_daily_calls = payload.baseline_daily_calls
     config.baseline_avg_wait_minutes = payload.baseline_avg_wait_minutes
     config.baseline_missed_bookings_per_day = payload.baseline_missed_bookings_per_day
@@ -564,6 +612,34 @@ def get_pilot_metrics(
     rag_docs_count = int(db.scalar(select(func.count(KnowledgeDocument.id)).where(KnowledgeDocument.is_active.is_(True))) or 0)
     rag_chunks_count = int(db.scalar(select(func.count(KnowledgeChunk.id))) or 0)
 
+    # Privacy-safe AI Voice Agent session telemetry (non-PHI aggregates only)
+    now_utc = datetime.now(timezone.utc)
+    month_start = now_utc.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    ai_q = select(AISessionEvent).where(AISessionEvent.created_at >= month_start)
+    if scope_hospital_id is not None:
+        ai_q = ai_q.where(AISessionEvent.hospital_id == scope_hospital_id)
+    ai_rows = list(db.scalars(ai_q).all())
+    live_ai_rows = [row for row in ai_rows if not row.is_simulation]
+    sim_ai_rows = [row for row in ai_rows if row.is_simulation]
+    by_intent: dict[str, int] = {}
+    by_engine_mode: dict[str, int] = {}
+    total_latencies: list[int] = []
+    triage_latencies: list[int] = []
+    llm_latencies: list[int] = []
+    emergency_triggers = 0
+    for row in live_ai_rows:
+        by_intent[row.intent] = by_intent.get(row.intent, 0) + 1
+        by_engine_mode[row.engine_mode] = by_engine_mode.get(row.engine_mode, 0) + 1
+        total_latencies.append(int(row.total_latency_ms or 0))
+        triage_latencies.append(int(row.triage_latency_ms or 0))
+        if row.llm_latency_ms is not None:
+            llm_latencies.append(int(row.llm_latency_ms))
+        if row.engine_mode == "emergency_gate":
+            emergency_triggers += 1
+    monthly_quota = int(getattr(config, "monthly_ai_session_quota", 500) or 500)
+    sessions_this_month = len(live_ai_rows)
+    quota_used_pct = round((sessions_this_month / monthly_quota) * 100, 1) if monthly_quota > 0 else 0.0
+
     # Latest consent opt-in count per purpose (suppressed for <5 privacy rule)
     consent_opt_ins: dict[str, dict[str, int | bool | None]] = {}
     if user.role == "platform_admin" and scope_hospital_id is None:
@@ -631,6 +707,20 @@ def get_pilot_metrics(
             "active_documents": rag_docs_count,
             "total_chunks": rag_chunks_count,
         },
+        "ai_usage": {
+            "saas_plan_tier": getattr(config, "saas_plan_tier", "pilot_free") if config else "pilot_free",
+            "sessions_this_month": sessions_this_month,
+            "simulation_runs_this_month": len(sim_ai_rows),
+            "monthly_quota": monthly_quota,
+            "quota_used_percent": quota_used_pct,
+            "avg_total_latency_ms": round(sum(total_latencies) / len(total_latencies)) if total_latencies else None,
+            "avg_triage_latency_ms": round(sum(triage_latencies) / len(triage_latencies)) if triage_latencies else None,
+            "avg_llm_latency_ms": round(sum(llm_latencies) / len(llm_latencies)) if llm_latencies else None,
+            "emergency_gate_triggers": emergency_triggers,
+            "by_intent": by_intent,
+            "by_engine_mode": by_engine_mode,
+            "telemetry_note": "Strictly zero-PHI operational aggregates (no patient text or identifiers stored).",
+        },
         "consent_opt_ins": consent_opt_ins,
     }
 
@@ -683,6 +773,41 @@ def get_readiness_status(
         "sip_telephony_phase": "not_connected_phase_3",
         "compliance_framing": "Readiness controls only — synthetic data pilot until legal/DPDP review and clinical validation are completed.",
     }
+
+
+class SimulatorRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hospital_id: int | None = Field(default=None, gt=0)
+    language: Literal["en", "hi"] = "en"
+
+
+@admin_clinic_router.post("/voice-simulator/run")
+def run_clinic_voice_simulator(
+    payload: SimulatorRunRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    target_hospital_id = _resolve_admin_hospital_id(user, payload.hospital_id, db)
+    result = run_voice_agent_simulation(
+        db,
+        hospital_id=target_hospital_id,
+        language=payload.language,
+        actor_role=user.role,
+    )
+    record_audit(
+        db,
+        request,
+        "clinic.voice_simulator.run",
+        actor=user,
+        hospital_id=target_hospital_id,
+        resource_type="clinic_pilot_config",
+        resource_id=target_hospital_id,
+        details={"passed": result["passed"], "total": result["total"], "language": payload.language},
+    )
+    db.commit()
+    return result
 
 
 # ----------------------------------------------------------------------------
@@ -747,10 +872,44 @@ def create_escalation(
         )
     else:
         staff_query = staff_query.where(User.role == "platform_admin")
+    event_key = "escalation.refill_requested" if escalation.reason == "refill_request" else "escalation.created"
     for staff_user in db.scalars(staff_query).all():
-        notify_user(db, staff_user, "escalation.created", hospital_id=hospital_id)
+        notify_user(db, staff_user, event_key, hospital_id=hospital_id)
 
     return _serialize_escalation(db, escalation)
+
+
+@escalation_router.post("/{escalation_id}/send-followup-reminder")
+def send_escalation_followup_reminder(
+    escalation_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if user.role not in STAFF_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Staff or administrative access is required.")
+    escalation = db.get(CareEscalation, escalation_id)
+    if escalation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Escalation request not found.")
+    if user.role in {"hospital_staff", "hospital_admin"} and escalation.hospital_id != user.hospital_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account cannot access this hospital's escalation.")
+    patient_user = db.get(User, escalation.patient_user_id)
+    if patient_user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient account not found.")
+
+    notify_user(db, patient_user, "followup.reminder", hospital_id=escalation.hospital_id)
+    record_audit(
+        db,
+        request,
+        "escalation.followup_reminder.sent",
+        actor=user,
+        hospital_id=escalation.hospital_id,
+        resource_type="care_escalation",
+        resource_id=escalation.id,
+        details={"reason": escalation.reason},
+    )
+    db.commit()
+    return {"sent": True, "escalation_id": escalation.id, "event_type": "followup.reminder"}
 
 
 @escalation_router.get("/me")
@@ -861,6 +1020,39 @@ def update_clinic_escalation(
                 notify_user(db, patient_user, event_type, hospital_id=escalation.hospital_id)
 
     return _serialize_escalation(db, escalation)
+
+
+@escalation_router.post("/{escalation_id}/send-followup-reminder")
+def send_escalation_followup_reminder(
+    escalation_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if user.role not in STAFF_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Staff or administrative access is required.")
+    escalation = db.get(CareEscalation, escalation_id)
+    if escalation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Escalation request not found.")
+    if user.role in {"hospital_staff", "hospital_admin"} and escalation.hospital_id != user.hospital_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account cannot access this hospital's escalation.")
+    patient_user = db.get(User, escalation.patient_user_id)
+    if patient_user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient account not found.")
+
+    notify_user(db, patient_user, "followup.reminder", hospital_id=escalation.hospital_id)
+    record_audit(
+        db,
+        request,
+        "escalation.followup_reminder.sent",
+        actor=user,
+        hospital_id=escalation.hospital_id,
+        resource_type="care_escalation",
+        resource_id=escalation.id,
+        details={"reason": escalation.reason},
+    )
+    db.commit()
+    return {"sent": True, "escalation_id": escalation.id, "event_type": "followup.reminder"}
 
 
 # ----------------------------------------------------------------------------

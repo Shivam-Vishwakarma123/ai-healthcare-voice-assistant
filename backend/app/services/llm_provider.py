@@ -57,6 +57,66 @@ MODEL_CATALOG: dict[str, ModelCapability] = {
         is_local=True,
         recommended_tasks=["triage_synthesis", "educational_qa"],
     ),
+    "qwen2.5:1.5b": ModelCapability(
+        model_id="qwen2.5:1.5b",
+        provider="ollama",
+        context_window=8192,
+        max_output_tokens=1024,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=True,
+        recommended_tasks=["triage_synthesis", "educational_qa", "multilingual_hi_en", "structured_json"],
+    ),
+    "qwen2.5:3b": ModelCapability(
+        model_id="qwen2.5:3b",
+        provider="ollama",
+        context_window=8192,
+        max_output_tokens=1024,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=True,
+        recommended_tasks=["triage_synthesis", "educational_qa", "multilingual_hi_en", "structured_json"],
+    ),
+    "qwen2.5:3b": ModelCapability(
+        model_id="qwen2.5:3b",
+        provider="ollama",
+        context_window=8192,
+        max_output_tokens=1024,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=True,
+        recommended_tasks=["triage_synthesis", "educational_qa", "multilingual_hi_en", "structured_json", "soap_notes"],
+    ),
+    "qwen2.5-coder:1.5b": ModelCapability(
+        model_id="qwen2.5-coder:1.5b",
+        provider="ollama",
+        context_window=8192,
+        max_output_tokens=1024,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=True,
+        recommended_tasks=["structured_json", "educational_qa"],
+    ),
+    "qwen2.5-coder:3b": ModelCapability(
+        model_id="qwen2.5-coder:3b",
+        provider="ollama",
+        context_window=8192,
+        max_output_tokens=1024,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=True,
+        recommended_tasks=["structured_json", "educational_qa"],
+    ),
     "llama3.2:3b": ModelCapability(
         model_id="llama3.2:3b",
         provider="ollama",
@@ -413,6 +473,9 @@ class BaseLLMProvider:
             if not m or m in chain:
                 continue
             if self.name == "ollama":
+                low = m.lower()
+                if low.startswith(("gpt-", "claude-", "gemini-", "o1-", "o3-", "o4-")):
+                    continue
                 cap = MODEL_CATALOG.get(m)
                 if cap is not None and not cap.is_local:
                     continue
@@ -454,6 +517,9 @@ class BaseLLMProvider:
         else:
             payload["temperature"] = settings.llm_temperature
             payload["max_tokens"] = settings.llm_max_tokens
+        if self.name == "ollama":
+            # Keep quantized model warm inside memory without spilling to cloud tags.
+            payload["keep_alive"] = "30m"
         if response_format is not None:
             payload["response_format"] = response_format
         return payload
@@ -482,11 +548,42 @@ class BaseLLMProvider:
         for model_idx, target_model in enumerate(models_to_try):
             for attempt in range(self.retry_limit + 1):
                 try:
-                    response = await client.post(
-                        f"{self.base_url}/chat/completions",
-                        headers=self.headers(),
-                        json=self.build_payload(messages, response_format=response_format, model=target_model),
+                    use_native_ollama = (
+                        self.name == "ollama"
+                        and settings.ollama_num_gpu is not None
                     )
+                    if use_native_ollama:
+                        root_url = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+                        native_payload: dict[str, Any] = {
+                            "model": target_model,
+                            "messages": messages,
+                            "stream": False,
+                            "keep_alive": "30m",
+                            "options": {
+                                "temperature": settings.llm_temperature,
+                                "num_predict": settings.llm_max_tokens,
+                                "num_ctx": max(512, int(settings.ollama_num_ctx or 2048)),
+                                "num_gpu": int(settings.ollama_num_gpu),
+                            },
+                        }
+                        if isinstance(response_format, dict):
+                            rf_type = response_format.get("type")
+                            if rf_type == "json_schema" and isinstance(response_format.get("json_schema"), dict):
+                                schema_obj = response_format["json_schema"].get("schema")
+                                native_payload["format"] = schema_obj if isinstance(schema_obj, dict) else "json"
+                            elif rf_type == "json_object":
+                                native_payload["format"] = "json"
+                        response = await client.post(
+                            f"{root_url}/api/chat",
+                            headers=self.headers(),
+                            json=native_payload,
+                        )
+                    else:
+                        response = await client.post(
+                            f"{self.base_url}/chat/completions",
+                            headers=self.headers(),
+                            json=self.build_payload(messages, response_format=response_format, model=target_model),
+                        )
                 except httpx.RequestError as exc:
                     last_exception = exc
                     if attempt == self.retry_limit:
@@ -517,6 +614,21 @@ class BaseLLMProvider:
 
                     latency_ms = (time.perf_counter() - start_time) * 1000
                     data = response.json()
+                    if (
+                        self.name == "ollama"
+                        and settings.ollama_num_gpu is not None
+                        and isinstance(data, dict)
+                        and isinstance(data.get("message"), dict)
+                        and "choices" not in data
+                    ):
+                        # Normalize native Ollama /api/chat response into OpenAI-compatible structure.
+                        data = {
+                            "choices": [{"message": {"role": "assistant", "content": data["message"].get("content", "")}}],
+                            "usage": {
+                                "prompt_tokens": int(data.get("prompt_eval_count") or 0),
+                                "completion_tokens": int(data.get("eval_count") or 0),
+                            },
+                        }
 
                     # Extract or estimate token usage and calculate estimated cost.
                     usage = data.get("usage") if isinstance(data, dict) else None
@@ -567,18 +679,29 @@ class BaseLLMProvider:
             content = validate_chat_completion_response(response)
             return schema.model_validate_json(content)
 
-        response = await self.complete(
-            client,
-            messages,
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": schema.__name__,
-                    "strict": True,
-                    "schema": schema.model_json_schema(),
+        try:
+            response = await self.complete(
+                client,
+                messages,
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": schema.__name__,
+                        "strict": True,
+                        "schema": schema.model_json_schema(),
+                    },
                 },
-            },
-        )
+            )
+        except httpx.HTTPStatusError as exc:
+            # Some local Ollama builds reject strict json_schema; retry with json_object.
+            if self.name == "ollama" and getattr(exc.response, "status_code", None) in {400, 422}:
+                response = await self.complete(
+                    client,
+                    messages,
+                    response_format={"type": "json_object"},
+                )
+            else:
+                raise
         content = validate_chat_completion_response(response)
         try:
             return schema.model_validate_json(content)
@@ -664,6 +787,59 @@ def get_llm_provider() -> BaseLLMProvider:
             retryable=False,
         )
     return provider_cls()
+
+
+# Probes configured LLM provider connectivity safely without throwing or exposing secrets.
+def probe_provider_health(timeout_seconds: float = 2.0) -> dict[str, Any]:
+    provider_name = (settings.ai_provider or settings.llm_provider or "ollama").strip().lower()
+    configured_model = (settings.ai_model or settings.llm_model or "").strip()
+    base_url = (settings.llm_base_url or "").rstrip("/")
+    is_local = any(host in base_url for host in ("ollama", "localhost", "127.0.0.1", "host.docker.internal"))
+    has_key = bool(settings.ai_api_key or settings.llm_api_key)
+
+    cb = _shared_circuit_breakers.get(provider_name)
+    cb_state = cb.state if cb is not None else CircuitBreakerState.CLOSED
+    metrics_tracker = _shared_metrics.get(provider_name)
+    metrics_snapshot = metrics_tracker.get_metrics_snapshot() if metrics_tracker is not None else {
+        "total_requests": 0,
+        "successful_requests": 0,
+        "failed_requests": 0,
+        "error_rate_pct": 0.0,
+        "avg_latency_ms": 0.0,
+    }
+
+    reachable = False
+    available_models: list[str] = []
+    if is_local and base_url:
+        tags_base = base_url[:-3] if base_url.endswith("/v1") else base_url
+        try:
+            with httpx.Client(timeout=httpx.Timeout(timeout_seconds, connect=min(1.5, timeout_seconds))) as client:
+                resp = client.get(f"{tags_base}/api/tags")
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    if isinstance(payload, dict) and isinstance(payload.get("models"), list):
+                        available_models = [str(m.get("name")) for m in payload["models"] if isinstance(m, dict) and m.get("name")]
+                    reachable = True
+        except Exception:
+            reachable = False
+    elif has_key and base_url:
+        reachable = True
+
+    configured_model_available = (
+        configured_model in available_models if (is_local and available_models) else (has_key and not is_local)
+    )
+    return {
+        "provider": provider_name,
+        "model": configured_model,
+        "is_local": is_local,
+        "configured": bool(is_local or has_key),
+        "live_reachable": reachable,
+        "available_models": available_models[:12],
+        "configured_model_available": configured_model_available,
+        "circuit_breaker_state": cb_state,
+        "fallback_ready": True,
+        "metrics": metrics_snapshot,
+    }
 
 
 # Validates the structure and content of raw chat completion responses.

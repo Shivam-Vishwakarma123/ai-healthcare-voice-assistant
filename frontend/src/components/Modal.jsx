@@ -1,29 +1,39 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
+import ModalPortal from "./ModalPortal";
 
-// Accessible modal dialog primitive managing keyboard navigation, focus trap, and background scroll locking.
-export default function Modal({ isOpen, onClose, title, children, size = "medium", language = "en", className = "", bodyClassName = "" }) {
+// Accessible modal dialog primitive rendered in document.body with focus trap and clean internal scrolling.
+export default function Modal({
+  isOpen,
+  onClose,
+  title,
+  children,
+  footer = null,
+  size = "medium",
+  language = "en",
+  className = "",
+  bodyClassName = "",
+}) {
   const dialogRef = useRef(null);
+  const bodyRef = useRef(null);
+  const titleId = useId();
   const hi = language === "hi";
 
   useEffect(() => {
     if (!isOpen) return undefined;
 
-    // Focus management
     const previouslyFocused = document.activeElement;
-    dialogRef.current?.querySelector("button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])")?.focus();
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    const focusTarget = dialogRef.current?.querySelector(
+      "button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])"
+    );
+    focusTarget?.focus?.({ preventScroll: true });
 
-    // Prevent background scroll
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    // Keyboard handlers
     function handleKeyDown(event) {
       if (event.key === "Escape") {
         onClose();
         return;
       }
 
-      // Focus trap
       if (event.key === "Tab" && dialogRef.current) {
         const focusableElements = [
           ...dialogRef.current.querySelectorAll(
@@ -35,10 +45,10 @@ export default function Modal({ isOpen, onClose, title, children, size = "medium
 
         if (event.shiftKey && document.activeElement === firstElement) {
           event.preventDefault();
-          lastElement?.focus();
+          lastElement?.focus?.({ preventScroll: true });
         } else if (!event.shiftKey && document.activeElement === lastElement) {
           event.preventDefault();
-          firstElement?.focus();
+          firstElement?.focus?.({ preventScroll: true });
         }
       }
     }
@@ -47,45 +57,47 @@ export default function Modal({ isOpen, onClose, title, children, size = "medium
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = originalOverflow;
-      previouslyFocused?.focus();
+      previouslyFocused?.focus?.({ preventScroll: true });
     };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   return (
-    <div
-      className="cv-modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
+    <ModalPortal>
       <div
-        ref={dialogRef}
-        className={`cv-modal cv-modal-${size} ${className}`.trim()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cv-modal-title"
+        className="cv-modal-backdrop"
+        role="presentation"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) {
+            onClose();
+          }
+        }}
       >
-        <div className="cv-modal-header">
-          <h2 id="cv-modal-title">{title}</h2>
-          <button
-            className="cv-modal-close"
-            type="button"
-            onClick={onClose}
-            aria-label={hi ? "बंद करें" : "Close"}
-          >
-            ×
-          </button>
-        </div>
-        <div className={`cv-modal-body ${bodyClassName}`.trim()}>
-          {children}
+        <div
+          ref={dialogRef}
+          className={`cv-modal cv-modal-${size} ${className}`.trim()}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
+          <div className="cv-modal-header">
+            <h2 id={titleId}>{title}</h2>
+            <button
+              className="cv-modal-close"
+              type="button"
+              onClick={onClose}
+              aria-label={hi ? "बंद करें" : "Close"}
+            >
+              ×
+            </button>
+          </div>
+          <div ref={bodyRef} className={`cv-modal-body ${bodyClassName}`.trim()}>
+            {children}
+          </div>
+          {footer && <div className="cv-modal-footer">{footer}</div>}
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

@@ -63,6 +63,7 @@ class ClinicalNoteAIDraftRequest(BaseModel):
     appointment_id: int | None = Field(default=None, gt=0)
     conversation_id: int | None = Field(default=None, gt=0)
     symptoms_context: str | None = Field(default=None, max_length=4000)
+    clinician_notes: str | None = Field(default=None, max_length=4000)
 
 
 # ============================================================================

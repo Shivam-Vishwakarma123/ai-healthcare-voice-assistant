@@ -5,24 +5,120 @@ import { useToast } from "./ToastProvider";
 import Modal from "./Modal";
 import { InlineSpinner, ThinkingIndicator, TopProgressBar } from "./Loaders";
 
+const WORKFLOW_LAUNCHERS = [
+  {
+    id: "symptom_intake_and_guidance",
+    icon: "🩺",
+    en: "Symptom Intake",
+    hi: "लक्षण जानकारी",
+    promptEn: "I have mild fever and headache since yesterday. What should I monitor?",
+    promptHi: "मुझे कल से हल्का बुखार और सिर दर्द है। मुझे क्या ध्यान रखना चाहिए?",
+  },
+  {
+    id: "appointment_scheduling_assist",
+    icon: "📅",
+    en: "Find Doctor & Book Slot",
+    hi: "डॉक्टर व लाइव स्लॉट",
+    promptEn: "Help me find a verified doctor and check open appointment slots.",
+    promptHi: "मुझे एक सत्यापित डॉक्टर खोजने और खुले अपॉइंटमेंट स्लॉट देखने में मदद करें।",
+  },
+  {
+    id: "clinic_faq_and_policy",
+    icon: "🏥",
+    en: "Clinic Timings & FAQs",
+    hi: "क्लिनिक समय व FAQ",
+    promptEn: "What are the OPD timings, departments, and cancellation refund policy?",
+    promptHi: "OPD का समय, विभाग और रद्दीकरण रिफंड नीति क्या है?",
+  },
+  {
+    id: "medication_refill_request",
+    icon: "💊",
+    en: "Refill Request Handoff",
+    hi: "दवा रिफिल अनुरोध",
+    promptEn: "I need to request a prescription refill review from my clinic.",
+    promptHi: "मुझे अपने क्लिनिक से दवा रिफिल समीक्षा का अनुरोध भेजना है।",
+  },
+  {
+    id: "post_visit_followup",
+    icon: "🗂️",
+    en: "Post-Visit Check",
+    hi: "फ़ॉलो-अप जाँच",
+    promptEn: "Show my upcoming appointments and finalized post-visit follow-up summary.",
+    promptHi: "मेरे आगामी अपॉइंटमेंट और हस्ताक्षरित फ़ॉलो-अप रिकॉर्ड का सारांश दिखाएँ।",
+  },
+  {
+    id: "human_escalation",
+    icon: "👤",
+    en: "Talk to Clinic Staff",
+    hi: "क्लिनिक स्टाफ से बात",
+    promptEn: "Please prepare a summary and connect me with human clinic staff.",
+    promptHi: "कृपया सारांश तैयार करें और मुझे क्लिनिक स्टाफ से जोड़ें।",
+  },
+];
+
+function displayDoctorName(name) {
+  const clean = String(name || "").trim();
+  if (!clean) return "Clinician";
+  return /^dr\.?\s/i.test(clean) ? clean : `Dr. ${clean}`;
+}
+
+function makeIdempotencyKey() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `cv-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 function assistantErrorMessage(message, hindi) {
   const detail = String(message || "");
   if (/ollama|model.{0,80}(not downloaded|not found)|not downloaded.{0,80}model/i.test(detail)) {
     return hindi
-      ? "AI सेवा अभी उपलब्ध नहीं है। सुरक्षा जाँच का परिणाम उपलब्ध है; कृपया बाद में फिर प्रयास करें।"
-      : "The AI service is temporarily unavailable. Your safety-check result remains available; please try again later.";
+      ? "AI सेवा अभी उपलब्ध नहीं है। नियम-आधारित मार्गदर्शन उपलब्ध है; कृपया फिर प्रयास करें।"
+      : "The AI service is temporarily unavailable. Deterministic guidance remains available; please retry.";
   }
   return detail || (hindi ? "संदेश भेजा नहीं जा सका। कृपया फिर प्रयास करें।" : "Your message could not be sent. Please try again.");
 }
 
-// Interactive AI voice and text health assistant providing clinical triage, RAG evidence citations, and doctor discovery.
-export default function VoiceAssistant({ token, language = "en", onNavigate, onBookDoctor, initialPrompt = "", onInitialPromptConsumed }) {
+function engineModeLabel(mode, hi) {
+  switch (mode) {
+    case "live_llm":
+      return hi ? "लाइव AI" : "Live AI";
+    case "deterministic_tool":
+      return hi ? "लाइव क्लिनिक डेटा" : "Live Clinic Tool";
+    case "offline_fallback":
+      return hi ? "ऑफ़लाइन / फ़ॉलबैक मार्गदर्शन" : "Offline / Fallback Mode";
+    case "emergency_gate":
+      return hi ? "आपातकालीन सुरक्षा गेट" : "Emergency Gate";
+    case "safety_block":
+      return hi ? "सुरक्षा नियम अवरोध" : "Safety Guardrail";
+    default:
+      return mode || (hi ? "सहायक" : "Assistant");
+  }
+}
+
+// Interactive multi-turn AI healthcare voice agent with live verified slot booking, clinic FAQs, refill routing, barge-in, and warm staff handoff.
+export default function VoiceAssistant({
+  token,
+  user,
+  language = "en",
+  onNavigate,
+  onBookDoctor,
+  initialPrompt = "",
+  onInitialPromptConsumed,
+}) {
   const toast = useToast();
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
+  const [voiceLang, setVoiceLang] = useState(language === "hi" ? "hi" : "en");
+  const [selectedIntentHint, setSelectedIntentHint] = useState(null);
   const [handoffNotice, setHandoffNotice] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [agentPhase, setAgentPhase] = useState("idle"); // idle | listening | safety_check | lookup | thinking | speaking
   const [savingReport, setSavingReport] = useState(false);
+  const [bookingSlotKey, setBookingSlotKey] = useState(null);
+  const [bookedSlotKeys, setBookedSlotKeys] = useState(() => new Set());
+  const [sendingHandoffKey, setSendingHandoffKey] = useState(null);
+  const [sentHandoffKeys, setSentHandoffKeys] = useState(() => new Set());
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
@@ -30,8 +126,18 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
   const [transcriptionBusy, setTranscriptionBusy] = useState(false);
   const [speechConfig, setSpeechConfig] = useState(null);
   const [speechConfigError, setSpeechConfigError] = useState("");
+  const [aiHealth, setAiHealth] = useState(null);
   const [transcriptNeedsConfirmation, setTranscriptNeedsConfirmation] = useState(false);
   const [error, setError] = useState("");
+
+  // Multi-tenant clinic agent selection (public non-PII)
+  const [hospitals, setHospitals] = useState([]);
+  const [selectedHospitalId, setSelectedHospitalId] = useState("");
+  const [clinicAgentConfig, setClinicAgentConfig] = useState(null);
+
+  // Specialty Care Navigators (single local model, safe non-diagnostic guides)
+  const [specialists, setSpecialists] = useState([]);
+  const [selectedSpecialistId, setSelectedSpecialistId] = useState("general_health");
 
   // Consent and history state
   const [consentToStore, setConsentToStore] = useState(() => {
@@ -45,7 +151,12 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
   const [activeConversationId, setActiveConversationId] = useState(null);
   const [callbackOpen, setCallbackOpen] = useState(false);
   const [callbackHospitals, setCallbackHospitals] = useState([]);
-  const [callbackForm, setCallbackForm] = useState({ hospital_id: "", reason: "human_requested", urgency: "routine", summary: "" });
+  const [callbackForm, setCallbackForm] = useState({
+    hospital_id: "",
+    reason: "human_requested",
+    urgency: "routine",
+    summary: "",
+  });
   const [callbackBusy, setCallbackBusy] = useState(false);
 
   const recognitionRef = useRef(null);
@@ -56,8 +167,22 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
   const audioCtxRef = useRef(null);
   const analyserFrameRef = useRef(null);
   const chatEndRef = useRef(null);
+  const phaseTimerRef = useRef(null);
+
   const hi = language === "hi";
-  const orbState = busy || transcriptionBusy ? "thinking" : listening ? "listening" : speaking ? "speaking" : "idle";
+  const effectiveVoiceHi = voiceLang === "hi";
+  const orbState =
+    busy || transcriptionBusy
+      ? "thinking"
+      : listening
+      ? "listening"
+      : speaking
+      ? "speaking"
+      : "idle";
+
+  useEffect(() => {
+    setVoiceLang(language === "hi" ? "hi" : "en");
+  }, [language]);
 
   useEffect(() => {
     if (!initialPrompt) return;
@@ -71,6 +196,32 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [messages.length, busy]);
+
+  function stopSpeaking() {
+    try {
+      window.speechSynthesis?.cancel?.();
+    } catch {
+      // ignore unsupported synthesis cancel
+    }
+    setSpeaking(false);
+    if (!busy && !listening && !transcriptionBusy) {
+      setAgentPhase("idle");
+    }
+  }
+
+  function interruptAll() {
+    stopSpeaking();
+    try {
+      if (mediaRecorderRef.current?.state === "recording") {
+        mediaRecorderRef.current.stop();
+      }
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    setListening(false);
+    setAgentPhase("idle");
+  }
 
   function stopMicVisualizer() {
     if (analyserFrameRef.current) {
@@ -105,7 +256,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       };
       analyserFrameRef.current = requestAnimationFrame(tick);
     } catch {
-      // Graceful CSS fallback if Web Audio is unavailable
+      // Graceful CSS fallback
     }
   }
 
@@ -125,6 +276,29 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
         if (active) setSpeechConfigError(reason.message || "Speech input settings could not be loaded.");
       });
 
+    apiRequest("/assistant/health", "")
+      .then((health) => {
+        if (active) setAiHealth(health);
+      })
+      .catch(() => {});
+
+    apiRequest("/providers/hospitals?limit=50&offset=0", "")
+      .then((page) => {
+        if (active && Array.isArray(page?.items)) {
+          setHospitals(page.items);
+          setCallbackHospitals(page.items);
+        }
+      })
+      .catch(() => {});
+
+    apiRequest("/assistant/specialists", "")
+      .then((data) => {
+        if (active && Array.isArray(data?.items)) {
+          setSpecialists(data.items);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
       recognitionRef.current?.stop();
@@ -136,10 +310,24 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       stopMicVisualizer();
       window.speechSynthesis?.cancel?.();
       window.clearTimeout(recordingTimeoutRef.current);
+      window.clearTimeout(phaseTimerRef.current);
     };
   }, [token]);
 
-  // Load conversation history if user has consented
+  // Fetch per-clinic voice agent studio configuration when user selects a hospital
+  useEffect(() => {
+    let active = true;
+    const qs = selectedHospitalId ? `?hospital_id=${encodeURIComponent(selectedHospitalId)}` : "";
+    apiRequest(`/assistant/clinic-agent-config${qs}`, "")
+      .then((cfg) => {
+        if (active) setClinicAgentConfig(cfg);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedHospitalId]);
+
   useEffect(() => {
     if (!token || !consentToStore) {
       setConversations([]);
@@ -148,30 +336,23 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     let active = true;
     apiRequest("/assistant/conversations", token)
       .then((data) => {
-        if (active && Array.isArray(data)) {
-          setConversations(data);
-        }
+        if (active && Array.isArray(data)) setConversations(data);
       })
-      .catch(() => {
-        // Silently tolerate if conversations route is unavailable
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, [token, consentToStore]);
 
-  // Updates user consent for conversation transcript persistence under DPDP Act 2023.
   async function handleConsentChange(e) {
     const nextConsent = e.target.checked;
     setConsentToStore(nextConsent);
     try {
       localStorage.setItem("carevoice_history_consent", nextConsent ? "true" : "false");
     } catch {
-      // ignore localStorage quota errors
+      // ignore localStorage errors
     }
-    if (!nextConsent) {
-      setActiveConversationId(null);
-    }
+    if (!nextConsent) setActiveConversationId(null);
     if (token) {
       try {
         await apiRequest("/privacy/consents", token, {
@@ -189,17 +370,57 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     }
   }
 
-  async function openCallbackModal() {
+  async function openCallbackModal(prefill = null) {
     setCallbackOpen(true);
+    if (prefill) {
+      setCallbackForm({
+        hospital_id: prefill.hospital_id ? String(prefill.hospital_id) : (selectedHospitalId || (callbackHospitals[0]?.id ? String(callbackHospitals[0].id) : "")),
+        reason: prefill.reason || "human_requested",
+        urgency: prefill.urgency === "urgent" ? "urgent" : "routine",
+        summary: prefill.summary || "",
+      });
+    }
     try {
       const hospPage = await apiRequest("/providers/hospitals?limit=50&offset=0", "");
       const items = Array.isArray(hospPage?.items) ? hospPage.items : [];
       setCallbackHospitals(items);
-      if (items[0]?.id && !callbackForm.hospital_id) {
-        setCallbackForm((prev) => ({ ...prev, hospital_id: String(items[0].id) }));
+      if (items[0]?.id && !prefill?.hospital_id && !callbackForm.hospital_id) {
+        setCallbackForm((prev) => ({ ...prev, hospital_id: selectedHospitalId || String(items[0].id) }));
       }
     } catch {
-      setCallbackHospitals([]);
+      // keep existing
+    }
+  }
+
+  async function sendStructuredEscalation(payload, cardKey) {
+    if (!token) {
+      toast(hi ? "अनुरोध भेजने के लिए कृपया साइन इन करें।" : "Please sign in to route requests to clinic staff.", "warning", { language });
+      return;
+    }
+    setSendingHandoffKey(cardKey);
+    try {
+      await apiRequest("/escalations", token, {
+        method: "POST",
+        body: JSON.stringify({
+          hospital_id: payload.hospital_id ? Number(payload.hospital_id) : (selectedHospitalId ? Number(selectedHospitalId) : null),
+          source: "voice_assistant",
+          reason: payload.reason || "human_requested",
+          urgency: payload.urgency === "urgent" ? "urgent" : "routine",
+          summary: String(payload.summary || "").slice(0, 950),
+        }),
+      });
+      setSentHandoffKeys((prev) => new Set(prev).add(cardKey));
+      toast(
+        payload.reason === "refill_request"
+          ? (hi ? "रिफिल समीक्षा अनुरोध क्लिनिक टीम को भेजा गया।" : "Refill review request routed to clinic staff.")
+          : (hi ? "संक्षिप्त सारांश सहित क्लिनिक डेस्क को सूचित किया गया।" : "Structured handoff sent to the clinic reception queue."),
+        "success",
+        { language },
+      );
+    } catch (err) {
+      toast(err?.message || (hi ? "अनुरोध भेजा नहीं जा सका।" : "Could not send request."), "error", { language });
+    } finally {
+      setSendingHandoffKey(null);
     }
   }
 
@@ -228,7 +449,52 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     }
   }
 
-  // Fetches a prior consultation session transcript with clinical citations and urgency classification.
+  async function bookSlotDirectly(slot) {
+    const slotKey = `${slot.doctor_id}-${slot.scheduled_for}`;
+    if (!token || user?.role !== "patient") {
+      if (onBookDoctor) {
+        onBookDoctor({
+          doctor_id: slot.doctor_id,
+          doctor_name: slot.doctor_name,
+          specialty: slot.specialty,
+          hospital_name: slot.hospital_name,
+          fee_minor: slot.fee_minor,
+        });
+      }
+      return;
+    }
+    setBookingSlotKey(slotKey);
+    try {
+      await apiRequest("/providers/appointments", token, {
+        method: "POST",
+        headers: { "Idempotency-Key": makeIdempotencyKey() },
+        body: JSON.stringify({
+          doctor_id: slot.doctor_id,
+          scheduled_for: slot.scheduled_for,
+          consultation_type: slot.consultation_type || "in_person",
+          notes: "Booked via CareVoice Assistant",
+        }),
+      });
+      setBookedSlotKeys((prev) => new Set(prev).add(slotKey));
+      toast(
+        hi
+          ? `${displayDoctorName(slot.doctor_name)} के साथ ${slot.display_label} बुक हो गया।`
+          : `Appointment booked with ${displayDoctorName(slot.doctor_name)} for ${slot.display_label}.`,
+        "success",
+        {
+          language,
+          action: onNavigate
+            ? { label: hi ? "अपॉइंटमेंट देखें" : "View Appointments", onClick: () => onNavigate("Appointments") }
+            : undefined,
+        },
+      );
+    } catch (err) {
+      toast(err?.message || (hi ? "स्लॉट बुक नहीं हो सका।" : "Could not book that slot. It may have just been taken."), "error", { language });
+    } finally {
+      setBookingSlotKey(null);
+    }
+  }
+
   async function loadConversation(convId) {
     if (!convId) {
       setActiveConversationId(null);
@@ -243,7 +509,10 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
         role: m.role,
         content: m.content,
         citations: m.citations || [],
-        urgency: m.metadata_json?.urgency || "routine",
+        urgency: m.structured_data?.urgency || m.metadata_json?.urgency || "routine",
+        intent: m.structured_data?.intent || null,
+        engine_mode: m.structured_data?.engine_mode || null,
+        total_latency_ms: m.structured_data?.total_latency_ms ?? null,
       }));
       setMessages(loadedMessages);
     } catch (err) {
@@ -253,7 +522,6 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     }
   }
 
-  // Permanently clears all saved user consultation history from client state and backend database.
   async function clearAllHistory() {
     if (!token) return;
     const confirmed = window.confirm(
@@ -276,34 +544,46 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     }
   }
 
-  // Resets active conversation thread to start a clean triage and medical information consultation.
   function startNewConsultation() {
+    stopSpeaking();
     setActiveConversationId(null);
+    setSelectedIntentHint(null);
     setMessages([]);
     setDraft("");
   }
 
-  // Dispatches user prompt to AI assistant with triage classification, RAG retrieval, and recommendation extraction.
-  async function sendMessage(event) {
-    event?.preventDefault();
-    const content = draft.trim();
-    if (!content || busy || transcriptionBusy || transcriptNeedsConfirmation) return;
+  async function dispatchPrompt(rawContent, intentHintOverride = null) {
+    const content = (rawContent || "").trim();
+    if (!content || busy || transcriptionBusy) return;
+    stopSpeaking(); // Auto barge-in: stop TTS immediately when user sends a turn
 
     const nextMessages = [...messages, { role: "user", content }];
     setMessages(nextMessages);
     setDraft("");
+    setTranscriptNeedsConfirmation(false);
     setError("");
     setBusy(true);
+    setAgentPhase("safety_check");
+    window.clearTimeout(phaseTimerRef.current);
+    phaseTimerRef.current = window.setTimeout(() => {
+      setAgentPhase((cur) => (cur === "safety_check" ? "lookup" : cur));
+    }, 350);
 
     try {
       const result = await apiRequest("/assistant/chat", token, {
         method: "POST",
         body: JSON.stringify({
-          messages: nextMessages.slice(-20),
+          messages: nextMessages.slice(-20).map(({ role, content: text }) => ({ role, content: text })),
           conversation_id: activeConversationId,
           consent_to_store: consentToStore,
+          intent_hint: intentHintOverride || selectedIntentHint || null,
+          hospital_id: selectedHospitalId ? Number(selectedHospitalId) : null,
+          language: voiceLang,
+          specialist_id: selectedSpecialistId || null,
+          allow_offline_fallback: true,
         }),
       });
+      setSelectedIntentHint(null);
 
       if (result.conversation_id) {
         if (!activeConversationId) setActiveConversationId(result.conversation_id);
@@ -320,21 +600,53 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
         citations: result.citations || [],
         urgency: result.urgency || "routine",
         recommended_doctors: result.recommended_doctors || [],
+        suggested_slots: result.suggested_slots || [],
+        clinic_faqs: result.clinic_faqs || [],
+        followup_items: result.followup_items || [],
+        refill_request: result.refill_request || null,
+        handoff_summary: result.handoff_summary || null,
+        follow_up_questions: result.follow_up_questions || [],
         conflicting_sources: result.conflicting_sources || result.source_conflict || false,
         insufficient_reference_material: result.insufficient_reference_material || false,
         precautionary_escalation_note: result.precautionary_escalation_note || null,
         retrieval_confidence: result.retrieval_confidence ?? null,
+        intent: result.intent || null,
+        engine_mode: result.engine_mode || null,
+        active_model: result.active_model || null,
+        triage_latency_ms: result.triage_latency_ms ?? null,
+        llm_latency_ms: result.llm_latency_ms ?? null,
+        total_latency_ms: result.total_latency_ms ?? null,
+        offline_notice: result.offline_notice || null,
+        specialist_id: result.specialist_id || null,
+        specialist_title: result.specialist_title || null,
+        specialist_helplines: result.specialist_helplines || [],
+        specialist_disclaimer: result.specialist_disclaimer || null,
       };
       setMessages((current) => [...current, answer]);
-      if (result.conversation_id && !activeConversationId) {
-        setActiveConversationId(result.conversation_id);
-      }
     } catch (requestError) {
       setError(assistantErrorMessage(requestError.message, hi));
       setMessages((current) => current.slice(0, -1));
       setDraft(content);
     } finally {
+      window.clearTimeout(phaseTimerRef.current);
       setBusy(false);
+      setAgentPhase("idle");
+    }
+  }
+
+  function sendMessage(event) {
+    event?.preventDefault();
+    if (transcriptNeedsConfirmation) return;
+    void dispatchPrompt(draft, selectedIntentHint);
+  }
+
+  function launchWorkflow(workflow) {
+    const text = hi ? workflow.promptHi : workflow.promptEn;
+    setSelectedIntentHint(workflow.id);
+    if (!busy && !transcriptionBusy) {
+      void dispatchPrompt(text, workflow.id);
+    } else {
+      setDraft(text);
     }
   }
 
@@ -376,8 +688,8 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     setDraft((prev) => (prev.trim() ? `${prev.trim()} · ${snippet}` : snippet));
   }
 
-  // Initiates microphone capture routing to browser Web Speech API or server-side Whisper transcription.
   function startListening() {
+    stopSpeaking(); // Barge-in: cancel TTS when patient starts speaking again
     setError("");
     if (!speechConfig) {
       setError(
@@ -396,7 +708,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       return;
     }
     const recognition = new SpeechRecognition();
-    recognition.lang = hi ? "hi-IN" : "en-IN";
+    recognition.lang = effectiveVoiceHi ? "hi-IN" : "en-IN";
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
     recognition.onresult = (event) => {
@@ -405,18 +717,22 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     };
     recognition.onerror = (event) =>
       setError(`Microphone could not transcribe speech (${event.error}). Check browser microphone permission.`);
-    recognition.onend = () => setListening(false);
+    recognition.onend = () => {
+      setListening(false);
+      setAgentPhase("idle");
+    };
     recognitionRef.current = recognition;
     setListening(true);
+    setAgentPhase("listening");
     try {
       recognition.start();
     } catch {
       setListening(false);
+      setAgentPhase("idle");
       setError("Could not start voice capture. Check microphone permission and try again.");
     }
   }
 
-  // Records audio chunks via MediaRecorder API for upstream backend speech-to-text transcription.
   async function startServerRecording() {
     if (!speechConfig?.transcription_enabled) {
       setError(hi ? "कॉन्फ़िगर किया गया वॉइस प्रदाता उपलब्ध नहीं है। आप लिखकर जारी रख सकते हैं।" : "The configured speech provider is unavailable. You can continue by typing.");
@@ -446,6 +762,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
         if (recorder.state === "recording") recorder.stop();
         stopMediaStream();
         setListening(false);
+        setAgentPhase("idle");
       };
       recorder.onstop = () => {
         window.clearTimeout(recordingTimeoutRef.current);
@@ -455,24 +772,24 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       };
       recorder.start();
       setListening(true);
+      setAgentPhase("listening");
       recordingTimeoutRef.current = window.setTimeout(() => {
         if (recorder.state === "recording") recorder.stop();
       }, 60_000);
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
       setListening(false);
+      setAgentPhase("idle");
       setError(hi ? "माइक्रोफ़ोन शुरू नहीं हो सका। अनुमति जाँचें या लिखें।" : "Could not start the microphone. Check permission or type your message.");
     }
   }
 
-  // Releases hardware microphone media stream tracks when voice capture terminates.
   function stopMediaStream() {
     stopMicVisualizer();
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
     mediaStreamRef.current = null;
   }
 
-  // Sends audio binary payload to backend speech-to-text endpoint for clinical transcription.
   async function transcribeRecording(mimeType) {
     const audio = new Blob(recordedChunksRef.current, { type: mimeType });
     recordedChunksRef.current = [];
@@ -485,12 +802,13 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       return;
     }
     setTranscriptionBusy(true);
+    setAgentPhase("thinking");
     setError("");
     try {
       const extension = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") ? "mp4" : "webm";
       const form = new FormData();
       form.append("file", audio, `voice.${extension}`);
-      form.append("language", hi ? "hi" : "en");
+      form.append("language", effectiveVoiceHi ? "hi" : "en");
       const result = await apiRequest("/assistant/speech-to-text", token, {
         method: "POST",
         body: form,
@@ -504,10 +822,10 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
       );
     } finally {
       setTranscriptionBusy(false);
+      setAgentPhase("idle");
     }
   }
 
-  // Synthesizes voice assistant text responses into spoken audio using browser SpeechSynthesis API.
   function speak(content) {
     if (!("speechSynthesis" in window)) {
       setError("Speech playback is not supported in this browser.");
@@ -515,11 +833,21 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(content);
-    utterance.lang = hi ? "hi-IN" : "en-IN";
-    utterance.onstart = () => setSpeaking(true);
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
+    utterance.lang = effectiveVoiceHi ? "hi-IN" : "en-IN";
+    utterance.onstart = () => {
+      setSpeaking(true);
+      setAgentPhase("speaking");
+    };
+    utterance.onend = () => {
+      setSpeaking(false);
+      setAgentPhase("idle");
+    };
+    utterance.onerror = () => {
+      setSpeaking(false);
+      setAgentPhase("idle");
+    };
     setSpeaking(true);
+    setAgentPhase("speaking");
     window.speechSynthesis.speak(utterance);
   }
 
@@ -534,9 +862,22 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
     }
   }
 
+  const phaseText = (() => {
+    if (agentPhase === "listening" || listening) return hi ? "सुन रहा है…" : "Listening…";
+    if (agentPhase === "safety_check") return hi ? "सुरक्षा जाँच (112/108)…" : "Safety check (112/108)…";
+    if (agentPhase === "lookup") return hi ? "क्लिनिक डेटा / RAG देख रहा है…" : "Looking up clinic data & RAG…";
+    if (agentPhase === "thinking" || busy || transcriptionBusy) return hi ? "सहायक सोच रहा है…" : "Thinking…";
+    if (agentPhase === "speaking" || speaking) return hi ? "बोल रहा है… (रोकने हेतु टच करें)" : "Speaking… (tap Stop to interrupt)";
+    return hi ? "तैयार · वॉइस या टेक्स्ट" : "Ready · Voice or text";
+  })();
+
+  const enabledWorkflows = clinicAgentConfig?.enabled_workflows || WORKFLOW_LAUNCHERS.map((w) => w.id);
+  const visibleLaunchers = WORKFLOW_LAUNCHERS.filter((w) => enabledWorkflows.includes(w.id));
+  const activeSpecialist = specialists.find((s) => s.id === selectedSpecialistId) || specialists[0] || null;
+
   return (
     <section className="voice-layout">
-      <TopProgressBar active={busy || transcriptionBusy} label={hi ? "सहायक प्रक्रिया चल रही है…" : "Assistant working…"} />
+      <TopProgressBar active={busy || transcriptionBusy} label={phaseText} />
       <div className="card voice-card">
         <div className={`voice-orb-stage state-${orbState}`} style={{ "--mic-level": micLevel.toFixed(3) }} aria-hidden="true">
           <span className="voice-orb-ring voice-orb-ring-outer" />
@@ -547,23 +888,65 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
             </div>
           </div>
         </div>
+
         <div className={`voice-state-pill state-${orbState}`} aria-live="polite">
           <i aria-hidden="true" />
-          {orbState === "listening"
-            ? (hi ? "सुन रहा है…" : "Listening…")
-            : orbState === "thinking"
-            ? (hi ? "सत्यापित स्रोत देख रहा है…" : "Thinking & checking safety…")
-            : orbState === "speaking"
-            ? (hi ? "बोल रहा है…" : "Speaking…")
-            : (hi ? "तैयार · वॉइस या टेक्स्ट" : "Ready · Voice or text")}
+          {phaseText}
         </div>
-        <span className="eyebrow">{hi ? "AI वॉइस सहायक" : "AI VOICE ASSISTANT"}</span>
-        <h2>{hi ? "आपको किस बारे में मदद चाहिए?" : "What would you like help with?"}</h2>
+
+        {(speaking || listening) && (
+          <button
+            type="button"
+            className="cv-barge-in-btn"
+            onClick={interruptAll}
+            aria-label={hi ? "बोलना या सुनना रोकें" : "Stop / interrupt agent"}
+          >
+            ⏹ {hi ? "रोकें (Barge-In)" : "Stop / Interrupt"}
+          </button>
+        )}
+
+        <span className="eyebrow">{hi ? "AI हेल्थकेयर वॉइस एजेंट" : "HEALTHCARE VOICE AGENT"}</span>
+        <h2>{hi ? "मैं आज आपकी क्या सहायता कर सकता हूँ?" : "What healthcare task can I help with?"}</h2>
         <p>
-          {hi
-            ? "सामान्य स्वास्थ्य जानकारी पूछें या पोर्टल में मदद लें। आपातकालीन लक्षणों की जाँच स्वचालित रूप से पहले होती है।"
-            : "Ask general health-information questions or get help navigating the care directory. Deterministic emergency triage pre-screens every inquiry."}
+          {clinicAgentConfig
+            ? (hi ? clinicAgentConfig.agent_greeting_hi : clinicAgentConfig.agent_greeting_en)
+            : (hi
+              ? "लक्षण जानकारी, लाइव डॉक्टर स्लॉट बुकिंग, क्लिनिक FAQ, दवा रिफिल अनुरोध और स्टाफ हैंडऑफ़ — हर संदेश की आपातकालीन जाँच पहले होती है।"
+              : "Multi-turn intake, live verified doctor & IST slot lookup, clinic FAQs, refill-request routing, and warm staff handoff — with emergency screening first.")}
         </p>
+
+        {/* Live AI engine status pill (honest runtime telemetry) */}
+        {aiHealth && (
+          <div className="cv-ai-health-pill" role="status">
+            <span className={`cv-dot ${aiHealth.ai_provider?.live_reachable ? "ok" : "warn"}`} aria-hidden="true" />
+            <span>
+              {aiHealth.ai_provider?.live_reachable
+                ? `${aiHealth.ai_provider.provider} · ${aiHealth.ai_provider.model}`
+                : (hi ? "फ़ॉलबैक मोड तैयार (लाइव LLM अनुपलब्ध)" : "Offline / Fallback Ready (Live LLM unreachable)")}
+            </span>
+            <span>· RAG {aiHealth.rag_documents_count ?? 0} docs</span>
+          </div>
+        )}
+
+        {/* Clinic selector & Voice Language selector */}
+        <div className="cv-agent-selectors">
+          <label>
+            <span>{hi ? "क्लिनिक संदर्भ" : "Clinic scope"}</span>
+            <select value={selectedHospitalId} onChange={(e) => setSelectedHospitalId(e.target.value)}>
+              <option value="">{hi ? "सभी सत्यापित क्लिनिक" : "All verified clinics"}</option>
+              {hospitals.map((h) => (
+                <option key={h.id} value={h.id}>{h.name} ({h.city})</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>{hi ? "वॉइस भाषा" : "Voice language"}</span>
+            <select value={voiceLang} onChange={(e) => setVoiceLang(e.target.value)}>
+              <option value="en">English (en-IN)</option>
+              <option value="hi">हिन्दी / Hinglish (hi-IN)</option>
+            </select>
+          </label>
+        </div>
 
         {/* Conversation Consent & Privacy Controls */}
         <div className="cv-conversation-bar">
@@ -627,69 +1010,300 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
 
         <div className="disclaimer">
           {hi
-            ? "नाम, व्यक्तिगत संपर्क विवरण या पहचान योग्य स्वास्थ्य जानकारी साझा न करें। आपात स्थिति में 112 या 108 डायल करें।"
-            : "Do not share personal identifying details. For acute red-flag symptoms, contact emergency services (112, 108, or Tele-MANAS 14416) immediately."}
+            ? "नाम, फ़ोन नंबर, आधार या व्यक्तिगत पहचान विवरण साझा न करें। आपात स्थिति में 112 या 108 डायल करें।"
+            : "Do not share personal identifying details. CareVoice never diagnoses or prescribes. For emergencies, call 112, 108, or Tele-MANAS 14416 immediately."}
         </div>
       </div>
 
       <section className="card chat-card" aria-label="CareVoice conversation">
+        {/* Specialty Care Navigator Selector (single local model, non-diagnostic intake guides) */}
+        {specialists.length > 0 && (
+          <div className="cv-specialist-section" aria-label={hi ? "विशेषता देखभाल मार्गदर्शक" : "Specialty Care Navigators"}>
+            <div className="cv-specialist-header">
+              <strong>{hi ? "विशेषता देखभाल मार्गदर्शक" : "Specialty Care Navigators"}</strong>
+              <span className="cv-specialist-badge">
+                {hi ? "गैर-निदानात्मक गाइड · डॉक्टर नहीं" : "Non-diagnostic intake guide · Not a doctor"}
+              </span>
+            </div>
+            <div className="cv-specialist-bar" role="tablist">
+              {specialists.map((nav) => {
+                const active = nav.id === selectedSpecialistId;
+                return (
+                  <button
+                    key={nav.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`cv-specialist-pill ${active ? "active" : ""}`}
+                    onClick={() => {
+                      setSelectedSpecialistId(nav.id);
+                      setSelectedIntentHint(nav.id === "clinic_desk" ? "appointment_scheduling_assist" : null);
+                    }}
+                  >
+                    <span aria-hidden="true">{nav.icon}</span>
+                    <span>{hi ? nav.title_hi : nav.title_en}</span>
+                    <small className="cv-specialist-count">{nav.verified_doctors_count}</small>
+                  </button>
+                );
+              })}
+            </div>
+            {activeSpecialist && (
+              <div className="cv-specialist-info">
+                <div>
+                  <div className="cv-specialist-desc">
+                    {hi ? activeSpecialist.description_hi : activeSpecialist.description_en}
+                    {" · "}
+                    <strong>
+                      {activeSpecialist.verified_doctors_count}{" "}
+                      {hi ? "सत्यापित डॉक्टर उपलब्ध" : "verified CareVoice clinician(s)"}
+                    </strong>
+                  </div>
+                  <div className="cv-specialist-helpline">
+                    {activeSpecialist.id === "mental_wellness" ? (
+                      <a href="tel:14416" className="cv-helpline-link">
+                        ☎️ {hi ? "24×7 टेली-मानस 14416" : "24×7 Tele-MANAS 14416"}
+                      </a>
+                    ) : (
+                      <span>{hi ? activeSpecialist.red_flags_hi : activeSpecialist.red_flags_en}</span>
+                    )}
+                  </div>
+                </div>
+                <div className="cv-specialist-prompts">
+                  {(hi ? activeSpecialist.starter_prompts_hi : activeSpecialist.starter_prompts_en).map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className="cv-filter-chip"
+                      disabled={busy || transcriptionBusy}
+                      onClick={() => dispatchPrompt(prompt, activeSpecialist.id === "clinic_desk" ? "appointment_scheduling_assist" : null)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 6 Workflow Quick-Launchers */}
+        <div className="cv-workflow-launchers" aria-label={hi ? "वॉइस वर्कफ़्लो शॉर्टकट" : "Voice agent workflows"}>
+          {visibleLaunchers.map((wf) => (
+            <button
+              key={wf.id}
+              type="button"
+              className="cv-workflow-chip"
+              disabled={busy || transcriptionBusy}
+              onClick={() => launchWorkflow(wf)}
+            >
+              <span aria-hidden="true">{wf.icon}</span>
+              <span>{hi ? wf.hi : wf.en}</span>
+            </button>
+          ))}
+        </div>
+
         <div className="chat-messages" aria-live="polite">
           {!messages.length && (
             <p className="chat-empty">
               {hi
-                ? "आपकी बातचीत यहाँ दिखाई देगी। लिखकर या बोलकर शुरू करें।"
-                : "Your conversation will appear here. Start by typing or using voice input."}
+                ? "ऊपर कोई वर्कफ़्लो चुनें या लिखकर / बोलकर शुरू करें। लाइव डॉक्टर स्लॉट, क्लिनिक FAQ और रिफिल अनुरोध सीधे काम करते हैं।"
+                : "Pick a workflow above, type, or speak to begin. Live IST doctor slots, clinic FAQs, refill-request routing, and warm staff handoffs work directly in chat."}
             </p>
           )}
           {messages.map((message, index) => (
             <article className={`chat-message cv-msg-enter ${message.role}`} style={{ animationDelay: `${Math.min(index, 4) * 35}ms` }} key={`${index}-${message.role}`}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+              <div className="cv-msg-meta-row">
                 <b>{message.role === "user" ? (hi ? "आप" : "You") : "CareVoice"}</b>
-                {message.role === "assistant" && message.urgency && (
-                  <span
-                    className={`cv-urgency-badge ${
-                      message.urgency === "emergency"
-                        ? "emergency"
-                        : message.urgency === "urgent"
-                        ? "urgent"
-                        : "routine"
-                    }`}
-                  >
-                    {message.urgency === "emergency" ? "🚨 Emergency" : message.urgency === "urgent" ? "⚠️ Urgent" : "ℹ️ Guidance"}
-                  </span>
-                )}
+                <div className="cv-msg-badges">
+                  {message.role === "assistant" && message.specialist_title && (
+                    <span className="cv-engine-badge">{message.specialist_title}</span>
+                  )}
+                  {message.role === "assistant" && message.engine_mode && (
+                    <span className={`cv-engine-badge mode-${message.engine_mode}`}>
+                      {engineModeLabel(message.engine_mode, hi)}
+                    </span>
+                  )}
+                  {message.role === "assistant" && message.urgency && (
+                    <span
+                      className={`cv-urgency-badge ${
+                        message.urgency === "emergency"
+                          ? "emergency"
+                          : message.urgency === "urgent"
+                          ? "urgent"
+                          : "routine"
+                      }`}
+                    >
+                      {message.urgency === "emergency" ? "🚨 Emergency" : message.urgency === "urgent" ? "⚠️ Urgent" : "ℹ️ Guidance"}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <p>{message.content}</p>
 
-              {/* Module 4: Conflicting Clinical Guidance Alert */}
+              {/* Real measured latency telemetry */}
+              {message.role === "assistant" && (message.total_latency_ms !== null && message.total_latency_ms !== undefined) && (
+                <div className="cv-latency-strip" aria-label={hi ? "मापी गई विलंबता" : "Measured turnaround latency"}>
+                  {message.triage_latency_ms != null && <span>{hi ? "ट्राइएज" : "Triage"}: {message.triage_latency_ms}ms</span>}
+                  {message.llm_latency_ms != null && <span>LLM: {message.llm_latency_ms}ms</span>}
+                  <span>{hi ? "कुल" : "Total"}: {message.total_latency_ms}ms</span>
+                  {message.active_model && <span>{message.active_model}</span>}
+                </div>
+              )}
+
+              {message.role === "assistant" && message.offline_notice && (
+                <div className="cv-alert cv-alert-warning" style={{ margin: "8px 0", fontSize: "0.84rem" }}>
+                  ℹ️ {message.offline_notice}
+                </div>
+              )}
+
               {message.role === "assistant" && message.conflicting_sources && (
                 <div className="cv-alert cv-alert-warning" style={{ margin: "8px 0" }}>
                   <div style={{ fontWeight: "700" }}>⚠️ Conflicting Clinical Guidance Detected:</div>
                   <div style={{ fontSize: "0.88rem", marginTop: "2px" }}>
-                    Retrieved public-health sources provide differing urgent-care or triage recommendations. CareVoice does not select or synthesize conflicting guidance. Please consult a qualified clinician immediately, or call 112/108 if symptoms worsen.
+                    Retrieved public-health sources provide differing urgent-care recommendations. Consult a qualified clinician immediately, or call 112/108 if symptoms worsen.
                   </div>
                 </div>
               )}
 
-              {/* Module 4: Insufficient Reference Material Notice */}
               {message.role === "assistant" && message.insufficient_reference_material && (
                 <div className="cv-alert cv-alert-warning" style={{ margin: "8px 0", background: "var(--cv-surface-tint)", borderColor: "var(--cv-accent-soft)" }}>
-                  <div style={{ fontWeight: "700" }}>ℹ️ Clinical Reference Gap (Threshold &lt; 0.45):</div>
+                  <div style={{ fontWeight: "700" }}>ℹ️ Clinical Reference Gap:</div>
                   <div style={{ fontSize: "0.88rem", marginTop: "2px" }}>
-                    No verified public-health source reached the required clinical evidence threshold for this query. This response is limited to general educational orientation, not clinical guidance.
+                    No verified public-health source met the clinical evidence threshold for this query. Discuss personal symptoms with a qualified clinician.
                   </div>
                 </div>
               )}
 
-              {/* Module 4: Precautionary Escalation Note */}
               {message.role === "assistant" && message.precautionary_escalation_note && (
                 <div style={{ padding: "8px 12px", background: "var(--cv-surface-soft)", borderRadius: "6px", margin: "8px 0", fontSize: "0.85rem", borderLeft: "3px solid var(--cv-accent)" }}>
                   <strong>Precautionary Escalation:</strong> {message.precautionary_escalation_note}
                 </div>
               )}
 
-              {/* Expandable Clinical Evidence & Uncertainty Panel */}
+              {/* Live Open IST Slot Action Cards */}
+              {message.role === "assistant" && message.suggested_slots?.length > 0 && (
+                <div className="cv-action-section">
+                  <div className="cv-action-title">📅 {hi ? "लाइव उपलब्ध IST स्लॉट (30-मिनट)" : "Live Open IST Slots (30-min)"}</div>
+                  <div className="cv-slot-grid">
+                    {message.suggested_slots.map((slot) => {
+                      const slotKey = `${slot.doctor_id}-${slot.scheduled_for}`;
+                      const isBooked = bookedSlotKeys.has(slotKey);
+                      const isBooking = bookingSlotKey === slotKey;
+                      return (
+                        <div key={slotKey} className="cv-slot-card">
+                          <div>
+                            <strong>{displayDoctorName(slot.doctor_name)}</strong>
+                            <small>{slot.specialty} · {slot.consultation_type.replace("_", " ")} · ₹{Math.round((slot.fee_minor || 0) / 100)}</small>
+                            <small className="cv-slot-time">{slot.display_label}{slot.hospital_name ? ` · ${slot.hospital_name}` : ""}</small>
+                          </div>
+                          <button
+                            type="button"
+                            className="cv-doctor-book-btn"
+                            disabled={isBooked || isBooking}
+                            onClick={() => bookSlotDirectly(slot)}
+                          >
+                            {isBooking && <InlineSpinner />}
+                            {isBooked ? (hi ? "✓ बुक हुआ" : "✓ Booked") : (hi ? "1-क्लिक बुक" : "Book Slot")}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Live Clinic FAQ Cards */}
+              {message.role === "assistant" && message.clinic_faqs?.length > 0 && (
+                <div className="cv-action-section">
+                  <div className="cv-action-title">🏥 {hi ? "सत्यापित क्लिनिक जानकारी व नीतियाँ" : "Verified Clinic FAQs & Policies"}</div>
+                  <div className="cv-faq-card-list">
+                    {message.clinic_faqs.map((faq) => (
+                      <div key={faq.id} className="cv-faq-mini-card">
+                        <div className="cv-faq-mini-head">
+                          <span className="cv-faq-cat">{faq.category}</span>
+                          <strong>{faq.hospital_name}</strong>
+                        </div>
+                        <div style={{ fontWeight: 600, fontSize: "0.86rem", marginTop: "4px" }}>{faq.question}</div>
+                        <div style={{ fontSize: "0.84rem", marginTop: "2px", color: "var(--cv-text-secondary)" }}>{faq.answer}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Safe Medication Refill Request Routing Card */}
+              {message.role === "assistant" && message.refill_request && (
+                <div className="cv-action-section cv-refill-card">
+                  <div className="cv-action-title">💊 {hi ? "सुरक्षित रिफिल समीक्षा अनुरोध" : "Safe Medication Refill Request"}</div>
+                  <p style={{ margin: "4px 0 8px", fontSize: "0.84rem" }}>{message.refill_request.safety_notice}</p>
+                  {message.refill_request.last_prescription_ref && (
+                    <div className="cv-subtle" style={{ marginBottom: "8px" }}>
+                      {hi ? "अंतिम हस्ताक्षरित Rx संदर्भ:" : "Latest finalized Rx reference:"} <strong>{message.refill_request.last_prescription_ref}</strong>
+                    </div>
+                  )}
+                  <div className="cv-inline-actions">
+                    <button
+                      type="button"
+                      className="cv-doctor-book-btn"
+                      disabled={sentHandoffKeys.has(`refill-${index}`) || sendingHandoffKey === `refill-${index}`}
+                      onClick={() => sendStructuredEscalation(message.refill_request, `refill-${index}`)}
+                    >
+                      {sendingHandoffKey === `refill-${index}` && <InlineSpinner />}
+                      {sentHandoffKeys.has(`refill-${index}`)
+                        ? (hi ? "✓ क्लिनिक को भेजा गया" : "✓ Routed to Clinic")
+                        : (hi ? "क्लिनिक को रिफिल अनुरोध भेजें →" : "Route Refill Request to Clinic →")}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Post-Visit Follow-Up Items */}
+              {message.role === "assistant" && message.followup_items?.length > 0 && (
+                <div className="cv-action-section">
+                  <div className="cv-action-title">🗂️ {hi ? "आपके अपॉइंटमेंट व हस्ताक्षरित रिकॉर्ड" : "Your Appointments & Finalized Records"}</div>
+                  <div className="cv-faq-card-list">
+                    {message.followup_items.map((item, idx) => (
+                      <div key={`${item.type}-${idx}`} className="cv-faq-mini-card">
+                        <strong>{item.title}</strong>
+                        <div className="cv-subtle" style={{ marginTop: "2px" }}>{item.subtitle}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Warm Human Escalation Handoff Card */}
+              {message.role === "assistant" && message.handoff_summary && (message.intent === "human_escalation" || message.intent === "post_visit_followup") && (
+                <div className="cv-action-section cv-handoff-card">
+                  <div className="cv-action-title">🤝 {message.handoff_summary.label}</div>
+                  <p style={{ margin: "4px 0 8px", fontSize: "0.82rem", color: "var(--cv-text-secondary)" }}>
+                    {message.handoff_summary.summary}
+                  </p>
+                  <div className="cv-inline-actions">
+                    <button
+                      type="button"
+                      className="cv-doctor-book-btn"
+                      disabled={sentHandoffKeys.has(`handoff-${index}`) || sendingHandoffKey === `handoff-${index}`}
+                      onClick={() => sendStructuredEscalation(message.handoff_summary, `handoff-${index}`)}
+                    >
+                      {sendingHandoffKey === `handoff-${index}` && <InlineSpinner />}
+                      {sentHandoffKeys.has(`handoff-${index}`)
+                        ? (hi ? "✓ स्टाफ को भेजा गया" : "✓ Sent to Clinic Desk")
+                        : (hi ? "सारांश सहित एस्केलेट करें →" : "Escalate with Summary →")}
+                    </button>
+                    <button
+                      type="button"
+                      className="cv-button cv-button-quiet"
+                      onClick={() => openCallbackModal(message.handoff_summary)}
+                    >
+                      {hi ? "सारांश संपादित करें" : "Edit & Send"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Verified RAG Citations */}
               {message.role === "assistant" && message.citations?.length > 0 && (
                 <details className="chat-citations" open>
                   <summary style={{ cursor: "pointer", fontWeight: "600", color: "var(--cv-accent-text)", marginBottom: "0.5rem", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
@@ -722,7 +1336,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
                 </details>
               )}
 
-              {/* Doctor recommendation cards */}
+              {/* Verified Doctor Recommendation Cards */}
               {message.role === "assistant" && message.recommended_doctors?.length > 0 && (
                 <div className="cv-doctor-recommendations">
                   <div className="cv-doctor-recommendations-title">
@@ -733,7 +1347,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
                     {message.recommended_doctors.map((doc) => (
                       <div key={doc.doctor_id} className="cv-doctor-card">
                         <div className="cv-doctor-card-header">
-                          <h4 className="cv-doctor-card-name">Dr. {doc.doctor_name}</h4>
+                          <h4 className="cv-doctor-card-name">{displayDoctorName(doc.doctor_name)}</h4>
                           <div className="cv-doctor-card-specialty">{doc.specialty}</div>
                           {doc.hospital_name && (
                             <div className="cv-doctor-card-hospital">🏥 {doc.hospital_name}</div>
@@ -747,9 +1361,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
                           </ul>
                         )}
                         <div className="cv-doctor-card-footer">
-                          <span className="cv-doctor-card-fee">
-                            ₹{Math.round(doc.fee_minor / 100)}
-                          </span>
+                          <span className="cv-doctor-card-fee">₹{Math.round((doc.fee_minor || 0) / 100)}</span>
                           {(onBookDoctor || onNavigate) && (
                             <button
                               type="button"
@@ -768,12 +1380,21 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
 
               {message.role === "assistant" && (
                 <div className="cv-assistant-message-actions">
-                  <button className="text-button" type="button" onClick={() => speak(message.content)}>
-                    🔊 {hi ? "ज़ोर से सुनें" : "Read aloud"}
+                  <button className="text-button" type="button" onClick={() => (speaking ? stopSpeaking() : speak(message.content))}>
+                    {speaking ? (hi ? "⏹ सुनना रोकें" : "⏹ Stop audio") : (hi ? "🔊 ज़ोर से सुनें" : "🔊 Read aloud")}
                   </button>
                   <button className="text-button cv-copy-btn" type="button" onClick={() => copyReply(message.content, index)}>
                     {copiedIndex === index ? (hi ? "✓ कॉपी हुआ" : "✓ Copied") : (hi ? "📋 कॉपी" : "📋 Copy")}
                   </button>
+                  {message.handoff_summary && message.intent === "symptom_intake_and_guidance" && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => openCallbackModal(message.handoff_summary)}
+                    >
+                      👤 {hi ? "सारांश सहित स्टाफ से बात" : "Escalate with summary"}
+                    </button>
+                  )}
                   {token && index === messages.length - 1 && (
                     <button
                       className="cv-button cv-button-quiet"
@@ -800,8 +1421,8 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
           {busy && (
             <ThinkingIndicator
               variant="waveform"
-              stage={hi ? "लक्षणों की जाँच और क्लिनिकल संदर्भ देखा जा रहा है…" : "Screening symptoms & checking clinical references…"}
-              subtext={hi ? "आपातकालीन नियम व सत्यापित स्वास्थ्य स्रोत" : "Safety triage & verified public-health sources"}
+              stage={phaseText}
+              subtext={hi ? "सुरक्षा गेट + लाइव क्लिनिक डेटा + सत्यापित RAG" : "Emergency gate + live clinic data + verified RAG"}
             />
           )}
           <div ref={chatEndRef} aria-hidden="true" />
@@ -820,7 +1441,7 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
           {(hi
             ? [
                 "अवधि: 2-3 दिन से",
-                "लक्षण की गंभीरता: मध्यम",
+                "गंभीरता: मध्यम",
                 "तापमान: 100-101°F",
                 "सांस लेने में कठिनाई नहीं है",
               ]
@@ -864,7 +1485,11 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
             aria-label={hi ? "संदेश" : "Message"}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder={hi ? "सामान्य स्वास्थ्य प्रश्न लिखें…" : "Type a health or portal navigation question…"}
+            placeholder={
+              hi
+                ? "लक्षण, डॉक्टर स्लॉट, क्लिनिक FAQ, रिफिल अनुरोध या स्टाफ सहायता लिखें…"
+                : "Ask about symptoms, live doctor slots, clinic FAQs, refill requests, or staff handoff…"
+            }
             maxLength={4000}
             rows={2}
           />
@@ -883,19 +1508,20 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
               disabled={busy || transcriptionBusy}
             >
               {listening
-                ? hi
-                  ? "सुनना बंद करें"
-                  : "Stop listening"
-                : hi
-                ? "🎙 बोलकर पूछें"
-                : "🎙 Use voice"}
+                ? (hi ? "⏹ सुनना बंद करें" : "⏹ Stop listening")
+                : (hi ? "🎙 बोलकर पूछें" : "🎙 Use voice")}
             </button>
+            {speaking && (
+              <button className="secondary" type="button" onClick={stopSpeaking}>
+                ⏹ {hi ? "रोकें" : "Stop speaking"}
+              </button>
+            )}
             <button
               className="secondary"
               type="button"
-              onClick={openCallbackModal}
+              onClick={() => openCallbackModal(messages.slice().reverse().find((m) => m.handoff_summary)?.handoff_summary || null)}
             >
-              {hi ? "👤 क्लिनिक स्टाफ से बात करें" : "👤 Request human callback"}
+              {hi ? "👤 क्लिनिक स्टाफ" : "👤 Request human callback"}
             </button>
             <button
               className="primary"
@@ -904,15 +1530,12 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
             >
               {busy && <InlineSpinner />}
               {busy
-                ? hi
-                  ? "भेज रहे हैं…"
-                  : "Sending…"
-                : hi
-                ? "संदेश भेजें →"
-                : "Send message →"}
+                ? (hi ? "भेज रहे हैं…" : "Sending…")
+                : (hi ? "संदेश भेजें →" : "Send message →")}
             </button>
           </div>
         </form>
+
         <Modal
           isOpen={callbackOpen}
           onClose={() => setCallbackOpen(false)}
@@ -922,8 +1545,8 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
           <form className="cv-form" onSubmit={submitCallbackRequest}>
             <p className="cv-subtle">
               {hi
-                ? "यदि AI मदद नहीं कर सकता या आप किसी व्यक्ति से बात करना चाहते हैं, तो संक्षिप्त गैर-निदानात्मक संदेश भेजें। आपातकाल में 112 या 108 पर कॉल करें।"
-                : "Send a brief non-diagnostic request to a verified clinic desk. For emergencies, call 112 or 108 immediately."}
+                ? "गैर-निदानात्मक संदेश और संक्षिप्त सारांश क्लिनिक डेस्क को भेजा जाएगा। आपातकाल में 112 या 108 पर कॉल करें।"
+                : "Send a sanitized handoff summary to a verified clinic desk so you never repeat yourself. For emergencies, call 112 or 108."}
             </p>
             <label>
               {hi ? "क्लिनिक / अस्पताल" : "Clinic / hospital"}
@@ -942,6 +1565,8 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
                 {hi ? "कारण" : "Reason"}
                 <select value={callbackForm.reason} onChange={(e) => setCallbackForm({ ...callbackForm, reason: e.target.value })}>
                   <option value="human_requested">{hi ? "मानव सहायता चाहिए" : "Speak with a human"}</option>
+                  <option value="refill_request">{hi ? "दवा रिफिल समीक्षा अनुरोध" : "Medication refill request"}</option>
+                  <option value="post_visit_followup">{hi ? "फ़ॉलो-अप प्रश्न" : "Post-visit follow-up"}</option>
                   <option value="low_confidence">{hi ? "AI उत्तर स्पष्ट नहीं था" : "AI reply unclear / low confidence"}</option>
                   <option value="complex_query">{hi ? "जटिल प्रश्न" : "Complex clinic question"}</option>
                   <option value="payment_help">{hi ? "भुगतान सहायता" : "Billing / payment help"}</option>
@@ -956,15 +1581,15 @@ export default function VoiceAssistant({ token, language = "en", onNavigate, onB
               </label>
             </div>
             <label>
-              {hi ? "संक्षिप्त विवरण *" : "How can our team help? *"}
+              {hi ? "संक्षिप्त विवरण *" : "Handoff summary *"}
               <textarea
                 required
                 minLength={5}
                 maxLength={1000}
-                rows={3}
+                rows={4}
                 value={callbackForm.summary}
                 onChange={(e) => setCallbackForm({ ...callbackForm, summary: e.target.value })}
-                placeholder={hi ? "उदा. मुझे अपॉइंटमेंट समय व OPD शुल्क के बारे में जानकारी चाहिए।" : "e.g., I need help confirming OPD hours and booking a follow-up visit."}
+                placeholder={hi ? "उदा. मुझे अपॉइंटमेंट समय व OPD शुल्क के बारे में जानकारी चाहिए।" : "e.g., Need help confirming OPD hours and booking a follow-up visit."}
               />
             </label>
             <div className="cv-inline-actions" style={{ justifyContent: "flex-end" }}>

@@ -95,6 +95,9 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
     follow_up_instructions: "",
     is_ai_draft: false,
   });
+  const [clinicianShorthand, setClinicianShorthand] = useState("");
+  const [noteDraftMeta, setNoteDraftMeta] = useState(null);
+  const [dictatingSoap, setDictatingSoap] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
 
   // Prescription Form State
@@ -190,6 +193,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
           patient_user_id: Number(selectedPatientId),
           appointment_id: noteForm.appointment_id ? Number(noteForm.appointment_id) : null,
           symptoms_context: noteForm.chief_complaint || "Patient clinical evaluation",
+          clinician_notes: clinicianShorthand.trim() || null,
         }),
       });
       setNoteForm({
@@ -203,7 +207,12 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
         follow_up_instructions: draft.follow_up_instructions || "",
         is_ai_draft: true,
       });
-      const msg = "✨ AI draft note generated from encounter context. Please review and verify all details before saving.";
+      setNoteDraftMeta({
+        allergies: draft.allergies_considered || [],
+        vitals: draft.vitals_included || [],
+        previsitSource: draft.previsit_source || null,
+      });
+      const msg = "✨ AI SOAP draft generated (allergy-, vitals-, and pre-visit-aware). Kept as draft until you sign.";
       setNotice(msg);
       toast(msg, "info", { language });
     } catch (err) {
@@ -992,8 +1001,59 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                       {isHindi ? "AI ड्राफ़्ट — चिकित्सक समीक्षा आवश्यक" : "AI Draft — Clinician Review Required"}
                     </span>
                     {isHindi ? "हस्ताक्षर करने से पहले सभी क्लिनिकल विवरण सत्यापित करें।" : "Review and verify all clinical observations before electronically signing."}
+                    {noteDraftMeta && (
+                      <div style={{ marginTop: "6px", fontSize: "0.8rem" }}>
+                        {noteDraftMeta.previsitSource ? `Pre-visit: ${noteDraftMeta.previsitSource} · ` : ""}
+                        Vitals: {noteDraftMeta.vitals?.length ? noteDraftMeta.vitals.join(", ") : "None on file"} ·{" "}
+                        Allergies checked: {noteDraftMeta.allergies?.length ? noteDraftMeta.allergies.join(", ") : "None recorded"}
+                      </div>
+                    )}
                   </div>
                 )}
+
+                <div className="cv-clinician-dictation-box" style={{ marginBottom: "1rem" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "6px" }}>
+                    <label style={{ fontSize: "0.85rem", fontWeight: "bold", margin: 0 }}>
+                      🎙️ {isHindi ? "डॉक्टर वॉइस डिक्टेशन / संक्षिप्त नोट्स" : "Voice Dictation / Shorthand Findings (feeds AI SOAP Draft)"}
+                    </label>
+                    <button
+                      type="button"
+                      className="cv-btn cv-btn-sm cv-btn-secondary"
+                      onClick={() => {
+                        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+                        if (!SR) {
+                          toast("Browser voice dictation is unavailable; please type shorthand findings.", "warning", { language });
+                          return;
+                        }
+                        if (dictatingSoap) return;
+                        const rec = new SR();
+                        rec.lang = isHindi ? "hi-IN" : "en-IN";
+                        rec.interimResults = false;
+                        rec.onresult = (ev) => {
+                          const txt = ev.results?.[0]?.[0]?.transcript || "";
+                          if (txt) setClinicianShorthand((prev) => (prev ? `${prev} ${txt}` : txt));
+                        };
+                        rec.onend = () => setDictatingSoap(false);
+                        rec.onerror = () => setDictatingSoap(false);
+                        setDictatingSoap(true);
+                        try {
+                          rec.start();
+                        } catch {
+                          setDictatingSoap(false);
+                        }
+                      }}
+                    >
+                      {dictatingSoap ? "Listening…" : (isHindi ? "बोलकर लिखें" : "Dictate Findings")}
+                    </button>
+                  </div>
+                  <textarea
+                    className="cv-input"
+                    rows={2}
+                    placeholder={isHindi ? "उदा. BP 126/82, SpO2 98%, गले में हल्की सूजन, कोई सांस की तकलीफ नहीं…" : "e.g., BP 126/82, SpO2 98%, mild throat erythema, clear chest bilaterally…"}
+                    value={clinicianShorthand}
+                    onChange={(e) => setClinicianShorthand(e.target.value)}
+                  />
+                </div>
 
                 <div style={{ display: "grid", gap: "0.8rem" }}>
                   <div>

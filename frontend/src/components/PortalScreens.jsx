@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import PublicTriage from "./PublicTriage";
 import Modal from "./Modal";
+import ModalPortal from "./ModalPortal";
 import ProviderDetailModal from "./ProviderDetailModal";
 import AppointmentHistoryModal from "./AppointmentHistoryModal";
 import AppointmentRescheduleModal from "./AppointmentRescheduleModal";
@@ -1795,6 +1796,7 @@ export function CareDirectoryPage({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const bookDialogRef = useRef(null);
+  const bookBodyRef = useRef(null);
   const bookingTriggerRef = useRef(null);
   const savingRef = useRef(saving);
   const profileDetailsRef = useRef({});
@@ -1876,7 +1878,8 @@ export function CareDirectoryPage({
   }, [preselectedDoctor, canBook, token, onPreselectedHandled]);
   useEffect(() => {
     if (!selectedDoctor) return undefined;
-    bookDialogRef.current?.querySelector("input, select, button")?.focus();
+    if (bookBodyRef.current) bookBodyRef.current.scrollTop = 0;
+    bookDialogRef.current?.querySelector("button, input, select, textarea")?.focus?.({ preventScroll: true });
     function closeOnEscape(event) {
       if (event.key === "Escape" && !savingRef.current) setSelectedDoctor(null);
       if (event.key === "Tab" && bookDialogRef.current) {
@@ -1885,17 +1888,17 @@ export function CareDirectoryPage({
         const last = focusable[focusable.length - 1];
         if (event.shiftKey && document.activeElement === first) {
           event.preventDefault();
-          last?.focus();
+          last?.focus?.({ preventScroll: true });
         } else if (!event.shiftKey && document.activeElement === last) {
           event.preventDefault();
-          first?.focus();
+          first?.focus?.({ preventScroll: true });
         }
       }
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => {
       window.removeEventListener("keydown", closeOnEscape);
-      bookingTriggerRef.current?.focus();
+      bookingTriggerRef.current?.focus?.({ preventScroll: true });
     };
   }, [selectedDoctor]);
 
@@ -2129,32 +2132,35 @@ export function CareDirectoryPage({
         </>
       )}
       {selectedDoctor && (
-        <div className="cv-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setSelectedDoctor(null); }}>
-          <section ref={bookDialogRef} className="cv-dialog" role="dialog" aria-modal="true" aria-labelledby="cv-book-title" aria-describedby="cv-book-description">
-            <div className="cv-dialog-header">
-              <div>
-                <span className="eyebrow">{hi ? "अपॉइंटमेंट" : "APPOINTMENT"}</span>
-                <h2 id="cv-book-title">{hi ? "अपॉइंटमेंट बुक करें" : "Book a visit"}</h2>
-                <p id="cv-book-description" className="cv-subtle" style={{ margin: 0 }}>{selectedDoctor.full_name} · {selectedDoctor.specialty}</p>
+        <ModalPortal>
+          <div className="cv-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setSelectedDoctor(null); }}>
+            <section ref={bookDialogRef} className="cv-dialog" role="dialog" aria-modal="true" aria-labelledby="cv-book-title" aria-describedby="cv-book-description">
+              <div className="cv-dialog-header">
+                <div>
+                  <span className="eyebrow">{hi ? "अपॉइंटमेंट" : "APPOINTMENT"}</span>
+                  <h2 id="cv-book-title">{hi ? "अपॉइंटमेंट बुक करें" : "Book a visit"}</h2>
+                  <p id="cv-book-description" className="cv-subtle" style={{ margin: 0 }}>{selectedDoctor.full_name} · {selectedDoctor.specialty}</p>
+                </div>
+                <button className="cv-dialog-close" type="button" aria-label={hi ? "बंद करें" : "Close"} disabled={saving} onClick={() => setSelectedDoctor(null)}>×</button>
               </div>
-              <button className="cv-dialog-close" type="button" aria-label={hi ? "बंद करें" : "Close"} disabled={saving} onClick={() => setSelectedDoctor(null)}>×</button>
-            </div>
-            <div className="cv-dialog-body">
-              <p className="cv-subtle">{selectedDoctor.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")} · {hi ? "परामर्श शुल्क" : "Consultation fee"}: <strong>{formatMoney(selectedDoctor.fee_minor)}</strong>. {hi ? "अभी अग्रिम भुगतान आवश्यक नहीं है; क्लिनिक बाद में इनवॉइस जारी कर सकता है।" : "No advance payment is required for booking; the clinic may issue an invoice afterward."}</p>
-              {selectedDoctor.schedules?.length ? <div className="cv-subtle">{selectedDoctor.schedules.filter((item) => item.is_active).map((item) => <p key={item.id}>{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][item.day_of_week]} · {item.starts_at.slice(0, 5)}–{item.ends_at.slice(0, 5)} ({item.timezone})</p>)}</div> : <p className="cv-subtle">{hi ? "डॉक्टर की समय-सारणी उपलब्ध नहीं है।" : "No published schedule is available."}</p>}
-              {bookingError && <InlineError message={bookingError} />}
-              <form id="cv-book-visit-form" className="cv-form" onSubmit={bookVisit}>
-                <label>{hi ? "परामर्श का प्रकार" : "Consultation type"}<select value={consultationType} onChange={(event) => { setConsultationType(event.target.value); setScheduledFor(""); }}>{(selectedDoctor.consultation_types || ["in_person"]).map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}</select></label>
-                <AppointmentSlotPicker token={token} doctorId={selectedDoctor.id} consultationType={consultationType} value={scheduledFor} onChange={setScheduledFor} language={language} />
-                <label>{hi ? "नोट (वैकल्पिक)" : "Note (optional)"}<textarea rows={3} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={hi ? "क्लिनिक के लिए संदेश" : "A short note for the clinic"} /></label>
-                <p className="cv-subtle">{hi ? "समय भारतीय मानक समय (IST) में दिखाए गए हैं।" : "Times are shown in Indian Standard Time (IST). Your booking is confirmed only after the clinic API succeeds."}</p>
-              </form>
-            </div>
-            <div className="cv-dialog-footer">
-              <button className="cv-button cv-button-primary cv-full" type="submit" form="cv-book-visit-form" disabled={saving || !scheduledFor}>{saving && <InlineSpinner />}{saving ? (hi ? "भेजा जा रहा है…" : "Submitting…") : (hi ? "अपॉइंटमेंट की पुष्टि करें" : "Confirm appointment")}</button>
-            </div>
-          </section>
-        </div>
+              <div ref={bookBodyRef} className="cv-dialog-body">
+                <p className="cv-subtle" style={{ marginTop: 0 }}>{selectedDoctor.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")} · {hi ? "परामर्श शुल्क" : "Consultation fee"}: <strong>{formatMoney(selectedDoctor.fee_minor)}</strong>. {hi ? "अभी अग्रिम भुगतान आवश्यक नहीं है; क्लिनिक बाद में इनवॉइस जारी कर सकता है।" : "No advance payment is required for booking; the clinic may issue an invoice afterward."}</p>
+                {selectedDoctor.schedules?.length ? <div className="cv-subtle">{selectedDoctor.schedules.filter((item) => item.is_active).map((item) => <p key={item.id}>{["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][item.day_of_week]} · {item.starts_at.slice(0, 5)}–{item.ends_at.slice(0, 5)} ({item.timezone})</p>)}</div> : <p className="cv-subtle">{hi ? "डॉक्टर की समय-सारणी उपलब्ध नहीं है।" : "No published schedule is available."}</p>}
+                {bookingError && <InlineError message={bookingError} />}
+                <form id="cv-book-visit-form" className="cv-form" onSubmit={bookVisit}>
+                  <label>{hi ? "परामर्श का प्रकार" : "Consultation type"}<select value={consultationType} onChange={(event) => { setConsultationType(event.target.value); setScheduledFor(""); }}>{(selectedDoctor.consultation_types || ["in_person"]).map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}</select></label>
+                  <AppointmentSlotPicker token={token} doctorId={selectedDoctor.id} consultationType={consultationType} value={scheduledFor} onChange={setScheduledFor} language={language} />
+                  <label>{hi ? "नोट (वैकल्पिक)" : "Note (optional)"}<textarea rows={3} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={hi ? "क्लिनिक के लिए संदेश" : "A short note for the clinic"} /></label>
+                  <p className="cv-subtle">{hi ? "समय भारतीय मानक समय (IST) में दिखाए गए हैं।" : "Times are shown in Indian Standard Time (IST). Your booking is confirmed only after the clinic API succeeds."}</p>
+                </form>
+              </div>
+              <div className="cv-dialog-footer">
+                <button className="cv-button cv-button-secondary" type="button" disabled={saving} onClick={() => setSelectedDoctor(null)}>{hi ? "रद्द करें" : "Cancel"}</button>
+                <button className="cv-button cv-button-primary" type="submit" form="cv-book-visit-form" disabled={saving || !scheduledFor} style={{ flex: "1 1 auto" }}>{saving && <InlineSpinner />}{saving ? (hi ? "भेजा जा रहा है…" : "Submitting…") : (hi ? "अपॉइंटमेंट की पुष्टि करें" : "Confirm appointment")}</button>
+              </div>
+            </section>
+          </div>
+        </ModalPortal>
       )}
       <ProviderDetailModal
         isOpen={Boolean(activeModalProfile)}

@@ -12,6 +12,7 @@ from app.models.clinical import (
     MedicalDocument,
     MedicalReport,
     PatientAllergy,
+    PatientVital,
     Prescription,
     PrescriptionItem,
 )
@@ -210,47 +211,153 @@ def draft_clinical_note_with_ai(
     appointment_id: int | None = None,
     conversation_id: int | None = None,
     symptoms_context: str | None = None,
+    clinician_notes: str | None = None,
 ) -> dict[str, Any]:
-    """Drafts an encounter-linked clinical note from patient consultation history.
+    """Drafts an encounter-linked SOAP clinical note aware of patient allergies, latest vitals,
+    saved pre-visit AI assessment context, and optional clinician dictation shorthand.
 
-    Marked explicitly as AI-generated and unapproved.
+    Always marked explicitly as is_ai_draft=True, status='draft' until the attending doctor signs.
     """
     patient = db.get(User, patient_user_id)
     patient_name = patient.full_name if patient else "Patient"
 
-    chief_complaint = symptoms_context or "General healthcare consultation"
-    hpi = "Patient presented for evaluation. "
-    if conversation_id:
-        conv = db.get(AssistantConversation, conversation_id)
-        if conv and conv.summary:
-            chief_complaint = conv.title or conv.summary
-            hpi += f"Preliminary AI triage noted: {conv.summary}."
-            if conv.urgency_level:
-                hpi += f" Urgency classified as {conv.urgency_level}."
+    # Gather patient allergies (active) for clinical safety visibility
+    allergy_rows = db.scalars(
+        select(PatientAllergy).where(
+            PatientAllergy.patient_user_id == patient_user_id,
+            PatientAllergy.is_active.is_(True),
+        )
+    ).all()
+    allergies = [
+        f"{a.allergen_or_condition} ({a.severity})" if a.severity else str(a.allergen_or_condition)
+        for a in allergy_rows
+        if a.allergen_or_condition
+    ]
 
-    exam_findings = "Vitals and physical examination to be conducted and verified by attending clinician."
-    assessment = f"Educational assessment: Evaluation for symptoms related to {chief_complaint}. Requires definitive in-person clinical diagnosis."
-    plan = (
-        "1. Complete clinical examination.\n"
-        "2. Order baseline diagnostic laboratory investigations if clinically indicated.\n"
-        "3. Review symptom progression and provide supportive symptomatic care."
+    # Gather latest recorded vitals if available
+    latest_vital = db.scalar(
+        select(PatientVital)
+        .where(PatientVital.patient_user_id == patient_user_id)
+        .order_by(PatientVital.recorded_at.desc())
+        .limit(1)
     )
-    follow_up = "Follow up in 3 to 5 days, or immediately proceed to emergency care if red-flag symptoms arise."
+    vitals_bits: list[str] = []
+    if latest_vital:
+        if latest_vital.bp_systolic and latest_vital.bp_diastolic:
+            vitals_bits.append(f"BP {latest_vital.bp_systolic}/{latest_vital.bp_diastolic} mmHg")
+        if latest_vital.heart_rate:
+            vitals_bits.append(f"HR {latest_vital.heart_rate} bpm")
+        if latest_vital.spo2:
+            vitals_bits.append(f"SpO2 {latest_vital.spo2}%")
+        if latest_vital.temperature_f:
+            vitals_bits.append(f"Temp {latest_vital.temperature_f}°F")
+
+    # Gather pre-visit consented AI conversation or assessment report context
+    previsit_source: str | None = None
+    previsit_excerpt = ""
+    urgency_label = ""
+    conv = None
+    if conversation_id:
+        conv = db.scalar(
+            select(AssistantConversation).where(
+                AssistantConversation.id == conversation_id,
+                AssistantConversation.user_id == patient_user_id,
+            )
+        )
+    else:
+        conv = db.scalar(
+            select(AssistantConversation)
+            .where(
+                AssistantConversation.user_id == patient_user_id,
+                AssistantConversation.consent_given.is_(True),
+            )
+            .order_by(AssistantConversation.updated_at.desc())
+            .limit(1)
+        )
+    if conv:
+        previsit_source = f"Pre-visit conversation #{conv.id}"
+        urgency_label = conv.urgency_level or ""
+        if conv.summary:
+            previsit_excerpt = conv.summary
+        else:
+            last_user_msg = db.scalar(
+                select(AssistantMessage)
+                .where(
+                    AssistantMessage.conversation_id == conv.id,
+                    AssistantMessage.role == "user",
+                )
+                .order_by(AssistantMessage.created_at.desc())
+                .limit(1)
+            )
+            if last_user_msg and last_user_msg.content:
+                previsit_excerpt = last_user_msg.content[:320]
+
+    latest_report = db.scalar(
+        select(MedicalReport)
+        .where(
+            MedicalReport.patient_user_id == patient_user_id,
+            MedicalReport.report_type == "symptom_assessment",
+        )
+        .order_by(MedicalReport.created_at.desc())
+        .limit(1)
+    )
+    if not previsit_excerpt and latest_report and getattr(latest_report, "summary", None):
+        previsit_source = f"Assessment report {latest_report.report_id}"
+        previsit_excerpt = str(latest_report.summary)[:320]
+
+    shorthand = (clinician_notes or "").strip()
+    chief_complaint = (symptoms_context or "").strip() or (conv.title if conv and conv.title else "") or "General healthcare consultation"
+    hpi_parts = [f"{patient_name} presented for clinical evaluation."]
+    if previsit_excerpt:
+        hpi_parts.append(f"Pre-visit AI intake ({previsit_source}): {previsit_excerpt}")
+    if urgency_label:
+        hpi_parts.append(f"Intake triage acuity: {urgency_label}.")
+    if shorthand:
+        hpi_parts.append(f"Clinician dictated/shorthand notes: {shorthand}")
+    hpi = " ".join(hpi_parts)
+
+    exam_parts = []
+    if vitals_bits:
+        exam_parts.append(f"Latest recorded vitals: {', '.join(vitals_bits)}.")
+    else:
+        exam_parts.append("Vitals and physical examination to be conducted and verified by attending clinician.")
+    if allergies:
+        exam_parts.append(f"Documented allergies: {', '.join(allergies)}.")
+    else:
+        exam_parts.append("Documented allergies: None on file — confirm verbally with patient.")
+    exam_findings = " ".join(exam_parts)
+
+    assessment = (
+        f"DRAFT CLINICAL IMPRESSION (requires clinician verification): Evaluation for {chief_complaint}."
+        + (f" Incorporates clinician notes: {shorthand[:180]}" if shorthand else "")
+        + " Not a finalized diagnosis until signed by attending physician."
+    )
+    plan_lines = [
+        "1. Verify history, physical examination findings, and repeat vitals as clinically indicated.",
+        "2. Confirm drug allergies prior to any prescribing" + (f" (ALERT — documented: {', '.join(allergies)})." if allergies else "."),
+        "3. Order targeted laboratory/diagnostic investigations only if clinically indicated.",
+        "4. Document finalized management instructions and patient precautions before signing.",
+    ]
+    follow_up = "Follow up in 3 to 5 days, or immediately proceed to emergency care (112/108) if red-flag symptoms arise."
 
     return {
         "patient_user_id": patient_user_id,
         "doctor_id": doctor_id,
         "appointment_id": appointment_id,
-        "note_type": "consultation_note",
+        "note_type": "soap_note",
         "chief_complaint": chief_complaint,
         "history_of_present_illness": hpi,
         "examination_findings": exam_findings,
         "assessment": assessment,
-        "plan": plan,
+        "plan": "\n".join(plan_lines),
         "follow_up_instructions": follow_up,
         "is_ai_draft": True,
         "status": "draft",
         "version": 1,
+        "allergies_considered": allergies,
+        "vitals_included": vitals_bits,
+        "previsit_source": previsit_source,
+        "engine_mode": "structured_context_draft",
     }
 
 
@@ -746,7 +853,11 @@ def detect_personal_treatment_request(text: str) -> bool:
 
 
 def extract_ambient_clinical_soap(
-    transcript: str, patient_name: str = "Patient", doctor_name: str = "Physician"
+    transcript: str,
+    patient_name: str = "Patient",
+    doctor_name: str = "Physician",
+    *,
+    active_allergies: list[str] | None = None,
 ) -> dict[str, Any]:
     """Extracts structured SOAP note, vitals, allergies, and prescriptions from consultation transcript."""
     import re
@@ -829,6 +940,7 @@ def extract_ambient_clinical_soap(
     objective = (
         f"Physical Examination & Vitals: "
         f"Vitals extracted from discussion: {', '.join(f'{k}: {v}' for k, v in vitals_extracted.items()) or 'Awaiting clinical entry'}. "
+        f"Allergies on chart: {', '.join(active_allergies) if active_allergies else 'Verify verbally with patient'}. "
         f"General appearance and system review noted in dialogue."
     )
     assessment = (
