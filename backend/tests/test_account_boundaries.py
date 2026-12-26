@@ -61,6 +61,12 @@ def test_chat_requires_provider_configuration(monkeypatch):
         app.dependency_overrides.clear()
 
 
+def _empty_sqlite_session_factory():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    return engine, sessionmaker(bind=engine, class_=Session, expire_on_commit=False)
+
+
 def test_local_assistant_works_without_an_api_key(monkeypatch):
     monkeypatch.setattr(settings, "llm_api_key", "")
     monkeypatch.setattr(settings, "llm_base_url", "http://ollama:11434/v1")
@@ -81,6 +87,13 @@ def test_local_assistant_works_without_an_api_key(monkeypatch):
         "AsyncClient",
         lambda **kwargs: original_async_client(transport=transport, **kwargs),
     )
+    engine, test_sessions = _empty_sqlite_session_factory()
+
+    def override_database():
+        with test_sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_database
     app.dependency_overrides[get_current_user] = lambda: User(
         id=1,
         full_name="Test User",
@@ -99,6 +112,7 @@ def test_local_assistant_works_without_an_api_key(monkeypatch):
         assert "authorization" not in request_headers
     finally:
         app.dependency_overrides.clear()
+        engine.dispose()
 
 
 def test_unavailable_local_assistant_returns_setup_steps(monkeypatch):
@@ -120,6 +134,13 @@ def test_unavailable_local_assistant_returns_setup_steps(monkeypatch):
             await raise_connection_error()
 
     monkeypatch.setattr(assistant_routes.httpx, "AsyncClient", lambda **kwargs: UnavailableProvider())
+    engine, test_sessions = _empty_sqlite_session_factory()
+
+    def override_database():
+        with test_sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_database
     app.dependency_overrides[get_current_user] = lambda: User(
         id=1,
         full_name="Test User",
@@ -137,6 +158,7 @@ def test_unavailable_local_assistant_returns_setup_steps(monkeypatch):
         assert "docker compose exec ollama ollama pull llama3.2:1b-instruct-q4_K_M" in response.json()["detail"]
     finally:
         app.dependency_overrides.clear()
+        engine.dispose()
 
 
 def test_patient_routes_require_auth_and_hide_other_accounts():

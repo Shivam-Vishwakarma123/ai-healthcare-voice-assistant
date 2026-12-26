@@ -65,7 +65,10 @@ class OllamaEmbeddingProvider:
     def embed(self, text: str) -> list[float]:
         parsed = urlsplit(settings.llm_base_url)
         api_url = urlunsplit((parsed.scheme, parsed.netloc, "/api/embed", "", ""))
-        response = _post_with_retries(api_url, {}, {"model": settings.embedding_model, "input": text})
+        payload: dict = {"model": settings.embedding_model, "input": text}
+        if settings.ollama_num_gpu is not None:
+            payload["options"] = {"num_gpu": settings.ollama_num_gpu}
+        response = _post_with_retries(api_url, {}, payload)
         try:
             data = response.json()["embeddings"][0]
         except (KeyError, IndexError, TypeError) as exc:

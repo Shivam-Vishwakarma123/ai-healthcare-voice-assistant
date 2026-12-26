@@ -27,7 +27,9 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
     ports: [ "127.0.0.1:8000:8000" ]
-    volumes: [ "./backend:/app" ]
+    volumes:
+      - "./backend:/app"
+      - "./agents/carevoice_maintainer:/maintainer_data:ro"
     depends_on:
       db:
         condition: service_healthy

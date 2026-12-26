@@ -968,7 +968,7 @@ body.cv-menu-open {
 
 .cv-topbar {
   position: sticky;
-  z-index: 25;
+  z-index: 100;
   top: 0;
   display: flex;
   height: 64px;
@@ -1078,9 +1078,9 @@ body.cv-menu-open {
 }
 
 .cv-content {
-  width: min(1400px, 100%);
+  width: min(1360px, 100%);
   margin: 0 auto;
-  padding: clamp(24px, 4vw, 48px) clamp(20px, 4vw, 54px) 70px;
+  padding: clamp(20px, 3.2vw, 36px) clamp(16px, 3vw, 40px) 96px;
 }
 
 .cv-page-title {
@@ -1242,7 +1242,8 @@ body.cv-menu-open {
 .cv-metric strong {
   margin-top: 4px;
   color: var(--cv-text-primary);
-  font: 800 24px Manrope, sans-serif;
+  font: 800 clamp(1.12rem, 2vw, 1.5rem) / 1.25 var(--cv-font-display);
+  overflow-wrap: anywhere;
 }
 
 .cv-metric small {
@@ -2863,7 +2864,7 @@ body.cv-menu-open {
   }
 
   .cv-sidebar {
-    z-index: 40;
+    z-index: 900;
     width: min(88vw, 320px);
     padding: 16px 16px 20px;
     border-right: 1px solid var(--cv-border);
@@ -2929,7 +2930,7 @@ body.cv-menu-open {
 
   .cv-menu-backdrop {
     position: fixed;
-    z-index: 35;
+    z-index: 890;
     inset: 0;
     display: block;
     border: 0;
@@ -3319,7 +3320,7 @@ body.cv-menu-open {
   }
 
   .cv-content {
-    padding: 14px 10px 36px;
+    padding: 14px 10px 88px;
   }
 
   .cv-card {

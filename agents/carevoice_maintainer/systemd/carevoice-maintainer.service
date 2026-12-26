@@ -1,0 +1,12 @@
+[Unit]
+Description=CareVoice Autonomous Maintainer (Plan Mode - Read-Only Audit & Prompt Queue)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/asus/Desktop/ai-healthcare-voice-assistant
+Environment=AUTO_MERGE_TO_DEV=false
+Environment=AGENT_MIN_FREE_RAM_MB=1200
+ExecStart=/usr/bin/python3 /home/asus/Desktop/ai-healthcare-voice-assistant/agents/carevoice_maintainer/orchestrator.py --mode plan --skip-playwright
+Nice=10
+IOSchedulingClass=idle

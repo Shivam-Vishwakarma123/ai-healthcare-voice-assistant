@@ -50,6 +50,7 @@ const PatientHealthRecords = lazy(() =>
 const DPDPPrivacyCenter = lazy(() =>
   import("./components/DPDPPrivacyCenter").then((mod) => ({ default: mod.DPDPPrivacyCenter })),
 );
+const GlobalAiCopilot = lazy(() => import("./components/GlobalAiCopilot"));
 const CarePathPreviewModal = lazy(() =>
   import("./components/LandingCareModals").then((mod) => ({ default: mod.CarePathPreviewModal })),
 );
@@ -595,6 +596,13 @@ export default function App() {
     handleNavClick("Find care");
   }, [handleNavClick]);
 
+  const handleCopilotNavigate = useCallback((targetPage, filters) => {
+    if (filters?.specialty) setSpecialtyPrefill(String(filters.specialty).trim());
+    if (targetPage && isPageAllowedForRole(user?.role, targetPage)) {
+      handleNavClick(targetPage);
+    }
+  }, [handleNavClick, user?.role]);
+
   if (!token || !user) {
     if (token && accountLoading) {
       return (
@@ -772,6 +780,15 @@ export default function App() {
           )}
         </div>
       </main>
+      <Suspense fallback={null}>
+        <GlobalAiCopilot
+          token={token}
+          user={user}
+          language={language}
+          currentPage={safePage}
+          onNavigate={handleCopilotNavigate}
+        />
+      </Suspense>
     </div>
   );
 }

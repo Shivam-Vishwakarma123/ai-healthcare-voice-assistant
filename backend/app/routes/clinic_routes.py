@@ -241,7 +241,15 @@ class EscalationUpdate(BaseModel):
 class ConsentRecordIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    purpose: Literal["account_notice", "ai_chat_storage", "voice_recording", "billing_comms", "clinic_handoff"]
+    purpose: Literal[
+        "account_notice",
+        "ai_chat_storage",
+        "voice_recording",
+        "billing_comms",
+        "clinic_handoff",
+        "ai_document_explainer",
+        "ambient_scribe",
+    ]
     granted: bool
     policy_version: str = Field(default=CURRENT_POLICY_VERSION, min_length=2, max_length=32)
     channel: Literal["web_portal", "landing", "voice_assistant"] = "web_portal"
@@ -1053,6 +1061,75 @@ def send_escalation_followup_reminder(
     )
     db.commit()
     return {"sent": True, "escalation_id": escalation.id, "event_type": "followup.reminder"}
+
+
+@escalation_router.post("/{escalation_id}/ai-assist")
+def ai_assist_escalation(
+    escalation_id: int,
+    request: Request,
+    language: Literal["en", "hi"] = "en",
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import assist_staff_escalation
+
+    if user.role not in STAFF_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Staff or administrative access is required.")
+    enforce_rate_limit(request, f"esc_ai:{user.id}", limit=25, window_seconds=60)
+    escalation = db.get(CareEscalation, escalation_id)
+    if escalation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Escalation request not found.")
+    if user.role in {"hospital_staff", "hospital_admin"} and escalation.hospital_id != user.hospital_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account cannot access this hospital's escalation.")
+    res = assist_staff_escalation(db, escalation=escalation, language=language)
+    audit_ai_event(db, request, "escalation.ai_assist.draft", actor=user, resource_type="care_escalation", resource_id=escalation.id, extra_non_phi={"auto_sent": False})
+    db.commit()
+    return res
+
+
+@admin_clinic_router.get("/ai-insights")
+def admin_ai_insights(
+    request: Request,
+    hospital_id: int | None = None,
+    language: Literal["en", "hi"] = "en",
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import build_admin_ai_insights
+
+    if user.role not in ADMIN_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administration access is required.")
+    enforce_rate_limit(request, f"admin_ai:{user.id}", limit=25, window_seconds=60)
+    scoped_hospital_id: int | None
+    if user.role == "hospital_admin":
+        scoped_hospital_id = _resolve_admin_hospital_id(user, hospital_id, db)
+    else:
+        scoped_hospital_id = hospital_id if hospital_id is not None else None
+    res = build_admin_ai_insights(db, hospital_id=scoped_hospital_id, language=language)
+    audit_ai_event(db, request, "admin.ai_insights.view", actor=user, resource_type="hospital" if scoped_hospital_id else "platform", resource_id=scoped_hospital_id or "global")
+    db.commit()
+    return res
+
+
+@admin_clinic_router.post("/ai-faq-suggestions")
+def admin_ai_faq_suggestions(
+    request: Request,
+    hospital_id: int | None = None,
+    language: Literal["en", "hi"] = "en",
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import suggest_admin_faqs
+
+    target_hospital_id = _resolve_admin_hospital_id(user, hospital_id, db)
+    enforce_rate_limit(request, f"admin_faq_ai:{user.id}", limit=20, window_seconds=60)
+    suggestions = suggest_admin_faqs(db, hospital_id=target_hospital_id, language=language)
+    audit_ai_event(db, request, "admin.ai_faq_suggestions.generate", actor=user, resource_type="hospital", resource_id=target_hospital_id, extra_non_phi={"count": len(suggestions)})
+    db.commit()
+    return {"hospital_id": target_hospital_id, "suggestions": suggestions, "requires_human_publish": True}
 
 
 # ----------------------------------------------------------------------------

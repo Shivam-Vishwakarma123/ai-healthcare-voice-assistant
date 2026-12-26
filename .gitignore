@@ -23,3 +23,11 @@ htmlcov/
 !.env.example
 .qa-test-credentials.env
 /frontend/qa-screenshots/
+
+# Autonomous maintainer runtime temp artifacts (keep code, rules, workflows, summary reports trackable)
+agents/carevoice_maintainer/PAUSE
+agents/carevoice_maintainer/*.lock
+agents/carevoice_maintainer/reports/raw_logs/
+agents/carevoice_maintainer/reports/screenshots/
+agents/carevoice_maintainer/reports/*.tmp
+agents/carevoice_maintainer/reports/*.pid

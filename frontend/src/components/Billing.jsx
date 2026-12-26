@@ -55,6 +55,25 @@ export default function Billing({ token, user, language = "en", target, onTarget
   const [selectedReceipt, setSelectedReceipt] = useState(null);
   const [refundTarget, setRefundTarget] = useState(null);
   const [refundReason, setRefundReason] = useState("");
+  const [billAiTarget, setBillAiTarget] = useState(null);
+  const [billAiResult, setBillAiResult] = useState(null);
+  const [billAiBusy, setBillAiBusy] = useState(false);
+
+  async function explainBill(invoice) {
+    setBillAiTarget(invoice);
+    setBillAiResult(null);
+    setBillAiBusy(true);
+    try {
+      const res = await apiRequest(`/billing/invoices/${invoice.id}/ai-explain?language=${language}`, token, {
+        method: "POST",
+      });
+      setBillAiResult(res);
+    } catch (err) {
+      toast(err?.message || (hi ? "बिल व्याख्या लोड नहीं हो सकी।" : "Could not explain bill right now."), "error", { language });
+    } finally {
+      setBillAiBusy(false);
+    }
+  }
   const [invoiceForm, setInvoiceForm] = useState({ patient_user_id: "", appointment_id: "", description: "", amount: "" });
   const hi = language === "hi";
   const toast = useToast();
@@ -385,6 +404,13 @@ export default function Billing({ token, user, language = "en", target, onTarget
               <strong>{formatMoney(invoice.amount_minor, invoice.currency)}</strong>
               <span className={`invoice-status ${invoice.status}`}>{invoice.status === "paid" ? simulatedPayment ? (hi ? "डेमो · वास्तविक भुगतान नहीं" : "DEMO · not a real payment") : (hi ? "भुगतान हुआ" : "Paid") : invoice.status === "unpaid" ? (hi ? "बकाया" : "Unpaid") : invoice.status}</span>
               <div className="cv-card-actions">
+                <button
+                  className="cv-button cv-button-quiet"
+                  type="button"
+                  onClick={() => explainBill(invoice)}
+                >
+                  ✨ {hi ? "बिल समझें" : "Explain bill"}
+                </button>
                 {invoice.status === "paid" && (
                   <button
                     className="cv-button cv-button-quiet"
@@ -473,6 +499,31 @@ export default function Billing({ token, user, language = "en", target, onTarget
         token={token}
         language={language}
       />
+
+      <Modal
+        isOpen={Boolean(billAiTarget)}
+        onClose={() => { setBillAiTarget(null); setBillAiResult(null); }}
+        title={hi ? `बिल व नीति व्याख्या · ${billAiTarget?.invoice_number || ""}` : `Explain Bill & Policy · ${billAiTarget?.invoice_number || ""}`}
+        size="medium"
+        language={language}
+      >
+        {billAiBusy && <p className="cv-subtle"><InlineSpinner /> {hi ? "बिल विवरण समझाया जा रहा है…" : "Preparing plain-language bill summary…"}</p>}
+        {!billAiBusy && billAiResult && (
+          <div className="cv-ai-modal-body">
+            <p>{billAiResult.summary}</p>
+            {billAiResult.status_plain && (
+              <p><strong>{hi ? "स्थिति:" : "Status:"}</strong> {billAiResult.status_plain}</p>
+            )}
+            {billAiResult.refund_policy_note && (
+              <>
+                <h4>{hi ? "भुगतान व रिफंड नीति" : "Payment & Refund Policy"}</h4>
+                <p className="cv-subtle">{billAiResult.refund_policy_note}</p>
+              </>
+            )}
+            {billAiResult.disclaimer && <p className="cv-subtle" style={{ fontSize: "0.8rem" }}>{billAiResult.disclaimer}</p>}
+          </div>
+        )}
+      </Modal>
 
       <Modal
         isOpen={Boolean(demoCheckout)}

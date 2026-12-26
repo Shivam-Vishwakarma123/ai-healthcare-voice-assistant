@@ -74,6 +74,8 @@ export default function AdminManagement({
   const [userSearch, setUserSearch] = useState("");
   const [userRoleFilter, setUserRoleFilter] = useState("all");
   const [pendingToggleAccount, setPendingToggleAccount] = useState(null);
+  const [maintainerStatus, setMaintainerStatus] = useState(null);
+  const [maintainerLoading, setMaintainerLoading] = useState(false);
   const [auditFilters, setAuditFilters] = useState({ search: "", action: "", since: "", until: "", offset: 0 });
   const [notifFilters, setNotifFilters] = useState({ search: "", event_type: "", status: "", since: "", until: "", offset: 0 });
   const [accountForm, setAccountForm] = useState({
@@ -88,6 +90,23 @@ export default function AdminManagement({
   const hi = language === "hi";
   const platformAdmin = currentUser?.role === "platform_admin";
   const scopedHospitalId = currentUser?.hospital_id ?? data?.hospitals?.[0]?.id ?? "";
+
+  const loadMaintainerStatus = useCallback(async () => {
+    if (!platformAdmin || !token) return;
+    setMaintainerLoading(true);
+    try {
+      const res = await apiRequest("/admin/maintainer-status", token);
+      setMaintainerStatus(res);
+    } catch {
+      setMaintainerStatus(null);
+    } finally {
+      setMaintainerLoading(false);
+    }
+  }, [platformAdmin, token]);
+
+  useEffect(() => {
+    if (platformAdmin && token) loadMaintainerStatus();
+  }, [platformAdmin, token, loadMaintainerStatus]);
 
   useEffect(() => {
     if (error) { toast(error, "error"); setError(""); }
@@ -530,6 +549,57 @@ export default function AdminManagement({
               language={language}
             />
           </Suspense>
+
+          {platformAdmin && (
+            <section className="cv-card cv-ai-card" style={{ marginTop: "18px" }} aria-label={hi ? "स्वायत्त मेंटेनर एजेंट स्थिति" : "Autonomous Agent Status"}>
+              <div className="cv-ai-card-head">
+                <div>
+                  <span className="eyebrow">{hi ? "केवल प्लेटफ़ॉर्म एडमिन · रीड-ओनली" : "PLATFORM ADMIN ONLY · READ-ONLY"}</span>
+                  <h2>{hi ? "स्वायत्त मेंटेनर एजेंट स्थिति" : "Autonomous Agent Status"}</h2>
+                </div>
+                <button type="button" className="cv-button cv-button-quiet" onClick={loadMaintainerStatus} disabled={maintainerLoading}>
+                  {maintainerLoading && <InlineSpinner />} ↻ {hi ? "ताज़ा करें" : "Refresh"}
+                </button>
+              </div>
+              {!maintainerStatus?.available ? (
+                <p className="cv-subtle">
+                  {hi
+                    ? "अभी कोई एजेंट रिपोर्ट उपलब्ध नहीं है। CLI से `orchestrator.py --mode plan` चलाएँ।"
+                    : "No maintainer report loaded yet. Run `python3 agents/carevoice_maintainer/orchestrator.py --mode plan`."}
+                </p>
+              ) : (
+                <div style={{ display: "grid", gap: "10px" }}>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                    <span className={`cv-ai-badge ${maintainerStatus.paused ? "danger" : ""}`}>
+                      {maintainerStatus.paused ? (hi ? "⏸ रोका गया (PAUSE सक्रिय)" : "⏸ Kill-Switch PAUSED") : (hi ? "● तैयार" : "● Ready")}
+                    </span>
+                    <span className="cv-badge cv-badge-routine">
+                      {hi ? "लंबित कार्य:" : "Queued prompts:"} {maintainerStatus.pending_queue?.length || 0}
+                    </span>
+                  </div>
+                  {maintainerStatus.pending_queue?.length > 0 && (
+                    <ul className="cv-ai-bullets">
+                      {maintainerStatus.pending_queue.slice(0, 5).map((q) => (
+                        <li key={q.id}>
+                          <strong>[{q.priority}]</strong> {q.title} <small className="cv-subtle">({q.category})</small>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {maintainerStatus.latest_report_md && (
+                    <details>
+                      <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: "0.86rem" }}>
+                        {hi ? "नवीनतम स्कोरकार्ड रिपोर्ट देखें" : "View Latest Report (LATEST_REPORT.md)"}
+                      </summary>
+                      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: "0.78rem", background: "var(--cv-surface-soft)", padding: "10px", borderRadius: "10px", marginTop: "6px" }}>
+                        {maintainerStatus.latest_report_md}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
         </>
       )}
 

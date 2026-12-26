@@ -1,0 +1,10 @@
+[Unit]
+Description=Run CareVoice Autonomous Maintainer daily at 09:00 IST (Disabled by default)
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

@@ -384,6 +384,11 @@ class AmbientScribeResponse(BaseModel):
     vitals_extracted: dict[str, str] = Field(default_factory=dict)
     allergies_noted: list[str] = Field(default_factory=list)
     prescriptions_drafted: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_quotes: dict[str, list[dict[str, str]]] = Field(default_factory=dict)
+    follow_up_commitments: list[dict[str, str]] = Field(default_factory=list)
+    after_visit_instructions_en: str = ""
+    after_visit_instructions_hi: str = ""
+    allergy_conflict_warnings: list[str] = Field(default_factory=list)
     signature_required: bool = True
     message: str
 

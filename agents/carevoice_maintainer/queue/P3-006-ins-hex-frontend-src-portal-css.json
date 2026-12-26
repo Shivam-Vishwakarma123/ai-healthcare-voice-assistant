@@ -1,0 +1,17 @@
+{
+  "id": "INS-HEX-frontend_src_portal.css",
+  "priority": "P3",
+  "category": "design_tokens",
+  "title": "Hardcoded hex colors in frontend/src/portal.css (13 hits)",
+  "evidence": "13 hex color literals outside token files (total files flagged: 2).",
+  "allowed_files": [
+    "frontend/src/portal.css",
+    "frontend/src/healthcare.css"
+  ],
+  "fix_hint": "Migrate hardcoded hex literals to unified --cv-* Light/Dark design tokens while preserving WCAG AA contrast.",
+  "generated_at": "2026-12-26T17:17:13.262222+00:00",
+  "is_regression": false,
+  "prior_failed_attempts": 0,
+  "needs_human_review": false,
+  "status": "advisory"
+}

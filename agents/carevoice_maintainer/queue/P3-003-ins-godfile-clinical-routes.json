@@ -1,0 +1,16 @@
+{
+  "id": "INS-GODFILE-clinical_routes",
+  "priority": "P3",
+  "category": "maintainability",
+  "title": "Oversized module backend/app/routes/clinical_routes.py (2854 lines)",
+  "evidence": "2854 lines exceeds 1,800-line maintainability threshold (total oversized modules: 7).",
+  "allowed_files": [
+    "backend/app/routes/clinical_routes.py"
+  ],
+  "fix_hint": "Plan a bounded incremental extraction of self-contained sub-panels or helpers without changing behavior.",
+  "generated_at": "2026-12-26T17:17:13.262222+00:00",
+  "is_regression": false,
+  "prior_failed_attempts": 0,
+  "needs_human_review": false,
+  "status": "advisory"
+}

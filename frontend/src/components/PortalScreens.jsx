@@ -1792,6 +1792,10 @@ export function CareDirectoryPage({
   const [recommendationBusy, setRecommendationBusy] = useState(false);
   const [recommendationError, setRecommendationError] = useState("");
   const [recommendationsLoaded, setRecommendationsLoaded] = useState(false);
+  const [aiSearchQuery, setAiSearchQuery] = useState("");
+  const [aiSearchBusy, setAiSearchBusy] = useState(false);
+  const [aiSearchResult, setAiSearchResult] = useState(null);
+  const [aiSearchError, setAiSearchError] = useState("");
   const pageSize = 12;
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -1979,6 +1983,35 @@ export function CareDirectoryPage({
     }
   }
 
+  async function runAiCareSearch(event) {
+    event?.preventDefault();
+    const text = aiSearchQuery.trim();
+    if (!text || aiSearchBusy) return;
+    setAiSearchBusy(true);
+    setAiSearchError("");
+    setAiSearchResult(null);
+    try {
+      const res = await apiRequest("/providers/ai-search", token, {
+        method: "POST",
+        body: JSON.stringify({ query: text, language }),
+      });
+      setAiSearchResult(res);
+      if (res?.parsed_filters?.specialty) {
+        setRecommendationInput((prev) => ({
+          ...prev,
+          specialty: res.parsed_filters.specialty || prev.specialty,
+          city: res.parsed_filters.city || prev.city,
+          language: res.parsed_filters.language || prev.language,
+          consultation_type: res.parsed_filters.consultation_type || prev.consultation_type,
+        }));
+      }
+    } catch (reason) {
+      setAiSearchError(reason?.message || (hi ? "AI खोज अभी उपलब्ध नहीं है।" : "AI search is unavailable right now."));
+    } finally {
+      setAiSearchBusy(false);
+    }
+  }
+
   async function bookVisit(event) {
     event.preventDefault();
     if (!selectedDoctor || !scheduledFor || saving) return;
@@ -2045,6 +2078,89 @@ export function CareDirectoryPage({
         <input value={query} onChange={(event) => { setQuery(event.target.value); setDoctorOffset(0); setHospitalOffset(0); }} placeholder={hi ? "डॉक्टर, विशेषज्ञता या शहर खोजें…" : "Search doctors, specialties, hospitals, or cities…"} />
         {query && <button type="button" onClick={() => setQuery("")} aria-label={hi ? "खोज साफ़ करें" : "Clear search"}>×</button>}
       </label>
+      <form className="cv-card cv-ai-card" onSubmit={runAiCareSearch} aria-label={hi ? "AI केयर फ़ाइंडर" : "Natural-language AI Care Finder"}>
+        <div className="cv-ai-card-head">
+          <div>
+            <span className="eyebrow">{hi ? "AI केयर फ़ाइंडर · EN / HI / HINGLISH" : "AI CARE FINDER · EN / HI / HINGLISH"}</span>
+            <h2>{hi ? "अपनी भाषा में डॉक्टर खोजें" : "Describe the doctor you need"}</h2>
+          </div>
+          <span className="cv-ai-badge">{hi ? "सुरक्षा गेट सक्रिय" : "Emergency Gate Active"}</span>
+        </div>
+        <div className="cv-ai-search-row">
+          <input
+            value={aiSearchQuery}
+            onChange={(e) => setAiSearchQuery(e.target.value)}
+            maxLength={500}
+            placeholder={hi ? "उदा.: मुझे कल शाम को हिंदी बोलने वाले स्किन डॉक्टर चाहिए" : "e.g., Hindi-speaking skin doctor online tomorrow evening"}
+            aria-label={hi ? "प्राकृतिक भाषा में डॉक्टर खोजें" : "Natural-language doctor search"}
+          />
+          <button type="submit" className="cv-button cv-button-primary" disabled={aiSearchBusy || !aiSearchQuery.trim()}>
+            {aiSearchBusy && <InlineSpinner />}
+            {aiSearchBusy ? (hi ? "खोज रहे हैं…" : "Searching…") : (hi ? "✨ AI खोज" : "✨ AI Find")}
+          </button>
+        </div>
+        {aiSearchError && <p className="cv-error" role="alert">{aiSearchError}</p>}
+        {aiSearchResult?.emergency_bypass && (
+          <div className="cv-alert cv-alert-emergency" role="alert" style={{ marginTop: "10px" }}>
+            <strong>🚨 {hi ? "तत्काल आपातकालीन चेतावनी (112 / 108)" : "Immediate Emergency Alert (112 / 108)"}</strong>
+            <p style={{ margin: "4px 0 0" }}>{aiSearchResult.message}</p>
+          </div>
+        )}
+        {aiSearchResult && !aiSearchResult.emergency_bypass && (
+          <div className="cv-ai-search-results">
+            <div className="cv-ai-filter-chips">
+              {aiSearchResult.parsed_filters?.specialty && <span className="cv-badge cv-badge-routine">{hi ? "विशेषज्ञता" : "Specialty"}: {aiSearchResult.parsed_filters.specialty}</span>}
+              {aiSearchResult.parsed_filters?.language && <span className="cv-badge cv-badge-routine">{hi ? "भाषा" : "Lang"}: {aiSearchResult.parsed_filters.language}</span>}
+              {aiSearchResult.parsed_filters?.city && <span className="cv-badge cv-badge-routine">{hi ? "शहर" : "City"}: {aiSearchResult.parsed_filters.city}</span>}
+              {aiSearchResult.parsed_filters?.consultation_type && <span className="cv-badge cv-badge-routine">{aiSearchResult.parsed_filters.consultation_type.replaceAll("_", " ")}</span>}
+              {aiSearchResult.parsed_filters?.time_preference && <span className="cv-badge cv-badge-routine">{aiSearchResult.parsed_filters.time_preference}</span>}
+            </div>
+            {aiSearchResult.recommended_doctors?.length > 0 ? (
+              <div className="cv-doctor-grid" style={{ marginTop: "10px" }}>
+                {aiSearchResult.recommended_doctors.map((item) => {
+                  const firstSlot = aiSearchResult.suggested_slots?.find((s) => s.doctor_id === item.doctor_id) || null;
+                  return (
+                    <article className="cv-doctor-card" key={`ai-${item.doctor_id}`}>
+                      <h3>{item.doctor_name}</h3>
+                      <p className="cv-specialty">{item.specialty}</p>
+                      <p className="cv-location">{item.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")}</p>
+                      {firstSlot && (
+                        <p className="cv-subtle">📅 {hi ? "अगला स्लॉट:" : "Next slot:"} {firstSlot.display_label}</p>
+                      )}
+                      <div className="cv-card-actions">
+                        <button type="button" className="cv-button cv-button-quiet" onClick={() => setActiveModalProfile({ type: "doctors", id: item.doctor_id })}>{hi ? "प्रोफ़ाइल" : "View profile"}</button>
+                        {canBook && (
+                          <button
+                            type="button"
+                            className="cv-button cv-button-primary"
+                            onClick={() => {
+                              setSelectedDoctor({
+                                id: item.doctor_id,
+                                full_name: item.doctor_name,
+                                specialty: item.specialty,
+                                hospital_name: item.hospital_name,
+                                fee_minor: item.fee_minor || 0,
+                                consultation_types: item.consultation_types || ["in_person"],
+                                schedules: item.schedules || [],
+                              });
+                              setScheduledFor(firstSlot?.scheduled_for || "");
+                              setConsultationType(firstSlot?.consultation_type || item.consultation_types?.[0] || "in_person");
+                            }}
+                          >
+                            {hi ? "बुक करें" : "Book"}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="cv-subtle" style={{ marginTop: "8px" }}>{aiSearchResult.message || (hi ? "इन मानदंडों से मेल खाने वाले सत्यापित डॉक्टर नहीं मिले।" : "No verified doctors matched those filters.")}</p>
+            )}
+          </div>
+        )}
+      </form>
       <form className="cv-card cv-form cv-recommendation-form" onSubmit={getRecommendations}>
         <div><span className="eyebrow">{hi ? "पारदर्शी मिलान" : "EXPLAINABLE MATCHING"}</span><h2>{hi ? "देखभाल विकल्प खोजें" : "Explore matching care options"}</h2></div>
         <label>{hi ? "लक्षण या विशेषज्ञता" : "Symptoms or specialty"}<textarea rows={2} maxLength={1000} value={recommendationInput.symptoms} onChange={(event) => setRecommendationInput({ ...recommendationInput, symptoms: event.target.value })} placeholder={hi ? "उदाहरण: सीने में दर्द" : "For example: chest pain"} /></label>
@@ -2192,6 +2308,9 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
   const [historyLoadingId, setHistoryLoadingId] = useState(null);
   const [paymentStartId, setPaymentStartId] = useState(null);
   const [selectedReceiptAppointment, setSelectedReceiptAppointment] = useState(null);
+  const [aiPrepTarget, setAiPrepTarget] = useState(null);
+  const [aiPrepData, setAiPrepData] = useState(null);
+  const [aiPrepBusy, setAiPrepBusy] = useState(false);
   const rescheduleCommandRef = useRef(null);
   const hi = language === "hi";
 
@@ -2266,6 +2385,20 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
       toast(msg, "error", { language });
     } finally {
       setConfirmingId(null);
+    }
+  }
+
+  async function openAiVisitPrep(appointment) {
+    setAiPrepTarget(appointment);
+    setAiPrepData(null);
+    setAiPrepBusy(true);
+    try {
+      const res = await apiRequest(`/records/appointments/${appointment.id}/ai-prep?language=${language}`, token);
+      setAiPrepData(res);
+    } catch (reason) {
+      toast(reason?.message || (hi ? "विज़िट तैयारी गाइड लोड नहीं हो सकी।" : "Could not load AI Visit Prep."), "error", { language });
+    } finally {
+      setAiPrepBusy(false);
     }
   }
 
@@ -2401,6 +2534,11 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
           {paymentState === "paid" ? <span className="cv-status cv-status-paid">{appointment.payment_is_demo ? (hi ? "डेमो भुगतान · वास्तविक भुगतान नहीं" : "DEMO paid · not a real payment") : (hi ? "भुगतान हुआ" : "Paid")}</span> : ["refunded", "partially_refunded"].includes(paymentState) ? <span className="cv-status">{paymentState === "refunded" ? (hi ? "रिफंड हुआ" : "Refunded") : (hi ? "आंशिक रिफंड" : "Partially refunded")}</span> : paymentState === "invoice_cancelled" ? <span className="cv-subtle">{hi ? "इनवॉइस रद्द" : "Invoice cancelled"}</span> : paymentAction ? <><span className="cv-subtle">{paymentState === "pending" ? (hi ? "भुगतान लंबित" : "Payment pending") : paymentState === "failed" ? (hi ? "भुगतान विफल" : "Payment failed") : paymentState === "cancelled" ? (hi ? "भुगतान रद्द" : "Payment cancelled") : (hi ? "भुगतान बाकी" : "Payment due")}</span><button className={`cv-button ${paymentAction === "pay" ? "cv-button-primary" : "cv-button-quiet"}`} type="button" disabled={paymentAction === "check_status" ? loading : paymentStartId !== null} onClick={() => paymentAction === "check_status" ? loadAppointments() : startAppointmentPayment(appointment)}>{paymentAction === "check_status" ? (loading ? (hi ? "जाँच रहे हैं…" : "Checking…") : (hi ? "भुगतान स्थिति जाँचें" : "Check payment status")) : paymentStartId === appointment.id ? (hi ? "तैयार हो रहा है…" : "Preparing…") : paymentAction === "retry" ? (hi ? "फिर भुगतान करें" : "Retry payment") : (hi ? "अभी भुगतान करें" : "Pay now")}</button></> : <span className="cv-subtle">{paymentState === "not_due" ? (appointment.payment_block_reason === "past" ? (hi ? "बीते हुए अपॉइंटमेंट के लिए भुगतान उपलब्ध नहीं है" : "Payment unavailable for a past appointment") : appointment.payment_block_reason === "cancelled" ? (hi ? "रद्द अपॉइंटमेंट के लिए भुगतान उपलब्ध नहीं है" : "Payment unavailable for a cancelled appointment") : (hi ? "इस अपॉइंटमेंट के लिए नया भुगतान उपलब्ध नहीं है" : "New payment is unavailable for this appointment")) : (hi ? "क्लिनिक का इनवॉइस अभी जारी नहीं हुआ" : "Clinic invoice not issued yet")}</span>}
         </div>}
         <div className="cv-appointment-actions">
+          {user?.role === "patient" && (
+            <button className="cv-button cv-button-quiet" type="button" onClick={() => openAiVisitPrep(appointment)}>
+              ✨ {hi ? "AI विज़िट तैयारी" : "AI Visit Prep"}
+            </button>
+          )}
           <button className="cv-button cv-button-quiet cv-button-download" type="button" onClick={() => downloadAppointmentSlip(appointment.id)} title="Download appointment confirmation slip PDF">
             📄 {hi ? "स्लिप (PDF)" : "Slip (PDF)"}
           </button>
@@ -2475,6 +2613,35 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
         user={user}
         patient={patient}
       />
+      <Modal
+        isOpen={Boolean(aiPrepTarget)}
+        onClose={() => { setAiPrepTarget(null); setAiPrepData(null); }}
+        title={hi ? "AI विज़िट तैयारी गाइड" : "AI Pre-Visit Preparation"}
+        language={language}
+      >
+        {aiPrepBusy && <p className="cv-subtle"><InlineSpinner /> {hi ? "तैयारी सूची बन रही है…" : "Preparing your checklist…"}</p>}
+        {!aiPrepBusy && aiPrepData && (
+          <div className="cv-ai-modal-body">
+            <p className="cv-subtle">{aiPrepData.disclaimer}</p>
+            {aiPrepData.summary && <p>{aiPrepData.summary}</p>}
+            {aiPrepData.questions_to_ask?.length > 0 && (
+              <>
+                <h4>{hi ? "डॉक्टर से पूछने योग्य प्रश्न" : "Questions to ask your doctor"}</h4>
+                <ul>{aiPrepData.questions_to_ask.map((q, i) => <li key={i}>{q}</li>)}</ul>
+              </>
+            )}
+            {aiPrepData.checklist_to_bring?.length > 0 && (
+              <>
+                <h4>{hi ? "साथ लाने योग्य दस्तावेज़" : "Records & items to bring"}</h4>
+                <ul>{aiPrepData.checklist_to_bring.map((d, i) => <li key={i}>{d}</li>)}</ul>
+              </>
+            )}
+            {aiPrepData.active_allergies?.length > 0 && (
+              <p className="cv-subtle"><strong>{hi ? "दर्ज एलर्जी:" : "Active allergies:"}</strong> {aiPrepData.active_allergies.join(", ")}</p>
+            )}
+          </div>
+        )}
+      </Modal>
     </>
   );
 }

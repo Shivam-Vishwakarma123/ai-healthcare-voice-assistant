@@ -1,0 +1,54 @@
+{
+  "agent": "qa_verifier",
+  "timestamp": "2026-12-26T17:15:31.503669+00:00",
+  "pytest": {
+    "ok": true,
+    "exit_code": 0,
+    "passed": 253,
+    "failed": 0,
+    "skipped": 0,
+    "warnings": 3,
+    "suite_tags": {
+      "clinical_safety": true,
+      "rbac_isolation": true,
+      "pdf_metadata": true,
+      "billing_razorpay": true,
+      "full_site_ai": true,
+      "specialty_navigators": true,
+      "maintainer_guardrails": true
+    },
+    "summary_tail": "    return await dependant.call(**values)\n\nbackend/tests/test_razorpay_webhooks.py::test_webhook_oversized_payload_rejected\n  /home/asus/Desktop/.venv/lib/python3.14/site-packages/fastapi/routing.py:372: StarletteDeprecationWarning: 'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated. Use 'HTTP_413_CONTENT_TOO_LARGE' instead.\n    return await dependant.call(**values)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n253 passed, 3 warnings in 55.32s"
+  },
+  "frontend_tests": {
+    "ok": true,
+    "exit_code": 0,
+    "passed": 89,
+    "failed": 0,
+    "summary_tail": "\u2139 tests 89\n\u2139 suites 0\n\u2139 pass 89\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 553.589686"
+  },
+  "frontend_build": {
+    "ok": true,
+    "exit_code": 0,
+    "summary_tail": "dist/assets/LandingCareModals-Do7iQkO5.js      14.36 kB \u2502 gzip:   4.91 kB\ndist/assets/Billing-DZnJlyos.js                29.99 kB \u2502 gzip:   9.11 kB\ndist/assets/DPDPPrivacyCenter-9562L-BL.js      31.72 kB \u2502 gzip:   8.85 kB\ndist/assets/AdminManagement-1asGR83i.js        32.47 kB \u2502 gzip:   9.10 kB\ndist/assets/ClinicPilotHub-LoSHVEmB.js         43.21 kB \u2502 gzip:  11.71 kB\ndist/assets/VoiceAssistant-Bx9r4HeW.js         51.75 kB \u2502 gzip:  16.10 kB\ndist/assets/DoctorWorkspace-mvAL_d9R.js        92.34 kB \u2502 gzip:  22.35 kB\ndist/assets/PatientHealthRecords-D5Rmthz-.js  126.94 kB \u2502 gzip:  27.10 kB\ndist/assets/index-BYxMwm70.js                 429.63 kB \u2502 gzip: 120.48 kB\n\u2713 built in 2.51s"
+  },
+  "playwright": {
+    "ok": true,
+    "skipped": false,
+    "exit_code": 0,
+    "screens_checked": 37,
+    "screens_with_issues": 0,
+    "console_errors": 0,
+    "bad_apis": 0,
+    "issues": [],
+    "console_error_samples": [],
+    "page_error_samples": [],
+    "summary_tail": "  \"phase\": \"maintainer\",\n  \"screensChecked\": 37,\n  \"screensWithIssues\": 0,\n  \"consoleErrors\": [],\n  \"pageErrors\": [],\n  \"badApis\": [],\n  \"issues\": []\n}"
+  },
+  "ai_smoke": {
+    "ok": true,
+    "skipped": true,
+    "reason": "skipped_by_flag"
+  },
+  "findings": [],
+  "all_passed": true
+}

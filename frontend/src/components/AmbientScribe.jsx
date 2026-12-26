@@ -708,6 +708,54 @@ export function AmbientScribe({
                 />
               </div>
 
+              {aiDraft?.allergy_conflict_warnings?.length > 0 && (
+                <div className="cv-alert cv-alert-emergency" role="alert" style={{ marginTop: "10px" }}>
+                  <strong>⚠️ {isHindi ? "एलर्जी टकराव चेतावनी (समीक्षा आवश्यक)" : "Drug-Allergy Conflict Warning (Review Required)"}</strong>
+                  <ul style={{ margin: "4px 0 0", paddingLeft: "18px" }}>
+                    {aiDraft.allergy_conflict_warnings.map((w, i) => <li key={i}>{w}</li>)}
+                  </ul>
+                </div>
+              )}
+
+              {aiDraft?.evidence_quotes && Object.keys(aiDraft.evidence_quotes).length > 0 && (
+                <div className="cv-ai-card" style={{ marginTop: "10px", padding: "10px 12px" }}>
+                  <strong style={{ fontSize: "0.86rem" }}>🔗 {isHindi ? "लिंक किया गया साक्ष्य (ट्रांसक्रिप्ट स्रोत)" : "Linked Evidence (Verbatim Transcript Provenance)"}</strong>
+                  {Object.entries(aiDraft.evidence_quotes).map(([section, quotes]) =>
+                    Array.isArray(quotes) && quotes.length > 0 ? (
+                      <div key={section} style={{ marginTop: "6px", fontSize: "0.82rem" }}>
+                        <span className="cv-badge cv-badge-routine" style={{ textTransform: "uppercase", marginRight: "6px" }}>{section}</span>
+                        {quotes.map((q, qi) => (
+                          <div key={qi} className="cv-subtle" style={{ marginLeft: "6px" }}>
+                            {typeof q === "string" ? `“${q}”` : <><strong>{q.turn}:</strong> “{q.quote}”</>}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null
+                  )}
+                </div>
+              )}
+
+              {aiDraft?.follow_up_commitments?.length > 0 && (
+                <div className="cv-ai-card" style={{ marginTop: "10px", padding: "10px 12px" }}>
+                  <strong style={{ fontSize: "0.86rem" }}>✅ {isHindi ? "फ़ॉलो-अप प्रतिबद्धता सूची (ड्राफ्ट कार्य)" : "Follow-Up Commitments (Draft Clinician Tasks)"}</strong>
+                  <ul className="cv-ai-bullets" style={{ marginTop: "4px" }}>
+                    {aiDraft.follow_up_commitments.map((c, i) => (
+                      <li key={i}>
+                        {typeof c === "string" ? c : <><strong style={{ textTransform: "capitalize" }}>{String(c.type || "task").replaceAll("_", " ")}:</strong> {c.task}</>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {(aiDraft?.after_visit_instructions_en || aiDraft?.after_visit_instructions_hi) && (
+                <div className="cv-ai-card" style={{ marginTop: "10px", padding: "10px 12px" }}>
+                  <strong style={{ fontSize: "0.86rem" }}>📝 {isHindi ? "रोगी विज़िट-पश्चात सरल निर्देश (DRAFT — E-Sign से पहले छिपा)" : "Plain-Language After-Visit Summary (DRAFT — hidden until E-Sign)"}</strong>
+                  {aiDraft.after_visit_instructions_en && <p style={{ margin: "4px 0", fontSize: "0.84rem" }}><b>EN:</b> {aiDraft.after_visit_instructions_en}</p>}
+                  {aiDraft.after_visit_instructions_hi && <p style={{ margin: "4px 0", fontSize: "0.84rem" }}><b>HI:</b> {aiDraft.after_visit_instructions_hi}</p>}
+                </div>
+              )}
+
               {/* Electronic Signature Box */}
               <div className="cv-signature-box">
                 <label className="cv-label" style={{ fontWeight: "700" }}>

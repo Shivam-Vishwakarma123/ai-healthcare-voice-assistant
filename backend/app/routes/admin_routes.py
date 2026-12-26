@@ -1,4 +1,7 @@
 from datetime import datetime
+import json
+import os
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -13,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth.security import ROLE_NAMES, get_current_user, hash_password, revoke_user_sessions
+from app.auth.security import ROLE_NAMES, get_current_user, hash_password, require_roles, revoke_user_sessions
 from app.core.database import get_db
 from app.models.billing import Invoice, Payment
 from app.models.providers import Appointment, Doctor, Hospital
@@ -595,4 +598,99 @@ def list_admin_notification_deliveries(
         "total": total,
         "limit": limit,
         "offset": offset,
+    }
+
+
+def _resolve_maintainer_dir() -> Path | None:
+    candidates = [
+        Path(os.environ["MAINTAINER_DATA_DIR"]) if os.getenv("MAINTAINER_DATA_DIR") else None,
+        Path("/maintainer_data"),
+        Path(__file__).resolve().parents[3] / "agents" / "carevoice_maintainer",
+    ]
+    for cand in candidates:
+        if cand is not None and cand.exists():
+            return cand
+    return None
+
+
+def _read_text_bounded(path: Path, max_bytes: int = 16_384) -> str | None:
+    if not path.exists() or not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8", errors="ignore")[:max_bytes]
+    except OSError:
+        return None
+
+
+# Read-only Autonomous Maintainer Agent status panel strictly restricted to platform_admin.
+# Executes zero shell commands and exposes zero secrets or PHI.
+@router.get("/maintainer-status")
+def get_maintainer_status(
+    user: User = Depends(require_roles("platform_admin")),
+):
+    base = _resolve_maintainer_dir()
+    if base is None:
+        return {
+            "available": False,
+            "paused": False,
+            "latest_report_md": None,
+            "next_prompt_md": None,
+            "pending_queue": [],
+            "recent_runs": [],
+        }
+
+    reports_dir = base / "reports"
+    queue_dir = base / "queue"
+    history_path = reports_dir / "run_history.jsonl"
+
+    pending_queue: list[dict] = []
+    if queue_dir.exists():
+        for jf in sorted(queue_dir.glob("*.json"))[:15]:
+            try:
+                obj = json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+                pending_queue.append({
+                    "id": str(obj.get("id") or jf.stem),
+                    "priority": str(obj.get("priority") or "P3"),
+                    "category": str(obj.get("category") or "general"),
+                    "title": str(obj.get("title") or jf.stem),
+                    "status": str(obj.get("status") or "queued"),
+                })
+            except Exception:
+                continue
+
+    recent_runs: list[dict] = []
+    if history_path.exists():
+        try:
+            lines = history_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-10:]
+        except OSError:
+            lines = []
+        for ln in lines:
+            if not ln.strip():
+                continue
+            try:
+                obj = json.loads(ln)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            recent_runs.append({
+                "timestamp": obj.get("timestamp"),
+                "mode": obj.get("mode"),
+                "task_id": obj.get("task_id"),
+                "branch": obj.get("branch"),
+                "status": obj.get("status"),
+                "pytest_passed": obj.get("pytest_passed"),
+                "pytest_failed": obj.get("pytest_failed"),
+                "frontend_tests_passed": obj.get("frontend_tests_passed"),
+                "playwright_ok": obj.get("playwright_ok"),
+                "queue_total": obj.get("queue_total"),
+            })
+
+    return {
+        "available": True,
+        "paused": (base / "PAUSE").exists(),
+        "latest_report_md": _read_text_bounded(reports_dir / "LATEST_REPORT.md"),
+        "next_prompt_md": _read_text_bounded(base / "NEXT_PROMPT.md"),
+        "pending_queue": pending_queue,
+        "recent_runs": list(reversed(recent_runs)),
     }

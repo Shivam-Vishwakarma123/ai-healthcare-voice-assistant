@@ -262,6 +262,35 @@ def download_invoice_pdf(
     )
 
 
+# Explains a verified server-calculated invoice & clinic refund policy in plain EN/HI (never modifies amounts).
+@router.post("/invoices/{invoice_id}/ai-explain")
+def ai_explain_invoice(
+    invoice_id: int,
+    request: Request,
+    language: str = "en",
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import explain_invoice_ai
+
+    invoice = db.get(Invoice, invoice_id)
+    if not invoice:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found.")
+    if user.role == "patient" and invoice.owner_user_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied: You can only explain your own invoices.")
+    elif user.role in {"hospital_staff", "hospital_admin"} and invoice.hospital_id != user.hospital_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied: Invoice belongs to another facility.")
+    elif user.role not in {"patient", "hospital_staff", "hospital_admin", "platform_admin"}:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient permissions.")
+    hospital = db.get(Hospital, invoice.hospital_id) if invoice.hospital_id else None
+    lang = "hi" if language == "hi" else "en"
+    res = explain_invoice_ai(invoice=invoice, hospital=hospital, language=lang)
+    audit_ai_event(db, request, "billing.invoice.ai_explain", actor=user, resource_type="invoice", resource_id=invoice.id)
+    db.commit()
+    return res
+
+
 # Generates and downloads an authenticated payment receipt PDF with transaction identifier and tax details.
 @router.get("/receipts/{invoice_id}/pdf")
 def download_payment_receipt_pdf(

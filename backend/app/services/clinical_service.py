@@ -955,6 +955,87 @@ def extract_ambient_clinical_soap(
     )
     follow_up = "Follow up in 3 to 5 days, or report immediately to emergency services if severe shortness of breath, persistent vomiting, or high fever develops."
 
+    # Linked Evidence: map each SOAP section back to verbatim transcript turns (Abridge pattern)
+    raw_lines = [ln.strip() for ln in re.split(r"[\r\n]+|(?<=[.?!।])\s+", clean_transcript) if len(ln.strip()) >= 8]
+    evidence_quotes: dict[str, list[dict[str, str]]] = {
+        "subjective": [],
+        "objective": [],
+        "assessment": [],
+        "plan": [],
+    }
+    for idx, line in enumerate(raw_lines[:30], 1):
+        low = line.lower()
+        turn_label = f"Turn {idx}"
+        quote_entry = {"turn": turn_label, "quote": line[:220]}
+        if any(k in low for k in ("bp", "blood pressure", "spo2", "oxygen", "pulse", "hr", "temp", "°f", "exam", "throat", "chest", "clear", "erythema")):
+            if len(evidence_quotes["objective"]) < 4:
+                evidence_quotes["objective"].append(quote_entry)
+        if any(k in low for k in ("pain", "fever", "cough", "headache", "since", "day", "week", "allerg", "feel", "nausea", "symptom", "bukhar", "dard")):
+            if len(evidence_quotes["subjective"]) < 4:
+                evidence_quotes["subjective"].append(quote_entry)
+        if any(k in low for k in ("likely", "viral", "infection", "assess", "impression", "suspect", "mild", "acute")):
+            if len(evidence_quotes["assessment"]) < 3:
+                evidence_quotes["assessment"].append(quote_entry)
+        if any(k in low for k in ("paracetamol", "ors", "pantoprazole", "cetirizine", "rest", "hydrate", "fluid", "follow up", "follow-up", "review", "test", "cbc", "lab", "return")):
+            if len(evidence_quotes["plan"]) < 4:
+                evidence_quotes["plan"].append(quote_entry)
+    if not evidence_quotes["subjective"] and raw_lines:
+        evidence_quotes["subjective"].append({"turn": "Turn 1", "quote": raw_lines[0][:220]})
+
+    # Follow-Up Commitment extraction (Heidi Health pattern)
+    follow_up_commitments: list[dict[str, str]] = []
+    if re.search(r"\b(?:cbc|blood test|lab|x-ray|ecg|urine|thyroid|panel|scan)\b", lower_t):
+        follow_up_commitments.append({"type": "investigation", "status": "draft_review", "task": "Review lab/diagnostic investigation mentioned in dialogue."})
+    if re.search(r"\b(?:follow[- ]?up|review|revisit|come back|check back|\d+\s*days?)\b", lower_t):
+        follow_up_commitments.append({"type": "follow_up", "status": "draft_review", "task": "Confirm follow-up appointment window with patient before discharge."})
+    follow_up_commitments.append({"type": "safety_net", "status": "draft_review", "task": "Confirm patient understands red-flag return precautions (112 / 108)."})
+
+    # Cross-check draft Rx suggestions AND mentioned meds in transcript against documented chart allergies (incl. class cross-reactivity)
+    allergy_class_aliases: dict[str, tuple[str, ...]] = {
+        "penicillin": ("penicillin", "amoxicillin", "ampicillin", "augmentin", "piperacillin"),
+        "nsaid": ("nsaid", "ibuprofen", "aspirin", "diclofenac", "naproxen", "ketorolac"),
+        "sulfa": ("sulfa", "sulfamethoxazole", "cotrimoxazole", "bactrim", "sulfasalazine"),
+        "cephalosporin": ("cephalosporin", "cefixime", "ceftriaxone", "cefuroxime", "cephalexin"),
+    }
+    allergy_conflict_warnings: list[str] = []
+    seen_warnings: set[str] = set()
+    all_allergy_terms = list(dict.fromkeys(a.strip().lower() for a in (*(active_allergies or ()), *allergies_noted) if a and a.strip()))
+    for rx in prescriptions_drafted:
+        med_low = str(rx.get("medication_name", "")).lower()
+        for alg in all_allergy_terms:
+            direct = alg in med_low or med_low in alg
+            class_hit = any(
+                any(t in alg for t in terms) and any(t in med_low for t in terms)
+                for terms in allergy_class_aliases.values()
+            )
+            if direct or class_hit:
+                warning = f"Allergy alert: '{rx['medication_name']}' conflicts with documented allergy '{alg}'. Clinician must review/replace."
+                if warning not in seen_warnings:
+                    seen_warnings.add(warning)
+                    allergy_conflict_warnings.append(warning)
+                rx["allergy_warning"] = warning
+    # Also scan transcript text for cross-reactive medication mentions
+    for alg in all_allergy_terms:
+        for _cls, terms in allergy_class_aliases.items():
+            if any(t in alg for t in terms):
+                for med_term in terms:
+                    if med_term != alg and re.search(rf"\b{re.escape(med_term)}\b", lower_t):
+                        warning = f"Allergy alert: transcript mentions '{med_term}' which cross-reacts with documented allergy '{alg}'. Clinician must review/replace."
+                        if warning not in seen_warnings:
+                            seen_warnings.add(warning)
+                            allergy_conflict_warnings.append(warning)
+
+    after_visit_en = (
+        f"DRAFT (pending {doctor_name} E-Sign): Rest and stay hydrated. "
+        + ("Review suggested medicines only after your doctor signs the prescription. " if prescriptions_drafted else "")
+        + "Follow up in 3–5 days or earlier if symptoms persist. Call 112 or 108 for trouble breathing, chest pain, or worsening fever."
+    )
+    after_visit_hi = (
+        f"ड्राफ़्ट ({doctor_name} के E-Sign हेतु लंबित): आराम करें और पर्याप्त तरल पदार्थ लें। "
+        + ("किसी भी दवा की पुष्टि केवल डॉक्टर के हस्ताक्षर के बाद ही होगी। " if prescriptions_drafted else "")
+        + "3–5 दिन में फ़ॉलो-अप करें। सांस में तकलीफ, सीने में दर्द या तेज़ बुखार होने पर तुरंत 112 या 108 पर कॉल करें।"
+    )
+
     return {
         "subjective": subjective,
         "objective": objective,
@@ -964,6 +1045,11 @@ def extract_ambient_clinical_soap(
         "vitals_extracted": vitals_extracted,
         "allergies_noted": allergies_noted,
         "prescriptions_drafted": prescriptions_drafted,
+        "evidence_quotes": evidence_quotes,
+        "follow_up_commitments": follow_up_commitments,
+        "after_visit_instructions_en": after_visit_en,
+        "after_visit_instructions_hi": after_visit_hi,
+        "allergy_conflict_warnings": allergy_conflict_warnings,
     }
 
 

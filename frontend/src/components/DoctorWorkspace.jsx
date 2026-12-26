@@ -127,6 +127,64 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
   const [reviewingId, setReviewingId] = useState(null);
   const [signConfirmTarget, setSignConfirmTarget] = useState(null);
   const [lastSignedRx, setLastSignedRx] = useState(null);
+  const [morningDigest, setMorningDigest] = useState(null);
+  const [morningDigestBusy, setMorningDigestBusy] = useState(false);
+  const [briefModal, setBriefModal] = useState(null);
+  const [briefData, setBriefData] = useState(null);
+  const [briefBusy, setBriefBusy] = useState(false);
+  const [chartQuestion, setChartQuestion] = useState("");
+  const [chartQaAnswer, setChartQaAnswer] = useState(null);
+  const [chartQaBusy, setChartQaBusy] = useState(false);
+
+  async function loadMorningDigest() {
+    if (!token) return;
+    setMorningDigestBusy(true);
+    try {
+      const data = await apiRequest(`/records/doctor/morning-digest?language=${language}`, token);
+      setMorningDigest(data);
+    } catch {
+      // non-blocking
+    } finally {
+      setMorningDigestBusy(false);
+    }
+  }
+
+  async function openChartBrief(patientId, patientName) {
+    setBriefModal({ patientId, patientName });
+    setBriefData(null);
+    setChartQaAnswer(null);
+    setChartQuestion("");
+    setBriefBusy(true);
+    try {
+      const data = await apiRequest(`/records/doctor/patients/${patientId}/ai-brief?language=${language}`, token);
+      setBriefData(data);
+    } catch (err) {
+      toast(err?.message || (isHindi ? "चार्ट ब्रीफ लोड नहीं हो सका।" : "Could not load AI Chart Brief."), "error", { language });
+    } finally {
+      setBriefBusy(false);
+    }
+  }
+
+  async function askChartQa(event) {
+    event?.preventDefault();
+    if (!briefModal?.patientId || !chartQuestion.trim() || chartQaBusy) return;
+    setChartQaBusy(true);
+    try {
+      const data = await apiRequest(`/records/doctor/patients/${briefModal.patientId}/chart-qa`, token, {
+        method: "POST",
+        body: JSON.stringify({ question: chartQuestion.trim(), language }),
+      });
+      setChartQaAnswer(data);
+    } catch (err) {
+      toast(err?.message || (isHindi ? "चार्ट प्रश्न विफल रहा।" : "Chart Q&A failed."), "error", { language });
+    } finally {
+      setChartQaBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    loadMorningDigest();
+  }, [token, language]);
 
   const loadWorkspace = useCallback(async () => {
     if (!token) return;
@@ -533,7 +591,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
       )}
 
       {/* Navigation Sub-Tabs */}
-      <div style={{ display: "flex", gap: "0.5rem", borderBottom: "1px solid var(--border-color)", paddingBottom: "0.5rem", marginBottom: "1.5rem", overflowX: "auto" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", borderBottom: "1px solid var(--border-color)", paddingBottom: "0.65rem", marginBottom: "1.5rem" }}>
         {[
           { id: "overview", label: isHindi ? "सिंहावलोकन" : "Clinician Overview", icon: "📊" },
           { id: "patients", label: isHindi ? "सौंपे गए मरीज" : "Assigned Patients", icon: "👥", count: workspace?.assigned_patients?.length },
@@ -613,6 +671,40 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                 </div>
               </div>
 
+              {/* Morning Clinic Pre-Charting Digest (Heidi Health pattern) */}
+              <div className="cv-card cv-ai-card" style={{ padding: "1.25rem" }}>
+                <div className="cv-ai-card-head">
+                  <div>
+                    <span className="eyebrow">{isHindi ? "सुबह का क्लिनिक डाइजेस्ट · PRE-CHARTING" : "MORNING CLINIC DIGEST · PRE-CHARTING"}</span>
+                    <h3 style={{ margin: "2px 0 0" }}>{isHindi ? "आज के मरीजों की त्वरित तैयारी" : "Pre-Clinic Briefing & Allergies"}</h3>
+                  </div>
+                  <button type="button" className="cv-button cv-button-quiet" onClick={loadMorningDigest} disabled={morningDigestBusy}>
+                    {morningDigestBusy ? <InlineSpinner /> : "↻"} {isHindi ? "ताज़ा करें" : "Refresh"}
+                  </button>
+                </div>
+                {morningDigest?.summary && <p style={{ margin: "6px 0", fontSize: "0.9rem" }}>{morningDigest.summary}</p>}
+                {morningDigest?.appointments?.length > 0 ? (
+                  <div className="cv-ai-bullets" style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
+                    {morningDigest.appointments.map((it) => (
+                      <div key={`${it.appointment_id}-${it.patient_user_id}`} className="cv-digest-row">
+                        <div>
+                          <strong>{it.patient_name}</strong> · <small>{it.scheduled_ist}</small>
+                          {it.active_allergies_count > 0 && <span className="cv-badge cv-badge-urgent" style={{ marginLeft: "6px" }}>⚠️ {it.active_allergies_count} {isHindi ? "एलर्जी" : "allergy"}</span>}
+                          <div className="cv-subtle" style={{ fontSize: "0.82rem" }}>
+                            {it.uploaded_docs_count ?? 0} {isHindi ? "लैब दस्तावेज़" : "labs"} · {it.pending_ai_reports_count ?? 0} {isHindi ? "AI रिपोर्ट लंबित" : "pending AI reports"}
+                          </div>
+                        </div>
+                        <button type="button" className="cv-button cv-button-quiet" onClick={() => openChartBrief(it.patient_user_id, it.patient_name)}>
+                          ⚡ {isHindi ? "30-से. ब्रीफ" : "30s Brief"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="cv-subtle">{morningDigestBusy ? (isHindi ? "लोड हो रहा है…" : "Loading digest…") : (isHindi ? "आज के लिए कोई अतिरिक्त प्री-चार्ट अलर्ट नहीं।" : "No today IST pre-chart items yet.")}</p>
+                )}
+              </div>
+
               {/* Today's Consultation Schedule & Intake Queue */}
               <div className="cv-card" style={{ padding: "1.5rem" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.8rem" }}>
@@ -656,7 +748,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                   <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
                     {workspace.today_appointments.map((appt) => (
                       <div
-                        key={appt.appointment_id}
+                        key={appt.id ?? appt.appointment_id}
                         style={{
                           display: "flex",
                           justifyContent: "space-between",
@@ -706,13 +798,13 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                               setNoteForm((prev) => ({
                                 ...prev,
                                 patient_user_id: appt.patient_user_id,
-                                appointment_id: appt.appointment_id,
+                                appointment_id: appt.id ?? appt.appointment_id,
                                 chief_complaint: appt.reason || prev.chief_complaint,
                               }));
                               setRxForm((prev) => ({
                                 ...prev,
                                 patient_user_id: appt.patient_user_id,
-                                appointment_id: appt.appointment_id,
+                                appointment_id: appt.id ?? appt.appointment_id,
                               }));
                               setActiveTab("scribe");
                             }}
@@ -728,7 +820,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                               setNoteForm((prev) => ({
                                 ...prev,
                                 patient_user_id: appt.patient_user_id,
-                                appointment_id: appt.appointment_id,
+                                appointment_id: appt.id ?? appt.appointment_id,
                                 chief_complaint: appt.reason || prev.chief_complaint,
                               }));
                               setActiveTab("notes");
@@ -745,7 +837,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                               setRxForm((prev) => ({
                                 ...prev,
                                 patient_user_id: appt.patient_user_id,
-                                appointment_id: appt.appointment_id,
+                                appointment_id: appt.id ?? appt.appointment_id,
                               }));
                               setActiveTab("prescribe");
                             }}
@@ -880,6 +972,12 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                       </div>
 
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", marginTop: "1rem" }}>
+                        <button
+                          className="cv-btn cv-btn-xs cv-btn-outline"
+                          onClick={() => openChartBrief(p.patient_user_id, p.patient_name)}
+                        >
+                          ⚡ {isHindi ? "30-से. AI ब्रीफ" : "30s AI Brief"}
+                        </button>
                         <button
                           className="cv-btn cv-btn-xs cv-btn-primary"
                           onClick={() => {
@@ -1904,6 +2002,58 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
             </button>
           </div>
         </div>
+      </Modal>
+      <Modal
+        isOpen={Boolean(briefModal)}
+        onClose={() => { setBriefModal(null); setBriefData(null); setChartQaAnswer(null); }}
+        title={`⚡ ${isHindi ? "30-सेकंड AI चार्ट ब्रीफ" : "30-Second AI Chart Brief"} · ${briefModal?.patientName || ""}`}
+        language={language}
+      >
+        {briefBusy && <p className="cv-subtle"><InlineSpinner /> {isHindi ? "रिकॉर्ड संकलित हो रहे हैं…" : "Synthesizing cited patient record brief…"}</p>}
+        {!briefBusy && briefData && (
+          <div className="cv-ai-modal-body">
+            {briefData.brief_text && <p style={{ lineHeight: 1.55 }}>{briefData.brief_text}</p>}
+            {briefData.citations?.length > 0 && (
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", margin: "8px 0" }}>
+                {briefData.citations.map((c, i) => (
+                  <span key={i} className="cv-badge cv-badge-routine">
+                    {typeof c === "string" ? c : `${c.ref}: ${c.detail}`}
+                  </span>
+                ))}
+              </div>
+            )}
+            {briefData.allergies?.length > 0 && (
+              <p><strong>{isHindi ? "एलर्जी:" : "Allergies:"}</strong> {briefData.allergies.join(", ")}</p>
+            )}
+            {briefData.last_finalized_note_summary && (
+              <p className="cv-subtle"><strong>{isHindi ? "अंतिम हस्ताक्षरित नोट:" : "Last signed note:"}</strong> {briefData.last_finalized_note_summary}</p>
+            )}
+            <form onSubmit={askChartQa} style={{ marginTop: "12px", borderTop: "1px solid var(--cv-border-soft)", paddingTop: "10px" }}>
+              <label style={{ display: "block", fontSize: "0.84rem", fontWeight: 600, marginBottom: "6px" }}>
+                {isHindi ? "इस रोगी के चार्ट से त्वरित प्रश्न पूछें" : "Quick Chart Q&A (grounded in DB records)"}
+              </label>
+              <div className="cv-ai-search-row">
+                <input
+                  value={chartQuestion}
+                  onChange={(e) => setChartQuestion(e.target.value)}
+                  placeholder={isHindi ? "उदा.: हाल की BP प्रवृत्ति व एलर्जी दिखाएँ" : "e.g., Show recent BP trend and allergies"}
+                />
+                <button type="submit" className="cv-button cv-button-primary" disabled={chartQaBusy || !chartQuestion.trim()}>
+                  {chartQaBusy && <InlineSpinner />} {isHindi ? "पूछें" : "Ask"}
+                </button>
+              </div>
+              {chartQaAnswer && (
+                <div className="cv-ai-card" style={{ marginTop: "8px", padding: "8px 10px" }}>
+                  <p style={{ margin: 0, fontSize: "0.88rem" }}>{chartQaAnswer.answer}</p>
+                  {chartQaAnswer.citations?.length > 0 && (
+                    <small className="cv-subtle">Refs: {chartQaAnswer.citations.join(" · ")}</small>
+                  )}
+                </div>
+              )}
+            </form>
+            {briefData.disclaimer && <p className="cv-subtle" style={{ marginTop: "8px", fontSize: "0.78rem" }}>{briefData.disclaimer}</p>}
+          </div>
+        )}
       </Modal>
     </div>
   );

@@ -1,0 +1,4 @@
+{"timestamp": "2026-12-26T16:40:32.362467+00:00", "mode": "plan", "status": "issues_found", "branch": "feat/full-site-ai-2026", "pytest_passed": 250, "pytest_failed": 0, "frontend_tests_passed": 89, "playwright_ok": false, "queue_total": 7}
+{"timestamp": "2026-12-26T16:43:11.537099+00:00", "mode": "plan", "status": "healthy", "branch": "feat/full-site-ai-2026", "pytest_passed": 250, "pytest_failed": 0, "frontend_tests_passed": 89, "playwright_ok": true, "queue_total": 6}
+{"timestamp": "2026-12-26T17:14:25.767725+00:00", "mode": "plan", "status": "issues_found", "branch": "feat/full-site-ai-2026", "pytest_passed": 250, "pytest_failed": 5432, "frontend_tests_passed": 89, "playwright_ok": true, "queue_total": 7}
+{"timestamp": "2026-12-26T17:17:13.271964+00:00", "mode": "plan", "status": "healthy", "branch": "feat/full-site-ai-2026", "pytest_passed": 253, "pytest_failed": 0, "frontend_tests_passed": 89, "playwright_ok": true, "queue_total": 6}

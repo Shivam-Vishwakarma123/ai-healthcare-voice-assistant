@@ -48,6 +48,16 @@ class Settings(BaseSettings):
     llm_alternative_model: str = "llama3.2:1b-instruct-q4_K_M"
     ollama_num_gpu: int | None = None
     ollama_num_ctx: int = 2048
+    ollama_max_loaded_models: int = 1
+    ai_clinical_model: str | None = None
+    medgemma_gpu_url: str | None = None
+    ai_streaming_enabled: bool = True
+    speech_adapter_mode: str = "browser"
+    vitals_pulse_low: int = 50
+    vitals_pulse_high: int = 110
+    vitals_temp_high_f: float = 100.4
+    vitals_glucose_low: float = 70.0
+    vitals_glucose_high: float = 200.0
     llm_temperature: float = 0.2
     llm_max_tokens: int = 512
     llm_timeout_seconds: float = 15.0

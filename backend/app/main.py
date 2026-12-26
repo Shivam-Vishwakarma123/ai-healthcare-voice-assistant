@@ -74,8 +74,13 @@ def _apply_security_headers(headers, request: Request, request_id: str) -> None:
     if _IS_PRODUCTION or request.url.scheme == "https" or forwarded_proto == "https":
         headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if any(path.startswith(prefix) for prefix in _SENSITIVE_PATH_PREFIXES):
-        headers["Cache-Control"] = "no-store"
-        headers["Pragma"] = "no-cache"
+        is_sse = (
+            path.endswith("/chat/stream")
+            or (headers.get("content-type") or "").lower().startswith("text/event-stream")
+        )
+        if not is_sse:
+            headers["Cache-Control"] = "no-store"
+            headers["Pragma"] = "no-cache"
 
 
 class SecurityHeadersAndSizeMiddleware(BaseHTTPMiddleware):

@@ -7,7 +7,7 @@ import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -22,8 +22,9 @@ from fastapi import (
     status,
 )
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import get_current_user, require_roles
@@ -2177,6 +2178,11 @@ async def create_ambient_scribe_draft(
         vitals_extracted=extracted.get("vitals_extracted", {}),
         allergies_noted=extracted.get("allergies_noted", []),
         prescriptions_drafted=extracted.get("prescriptions_drafted", []),
+        evidence_quotes=extracted.get("evidence_quotes", {}),
+        follow_up_commitments=extracted.get("follow_up_commitments", []),
+        after_visit_instructions_en=extracted.get("after_visit_instructions_en", ""),
+        after_visit_instructions_hi=extracted.get("after_visit_instructions_hi", ""),
+        allergy_conflict_warnings=extracted.get("allergy_conflict_warnings", []),
         signature_required=True,
         message="AI draft generated. Attending clinician review and digital signature required before finalization.",
     )
@@ -2628,3 +2634,221 @@ def access_shared_record(
         "active_allergies": [a.allergen_or_condition for a in allergies if a.is_active],
         "fhir_bundle": fhir_bundle,
     }
+
+
+# ============================================================================
+# 10. Full-Site AI Clinical Intelligence Endpoints (OWASP / DPDP / CDSCO Safe)
+# ============================================================================
+
+class _FinalizedExplainIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note_id: int | None = Field(default=None, gt=0)
+    prescription_id: int | None = Field(default=None, gt=0)
+    language: Literal["en", "hi"] = "en"
+
+
+class _ChartQAIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=2, max_length=600)
+    language: Literal["en", "hi"] = "en"
+
+
+@router.post("/documents/{doc_id}/ai-explain")
+def ai_explain_document(
+    doc_id: int,
+    request: Request,
+    language: Literal["en", "hi"] = Query("en"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import explain_medical_document_ai
+
+    enforce_rate_limit(request, f"doc_ai:{user.id}", limit=20, window_seconds=60)
+    doc = db.get(MedicalDocument, doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Medical document not found.")
+    _check_doctor_or_patient_access(db, user, doc.patient_user_id)
+    patient_user = db.get(User, doc.patient_user_id)
+    if not patient_user:
+        raise HTTPException(status_code=404, detail="Patient account not found.")
+    res = explain_medical_document_ai(doc=doc, patient_user=patient_user, language=language)
+    audit_ai_event(
+        db,
+        request,
+        "records.document.ai_explain",
+        actor=user,
+        resource_type="medical_document",
+        resource_id=doc.id,
+        extra_non_phi={"extraction_mode": res["extraction_mode"], "injection_blocked": res["indirect_injection_blocked"]},
+    )
+    db.commit()
+    return res
+
+
+@router.post("/finalized-explain")
+def ai_explain_finalized_record(
+    payload: _FinalizedExplainIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import explain_finalized_record_ai
+
+    enforce_rate_limit(request, f"fin_ai:{user.id}", limit=25, window_seconds=60)
+    if not payload.note_id and not payload.prescription_id:
+        raise HTTPException(status_code=400, detail="Provide note_id or prescription_id.")
+    note = None
+    rx = None
+    if payload.note_id is not None:
+        note = db.get(ClinicalNote, payload.note_id)
+        if not note:
+            raise HTTPException(status_code=404, detail="Clinical note not found.")
+        _check_doctor_or_patient_access(db, user, note.patient_user_id)
+    elif payload.prescription_id is not None:
+        rx = db.scalar(select(Prescription).options(selectinload(Prescription.items)).where(Prescription.id == payload.prescription_id))
+        if not rx:
+            raise HTTPException(status_code=404, detail="Prescription not found.")
+        _check_doctor_or_patient_access(db, user, rx.patient_user_id)
+    try:
+        res = explain_finalized_record_ai(note=note, prescription=rx, language=payload.language)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_ai_event(
+        db,
+        request,
+        "records.finalized.ai_explain",
+        actor=user,
+        resource_type=res["record_type"],
+        resource_id=res["record_id"],
+    )
+    db.commit()
+    return res
+
+
+@router.get("/vitals/ai-insights")
+def vitals_ai_insights(
+    request: Request,
+    patient_user_id: int | None = Query(None),
+    language: Literal["en", "hi"] = Query("en"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import build_vitals_ai_insights
+
+    enforce_rate_limit(request, f"vitals_ai:{user.id}", limit=30, window_seconds=60)
+    target_id = patient_user_id if patient_user_id is not None else user.id
+    _check_doctor_or_patient_access(db, user, target_id)
+    res = build_vitals_ai_insights(db, patient_user_id=target_id, language=language)
+    audit_ai_event(
+        db,
+        request,
+        "records.vitals.ai_insights",
+        actor=user,
+        resource_type="user",
+        resource_id=target_id,
+        extra_non_phi={"severity": res["critical_evaluation"]["highest_severity"]},
+    )
+    db.commit()
+    return res
+
+
+@router.get("/appointments/{appointment_id}/ai-prep")
+def appointment_ai_prep(
+    appointment_id: int,
+    request: Request,
+    language: Literal["en", "hi"] = Query("en"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import build_appointment_ai_prep
+
+    appt = db.get(Appointment, appointment_id)
+    if not appt:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
+    if user.role == "patient" and appt.patient_user_id != user.id:
+        raise HTTPException(status_code=403, detail="Access denied: Not your appointment.")
+    elif user.role == "doctor" and appt.doctor_id != user.doctor_id:
+        raise HTTPException(status_code=403, detail="Access denied: Not assigned to this appointment.")
+    elif user.role in {"hospital_staff", "hospital_admin"} and appt.hospital_id != user.hospital_id:
+        raise HTTPException(status_code=403, detail="Access denied: Different hospital.")
+    elif user.role not in {"patient", "doctor", "hospital_staff", "hospital_admin", "platform_admin"}:
+        raise HTTPException(status_code=403, detail="Insufficient privileges.")
+    doctor = db.get(Doctor, appt.doctor_id)
+    res = build_appointment_ai_prep(db, appt=appt, doctor=doctor, language=language)
+    audit_ai_event(db, request, "records.appointment.ai_prep", actor=user, resource_type="appointment", resource_id=appt.id)
+    db.commit()
+    return res
+
+
+@router.get("/doctor/morning-digest")
+def doctor_morning_digest(
+    request: Request,
+    language: Literal["en", "hi"] = Query("en"),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor")),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import build_doctor_morning_digest
+
+    if not user.doctor_id:
+        raise HTTPException(status_code=400, detail="Doctor profile not linked to user account.")
+    doctor = db.get(Doctor, user.doctor_id)
+    if not doctor:
+        raise HTTPException(status_code=404, detail="Doctor profile not found.")
+    res = build_doctor_morning_digest(db, doctor=doctor, language=language)
+    audit_ai_event(db, request, "records.doctor.morning_digest", actor=user, resource_type="doctor", resource_id=doctor.id)
+    db.commit()
+    return res
+
+
+@router.get("/doctor/patients/{patient_id}/ai-brief")
+def doctor_patient_ai_brief(
+    patient_id: int,
+    request: Request,
+    language: Literal["en", "hi"] = Query("en"),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor")),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import build_doctor_patient_brief
+
+    doctor = _check_doctor_or_patient_access(db, user, patient_id, require_doctor_write=False)
+    if doctor is None:
+        raise HTTPException(status_code=403, detail="Assigned doctor access is required.")
+    patient_user = db.get(User, patient_id)
+    if not patient_user:
+        raise HTTPException(status_code=404, detail="Patient not found.")
+    res = build_doctor_patient_brief(db, doctor=doctor, patient_user=patient_user, language=language)
+    audit_ai_event(db, request, "records.doctor.patient_brief", actor=user, resource_type="user", resource_id=patient_id)
+    db.commit()
+    return res
+
+
+@router.post("/doctor/patients/{patient_id}/chart-qa")
+def doctor_patient_chart_qa(
+    patient_id: int,
+    payload: _ChartQAIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor")),
+):
+    from app.services.ai_safety_spine import audit_ai_event
+    from app.services.full_site_ai_service import answer_doctor_chart_qa
+
+    doctor = _check_doctor_or_patient_access(db, user, patient_id, require_doctor_write=False)
+    if doctor is None:
+        raise HTTPException(status_code=403, detail="Assigned doctor access is required.")
+    patient_user = db.get(User, patient_id)
+    if not patient_user:
+        raise HTTPException(status_code=404, detail="Patient not found.")
+    enforce_rate_limit(request, f"chart_qa:{user.id}", limit=30, window_seconds=60)
+    res = answer_doctor_chart_qa(db, patient_user=patient_user, question=payload.question, language=payload.language)
+    audit_ai_event(db, request, "records.doctor.chart_qa", actor=user, resource_type="user", resource_id=patient_id)
+    db.commit()
+    return res

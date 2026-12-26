@@ -57,6 +57,66 @@ MODEL_CATALOG: dict[str, ModelCapability] = {
         is_local=True,
         recommended_tasks=["triage_synthesis", "educational_qa"],
     ),
+    "qwen3:1.7b": ModelCapability(
+        model_id="qwen3:1.7b",
+        provider="ollama",
+        context_window=32768,
+        max_output_tokens=1024,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=True,
+        recommended_tasks=["triage_synthesis", "educational_qa", "multilingual_hi_en", "structured_json", "streaming"],
+    ),
+    "qwen3.5:2b": ModelCapability(
+        model_id="qwen3.5:2b",
+        provider="ollama",
+        context_window=32768,
+        max_output_tokens=1024,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=True,
+        recommended_tasks=["triage_synthesis", "vision_lab_reports", "multilingual_hi_en", "structured_json"],
+    ),
+    "qwen3.5:4b": ModelCapability(
+        model_id="qwen3.5:4b",
+        provider="ollama",
+        context_window=32768,
+        max_output_tokens=2048,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=True,
+        recommended_tasks=["complex_clinical_synthesis", "vision_lab_reports", "soap_notes"],
+    ),
+    "medgemma2:e4b": ModelCapability(
+        model_id="medgemma2:e4b",
+        provider="openai_compatible",
+        context_window=128000,
+        max_output_tokens=2048,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=False,
+        recommended_tasks=["remote_gpu_clinical_extraction", "hai_def_non_diagnostic"],
+    ),
+    "medgemma2:26b-a4b": ModelCapability(
+        model_id="medgemma2:26b-a4b",
+        provider="openai_compatible",
+        context_window=128000,
+        max_output_tokens=4096,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.0,
+        output_cost_per_million=0.0,
+        is_local=False,
+        recommended_tasks=["remote_gpu_clinical_extraction", "hai_def_non_diagnostic"],
+    ),
     "qwen2.5:1.5b": ModelCapability(
         model_id="qwen2.5:1.5b",
         provider="ollama",
@@ -329,10 +389,37 @@ class LLMProviderError(RuntimeError):
         self.retryable = retryable
 
 
-# Strips markdown code fences (triple backticks) from LLM output strings.
+_THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def strip_think_tags(content: str) -> str:
+    """Defensively removes any leaked <think>...</think> reasoning blocks."""
+    if not content:
+        return ""
+    cleaned = _THINK_TAG_RE.sub("", content)
+    # Also drop unclosed trailing <think> fragment if truncated
+    low = cleaned.lower()
+    idx = low.find("<think>")
+    if idx != -1:
+        cleaned = cleaned[:idx]
+    return cleaned.strip()
+
+
+def sanitize_ollama_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Ollama's OpenAI-compatible shim rejects 'developer' role; normalize to 'system'."""
+    out: list[dict[str, str]] = []
+    for m in messages:
+        role = m.get("role", "user")
+        if role == "developer":
+            role = "system"
+        out.append({"role": role, "content": m.get("content", "")})
+    return out
+
+
+# Strips markdown code fences (triple backticks) and leaked <think> blocks from LLM output strings.
 def strip_markdown_fences(content: str) -> str:
-    """Strips markdown code fences (```json ... ``` or ``` ...) from model responses."""
-    text = (content or "").strip()
+    """Strips markdown code fences (```json ... ``` or ``` ...) and <think> tags from model responses."""
+    text = strip_think_tags((content or "").strip())
     if text.startswith("```"):
         lines = text.splitlines()
         if lines and lines[0].startswith("```"):
@@ -505,11 +592,13 @@ class BaseLLMProvider:
         *,
         response_format: dict[str, Any] | None = None,
         model: str | None = None,
+        reasoning_effort: str | None = "none",
     ) -> dict[str, Any]:
         target_model = model or self.model
+        safe_messages = sanitize_ollama_messages(messages) if self.name == "ollama" else messages
         payload: dict[str, Any] = {
             "model": target_model,
-            "messages": messages,
+            "messages": safe_messages,
         }
         if target_model.startswith("gpt-6-"):
             payload["reasoning_effort"] = "none"
@@ -520,6 +609,9 @@ class BaseLLMProvider:
         if self.name == "ollama":
             # Keep quantized model warm inside memory without spilling to cloud tags.
             payload["keep_alive"] = "30m"
+            # CRITICAL Ollama /v1/chat/completions compat: "think": false is silently ignored here;
+            # reasoning_effort="none" prevents Qwen3/3.5 from burning tokens in thinking mode and returning empty content.
+            payload["reasoning_effort"] = reasoning_effort or "none"
         if response_format is not None:
             payload["response_format"] = response_format
         return payload
@@ -556,8 +648,9 @@ class BaseLLMProvider:
                         root_url = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
                         native_payload: dict[str, Any] = {
                             "model": target_model,
-                            "messages": messages,
+                            "messages": sanitize_ollama_messages(messages),
                             "stream": False,
+                            "think": False,
                             "keep_alive": "30m",
                             "options": {
                                 "temperature": settings.llm_temperature,
@@ -623,12 +716,23 @@ class BaseLLMProvider:
                     ):
                         # Normalize native Ollama /api/chat response into OpenAI-compatible structure.
                         data = {
-                            "choices": [{"message": {"role": "assistant", "content": data["message"].get("content", "")}}],
+                            "choices": [
+                                {
+                                    "message": {"role": "assistant", "content": strip_think_tags(data["message"].get("content", ""))},
+                                    "finish_reason": "stop" if data.get("done_reason") in {None, "end", "stop"} else data.get("done_reason"),
+                                }
+                            ],
                             "usage": {
                                 "prompt_tokens": int(data.get("prompt_eval_count") or 0),
                                 "completion_tokens": int(data.get("eval_count") or 0),
                             },
                         }
+                    elif isinstance(data, dict) and isinstance(data.get("choices"), list) and data["choices"]:
+                        ch0 = data["choices"][0]
+                        if isinstance(ch0, dict) and ch0.get("finish_reason") == "end":
+                            ch0["finish_reason"] = "stop"
+                        if isinstance(ch0, dict) and isinstance(ch0.get("message"), dict) and isinstance(ch0["message"].get("content"), str):
+                            ch0["message"]["content"] = strip_think_tags(ch0["message"]["content"])
 
                     # Extract or estimate token usage and calculate estimated cost.
                     usage = data.get("usage") if isinstance(data, dict) else None
@@ -755,6 +859,109 @@ class BaseLLMProvider:
                 ) from exc
 
 
+    # Streams plain text deltas from Ollama (/api/chat NDJSON or /v1 SSE) with <think> suppression.
+    async def stream_complete(
+        self,
+        client: httpx.AsyncClient,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+    ):
+        can_exec, reason = self.circuit_breaker.can_execute()
+        if not can_exec:
+            raise LLMProviderError(f"Provider '{self.name}' circuit breaker active: {reason}", provider=self.name, model=self.model, retryable=False)
+
+        target_model = self.model
+        use_native_ollama = self.name == "ollama" and settings.ollama_num_gpu is not None
+        in_think = False
+
+        def _filter_chunk(delta: str) -> str:
+            nonlocal in_think
+            if not delta:
+                return ""
+            out_parts: list[str] = []
+            buf = delta
+            while buf:
+                if in_think:
+                    end_idx = buf.lower().find("</think>")
+                    if end_idx == -1:
+                        return ""
+                    buf = buf[end_idx + 8 :]
+                    in_think = False
+                else:
+                    start_idx = buf.lower().find("<think>")
+                    if start_idx == -1:
+                        out_parts.append(buf)
+                        break
+                    out_parts.append(buf[:start_idx])
+                    buf = buf[start_idx + 7 :]
+                    in_think = True
+            return "".join(out_parts)
+
+        start_time = time.perf_counter()
+        try:
+            if use_native_ollama:
+                root_url = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+                native_payload = {
+                    "model": target_model,
+                    "messages": sanitize_ollama_messages(messages),
+                    "stream": True,
+                    "think": False,
+                    "keep_alive": "30m",
+                    "options": {
+                        "temperature": settings.llm_temperature,
+                        "num_predict": max_tokens or settings.llm_max_tokens,
+                        "num_ctx": max(512, int(settings.ollama_num_ctx or 2048)),
+                        "num_gpu": int(settings.ollama_num_gpu),
+                    },
+                }
+                async with client.stream("POST", f"{root_url}/api/chat", headers=self.headers(), json=native_payload) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = (chunk.get("message") or {}).get("content", "") if isinstance(chunk, dict) else ""
+                        clean = _filter_chunk(delta)
+                        if clean:
+                            yield clean
+                        if isinstance(chunk, dict) and chunk.get("done"):
+                            break
+            else:
+                payload = self.build_payload(messages, model=target_model, reasoning_effort="none")
+                payload["stream"] = True
+                if max_tokens is not None:
+                    payload["max_tokens"] = max_tokens
+                async with client.stream("POST", f"{self.base_url}/chat/completions", headers=self.headers(), json=payload) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+                        choices = chunk.get("choices") if isinstance(chunk, dict) else None
+                        if not choices or not isinstance(choices[0], dict):
+                            continue
+                        delta = (choices[0].get("delta") or {}).get("content") or ""
+                        clean = _filter_chunk(delta)
+                        if clean:
+                            yield clean
+            self.circuit_breaker.record_success()
+            await self.metrics.record_request(success=True, latency_ms=(time.perf_counter() - start_time) * 1000)
+        except Exception:
+            self.circuit_breaker.record_failure()
+            await self.metrics.record_request(success=False, latency_ms=(time.perf_counter() - start_time) * 1000)
+            raise
+
+
 # LLM provider implementation for local or hosted Ollama instances.
 class OllamaProvider(BaseLLMProvider):
     name = "ollama"
@@ -773,6 +980,26 @@ PROVIDER_REGISTRY = {
     "openai_compatible": OpenAICompatibleProvider,
     "azure_openai": OpenAICompatibleProvider,
 }
+
+
+# Optional remote clinical model provider (e.g., MedGemma 2 E4B / 26B-A4B on >=16-24 GB GPU).
+class RemoteClinicalProvider(OpenAICompatibleProvider):
+    name = "medgemma2_remote"
+
+    @property
+    def base_url(self) -> str:
+        return (settings.medgemma_gpu_url or settings.llm_base_url).rstrip("/")
+
+    @property
+    def model(self) -> str:
+        return (settings.ai_clinical_model or settings.llm_model).strip()
+
+
+# Returns optional MedGemma 2 remote clinical provider when explicitly configured; else primary provider.
+def get_clinical_llm_provider() -> tuple[BaseLLMProvider, bool]:
+    if settings.medgemma_gpu_url and settings.ai_clinical_model:
+        return RemoteClinicalProvider(), True
+    return get_llm_provider(), False
 
 
 # Factory function returning the configured LLM provider instance.

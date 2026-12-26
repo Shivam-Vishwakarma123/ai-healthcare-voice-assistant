@@ -34,8 +34,10 @@ export default function NotificationContactForm({ token, user, onUpdated, langua
     <form className="cv-card cv-form cv-contact-settings" onSubmit={save}>
       <h2>{hi ? "सूचना संपर्क" : "Notification contact"}</h2>
       <p className="cv-subtle">{hi ? "SMS वैकल्पिक है। केवल + सहित अंतरराष्ट्रीय प्रारूप में नंबर सेव करें।" : "SMS is optional. Save a number in international format, including the leading +."}</p>
-      <label>{hi ? "मोबाइल नंबर" : "Mobile number"}<input type="tel" inputMode="tel" pattern="\\+[1-9][0-9]{7,14}" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+919876543210" /></label>
-      <button className="cv-button cv-button-secondary" disabled={busy}>{busy && <InlineSpinner />}{busy ? (hi ? "सेव हो रहा है…" : "Saving…") : (hi ? "संपर्क सेव करें" : "Save contact")}</button>
+      <div className="cv-contact-inline">
+        <label>{hi ? "मोबाइल नंबर" : "Mobile number"}<input type="tel" inputMode="tel" pattern="\\+[1-9][0-9]{7,14}" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+919876543210" /></label>
+        <button className="cv-button cv-button-secondary" disabled={busy}>{busy && <InlineSpinner />}{busy ? (hi ? "सेव हो रहा है…" : "Saving…") : (hi ? "संपर्क सेव करें" : "Save contact")}</button>
+      </div>
     </form>
   );
 }

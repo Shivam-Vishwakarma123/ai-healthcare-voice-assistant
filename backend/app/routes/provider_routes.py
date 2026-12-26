@@ -6,6 +6,7 @@ from itertools import combinations
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import String, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -424,6 +425,27 @@ def doctor_recommendations(
         )
     candidates.sort(key=lambda item: (-item.score, item.doctor_name))
     return candidates[:6]
+
+
+class AISearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=2, max_length=600)
+    language: str | None = Field(default=None, pattern="^(en|hi)$")
+
+
+# Natural-language EN/HI/Hinglish Care Finder with Stage-0 emergency preemption.
+@router.post("/ai-search")
+def ai_care_search(
+    payload: AISearchRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    from app.auth.rate_limit import enforce_rate_limit
+    from app.services.full_site_ai_service import parse_ai_care_search
+
+    enforce_rate_limit(request, "ai_care_search", limit=30, window_seconds=60)
+    return parse_ai_care_search(db, query=payload.query, language=payload.language)
 
 
 # Returns operational metrics, facility profile, or verification counts for care provider roles.

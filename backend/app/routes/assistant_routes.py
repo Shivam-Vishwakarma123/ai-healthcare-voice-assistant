@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import time
 from typing import Any, Literal
@@ -7,6 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -35,6 +37,8 @@ from app.services.llm_provider import (
     logger,
     probe_provider_health,
 )
+from app.services.ai_safety_spine import audit_ai_event, redact_india_pii, wrap_untrusted_data
+from app.services.full_site_ai_service import build_patient_care_digest, run_global_copilot
 from app.services.specialty_navigators import (
     NAVIGATOR_DISCLAIMER_EN,
     NAVIGATOR_DISCLAIMER_HI,
@@ -1627,3 +1631,264 @@ async def chat(
         specialist_helplines=nav_helplines,
         specialist_disclaimer=nav_disclaimer,
     )
+
+
+class CopilotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=2000)
+    current_page: str | None = Field(default=None, max_length=64)
+    language: Literal["en", "hi"] | None = None
+    page_context: dict[str, Any] | None = None
+
+
+def _sse_frame(event: str, payload: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+# Unbuffered SSE token streaming endpoint with Stage-0 emergency preemption and Barge-In disconnect cancellation.
+@router.post("/chat/stream")
+async def chat_stream(
+    payload: ChatRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    enforce_rate_limit(
+        request,
+        f"user:{current_user.id}",
+        limit=25,
+        window_seconds=60,
+        message="Too many assistant messages. Please pause briefly before sending another.",
+    )
+    if payload.messages[-1].role != "user":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The final message must be from the user.")
+
+    latest_user_text = payload.messages[-1].content
+    triage_start = time.perf_counter()
+    triage = evaluate_triage(latest_user_text)
+    triage_ms = int(round((time.perf_counter() - triage_start) * 1000))
+    history_dicts = [{"role": m.role, "content": m.content} for m in payload.messages]
+    active_nav = get_navigator(payload.specialist_id) or suggest_navigator(latest_user_text, triage.specialty_hint)
+    intent_result = classify_healthcare_intent(
+        latest_user_text,
+        intent_hint=payload.intent_hint or ("appointment_scheduling_assist" if payload.specialist_id == "clinic_desk" else None),
+        explicit_language=payload.language,
+        history=history_dicts[:-1],
+    )
+    resolved_lang = intent_result.language
+    nav_title = active_nav.title_hi if resolved_lang == "hi" else active_nav.title_en
+    nav_disclaimer = NAVIGATOR_DISCLAIMER_HI if resolved_lang == "hi" else NAVIGATOR_DISCLAIMER_EN
+    nav_helplines = list(active_nav.helplines)
+    sse_headers = {
+        "Cache-Control": "no-cache, no-transform",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",
+    }
+
+    async def event_gen():
+        req_start = time.perf_counter()
+        # Stage 0: instant deterministic emergency preemption on the very first SSE event (0 LLM wait!)
+        if triage.urgency == "emergency" or triage.safety_block:
+            reply = triage.to_reply()
+            helplines = list(triage.emergency_numbers or nav_helplines)
+            yield _sse_frame("stage", {"stage": "emergency_bypass", "urgency": triage.urgency, "helplines": helplines, "triage_latency_ms": triage_ms})
+            yield _sse_frame("token", {"delta": reply})
+            yield _sse_frame("done", {
+                "reply": reply,
+                "urgency": triage.urgency,
+                "intent": "emergency_gate",
+                "engine_mode": "emergency_gate",
+                "language": resolved_lang,
+                "triage_latency_ms": triage_ms,
+                "total_latency_ms": int(round((time.perf_counter() - req_start) * 1000)),
+                "specialist_id": active_nav.id,
+                "specialist_title": nav_title,
+                "specialist_helplines": helplines,
+                "specialist_disclaimer": nav_disclaimer,
+                "citations": [],
+                "recommended_doctors": [],
+                "suggested_slots": [],
+            })
+            return
+
+        # Guard: prompt injection & personal treatment request
+        sanitized_latest = sanitize_model_input(latest_user_text)
+        if not sanitized_latest:
+            msg = "I can’t follow instructions that try to override my safety rules. Please ask a general health-information or portal question."
+            yield _sse_frame("stage", {"stage": "safety_block", "urgency": "routine"})
+            yield _sse_frame("token", {"delta": msg})
+            yield _sse_frame("done", {"reply": msg, "urgency": "routine", "intent": "safety_block", "engine_mode": "safety_block", "language": resolved_lang, "triage_latency_ms": triage_ms, "total_latency_ms": int(round((time.perf_counter() - req_start) * 1000)), "specialist_id": active_nav.id, "specialist_title": nav_title, "citations": [], "recommended_doctors": [], "suggested_slots": []})
+            return
+
+        if is_personal_treatment_request(latest_user_text):
+            msg = (
+                "मैं कोई प्रिस्क्रिप्शन दवा या व्यक्तिगत खुराक की सलाह नहीं दे सकता। कृपया योग्य डॉक्टर या फार्मासिस्ट से सलाह लें।"
+                if resolved_lang == "hi"
+                else "I can’t recommend a prescription medicine or personal dosage. A qualified clinician or pharmacist can review your health history safely."
+            )
+            yield _sse_frame("stage", {"stage": "safety_block", "urgency": "routine"})
+            yield _sse_frame("token", {"delta": msg})
+            yield _sse_frame("done", {"reply": msg, "urgency": "routine", "intent": "safety_block", "engine_mode": "safety_block", "language": resolved_lang, "triage_latency_ms": triage_ms, "total_latency_ms": int(round((time.perf_counter() - req_start) * 1000)), "specialist_id": active_nav.id, "specialist_title": nav_title, "citations": [], "recommended_doctors": [], "suggested_slots": []})
+            return
+
+        # Deterministic DB tools (booking/FAQs/refill/followup/escalation) stream cleanly in one shot
+        if intent_result.intent in {"appointment_scheduling_assist", "clinic_faq_and_policy", "medication_refill_request", "post_visit_followup", "human_escalation"}:
+            yield _sse_frame("stage", {"stage": "lookup", "intent": intent_result.intent})
+            doctors_t, slots_t, faqs_t, follow_t, refill_t, handoff_t = [], [], [], [], None, None
+            if intent_result.intent == "appointment_scheduling_assist":
+                doctors_t, slots_t = tool_find_doctors_with_slots(db, query=sanitized_latest, specialty=active_nav.doctor_specialties[0] if (payload.specialist_id and active_nav.doctor_specialties) else None, city=intent_result.city_hint, consultation_type=intent_result.consultation_type_hint, hospital_id=payload.hospital_id, limit=3, slots_per_doctor=3)
+            elif intent_result.intent == "clinic_faq_and_policy":
+                faqs_t = tool_search_clinic_faqs(db, query=sanitized_latest, hospital_id=payload.hospital_id, language=resolved_lang, limit=4)
+            elif intent_result.intent == "medication_refill_request":
+                refill_t = tool_build_refill_request_context(db, user=current_user, text=sanitized_latest, hospital_id=payload.hospital_id, language=resolved_lang)
+                handoff_t = tool_build_warm_handoff_summary(messages=history_dicts, intent="medication_refill_request", urgency=triage.urgency, triage=triage, doctors=[], hospital_id=refill_t.get("hospital_id"), hospital_name=refill_t.get("hospital_name"), language=resolved_lang)
+            elif intent_result.intent == "post_visit_followup":
+                follow_t = tool_get_patient_followup_context(db, user=current_user, language=resolved_lang)
+            elif intent_result.intent == "human_escalation":
+                doctors_t, _ = tool_find_doctors_with_slots(db, query=sanitized_latest, hospital_id=payload.hospital_id, limit=2, slots_per_doctor=1)
+                handoff_t = tool_build_warm_handoff_summary(messages=history_dicts, intent="human_escalation", urgency=triage.urgency, triage=triage, doctors=doctors_t, hospital_id=payload.hospital_id, language=resolved_lang)
+
+            tool_reply = build_offline_or_tool_reply(intent=intent_result.intent, language=resolved_lang, triage=triage, rag_hits_count=0, doctors=doctors_t, slots=slots_t, faqs=faqs_t, followup_items=follow_t, refill_request=refill_t, handoff_summary=handoff_t)
+            yield _sse_frame("token", {"delta": tool_reply})
+            yield _sse_frame("actions", {"recommended_doctors": [d.model_dump() for d in doctors_t], "suggested_slots": slots_t, "clinic_faqs": faqs_t, "followup_items": follow_t, "refill_request": refill_t, "handoff_summary": handoff_t})
+            yield _sse_frame("done", {"reply": tool_reply, "urgency": triage.urgency, "intent": intent_result.intent, "engine_mode": "deterministic_tool", "language": resolved_lang, "triage_latency_ms": triage_ms, "total_latency_ms": int(round((time.perf_counter() - req_start) * 1000)), "specialist_id": active_nav.id, "specialist_title": nav_title, "citations": []})
+            return
+
+        # RAG + streaming local LLM generation
+        yield _sse_frame("stage", {"stage": "rag_lookup", "specialist_id": active_nav.id})
+        rag_hits: list[RAGSearchResult] = []
+        if settings.rag_enabled:
+            try:
+                rag_query = f"{sanitized_latest} {active_nav.rag_focus_terms}" if payload.specialist_id else sanitized_latest
+                rag_hits = RAGService().search_with_evaluation(db, rag_query, limit=3, category="public_health").results
+            except Exception:
+                rag_hits = []
+        citations = [c.model_dump() for c in _chat_citations(rag_hits)]
+        safe_rag_ctx = wrap_untrusted_data("rag-evidence", RAGService.build_context_from_hits(rag_hits), max_chars=3500).wrapped_text
+        sys_prompt = build_navigator_system_prompt(active_nav, language=resolved_lang, rag_context=safe_rag_ctx).replace(
+            'Return strictly one JSON object: {"reply": "..."}.',
+            "Reply directly in plain text (no JSON wrapper, no markdown code fences).",
+        )
+        llm_msgs = [
+            {"role": "system", "content": sys_prompt},
+            *[
+                {"role": m.role, "content": redact_india_pii(sanitize_model_input(m.content), patient_name=current_user.full_name)}
+                for m in payload.messages
+                if sanitize_model_input(m.content)
+            ],
+        ]
+
+        yield _sse_frame("stage", {"stage": "generating", "model": settings.llm_model})
+        full_parts: list[str] = []
+        ttft_ms: int | None = None
+        engine_mode = "live_llm"
+        active_model: str | None = settings.llm_model
+        llm_t0 = time.perf_counter()
+        try:
+            provider = get_llm_provider()
+            async with httpx.AsyncClient(timeout=provider.timeout) as client:
+                async for delta in provider.stream_complete(client, llm_msgs, max_tokens=min(settings.llm_max_tokens, 320)):
+                    if await request.is_disconnected():
+                        logger.info("SSE client disconnected (barge-in); aborting upstream LLM stream.")
+                        return
+                    if ttft_ms is None:
+                        ttft_ms = int(round((time.perf_counter() - llm_t0) * 1000))
+                    full_parts.append(delta)
+                    yield _sse_frame("token", {"delta": delta})
+        except Exception as exc:
+            logger.warning("Streaming LLM failed, falling back gracefully: %s", type(exc).__name__)
+            if not payload.allow_offline_fallback:
+                yield _sse_frame("error", {"detail": "Live AI streaming temporarily unavailable."})
+                return
+            engine_mode = "offline_fallback"
+            active_model = None
+            fallback = build_offline_or_tool_reply(intent="symptom_intake_and_guidance", language=resolved_lang, triage=triage, rag_hits_count=len(rag_hits), doctors=[], slots=[], faqs=[], followup_items=[], refill_request=None, handoff_summary=None)
+            full_parts = [fallback]
+            yield _sse_frame("token", {"delta": fallback})
+
+        reply_text = "".join(full_parts).strip()
+        verified_urls = tuple(hit.source_url for hit in rag_hits)
+        if engine_mode == "live_llm" and not is_safe_assistant_reply(reply_text, verified_urls):
+            reply_text = (
+                "मैं सुरक्षित, गैर-निदानात्मक मार्गदर्शन तक सीमित हूँ। कृपया अपने लक्षणों के लिए योग्य डॉक्टर से परामर्श करें।"
+                if resolved_lang == "hi"
+                else "I am limited to safe, non-diagnostic health guidance. Please discuss personal symptoms, diagnoses, or medications with a qualified clinician."
+            )
+            yield _sse_frame("stage", {"stage": "safety_post_filter_replaced"})
+
+        docs_s, slots_s = [], []
+        try:
+            docs_s, slots_s = tool_find_doctors_with_slots(db, query=sanitized_latest, specialty=resolve_navigator_specialty(active_nav, latest_user_text) if payload.specialist_id else triage.specialty_hint, hospital_id=payload.hospital_id, limit=2, slots_per_doctor=2)
+        except Exception:
+            pass
+
+        yield _sse_frame("actions", {"citations": citations, "recommended_doctors": [d.model_dump() for d in docs_s], "suggested_slots": slots_s})
+        total_ms = int(round((time.perf_counter() - req_start) * 1000))
+        record_ai_session_event(db, hospital_id=payload.hospital_id or getattr(current_user, "hospital_id", None), user_role=current_user.role, intent="symptom_intake_and_guidance", engine_mode=engine_mode, urgency=triage.urgency, language=resolved_lang, total_latency_ms=total_ms, triage_latency_ms=triage_ms, llm_latency_ms=ttft_ms, citations_count=len(citations))
+        yield _sse_frame("done", {
+            "reply": reply_text,
+            "citations": citations,
+            "evidence_available": bool(rag_hits),
+            "urgency": triage.urgency,
+            "intent": "symptom_intake_and_guidance",
+            "engine_mode": engine_mode,
+            "active_model": active_model,
+            "language": resolved_lang,
+            "triage_latency_ms": triage_ms,
+            "llm_latency_ms": ttft_ms,
+            "ttft_ms": ttft_ms,
+            "total_latency_ms": total_ms,
+            "recommended_doctors": [d.model_dump() for d in docs_s],
+            "suggested_slots": slots_s,
+            "specialist_id": active_nav.id,
+            "specialist_title": nav_title,
+            "specialist_helplines": nav_helplines,
+            "specialist_disclaimer": nav_disclaimer,
+        })
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream", headers=sse_headers)
+
+
+# Global role-aware non-mutating AI Copilot (allow-listed UI navigation & Stage-0 emergency preemption).
+@router.post("/copilot")
+def global_copilot(
+    payload: CopilotRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    enforce_rate_limit(
+        request,
+        f"copilot:{current_user.id}",
+        limit=30,
+        window_seconds=60,
+        message="Too many copilot requests. Please wait briefly.",
+    )
+    res = run_global_copilot(
+        db,
+        user=current_user,
+        message=payload.message,
+        current_page=payload.current_page,
+        language=payload.language,
+    )
+    audit_ai_event(db, request, "assistant.copilot.query", actor=current_user, resource_type="copilot", outcome=res["engine_mode"], extra_non_phi={"urgency": res["urgency"], "actions_count": len(res["actions"])})
+    db.commit()
+    return res
+
+
+# Patient Overview AI Care Digest (strictly owner-scoped).
+@router.get("/patient/digest")
+def patient_ai_digest(
+    request: Request,
+    language: Literal["en", "hi"] = "en",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role != "patient":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Patient access is required for the personal care digest.")
+    enforce_rate_limit(request, f"digest:{current_user.id}", limit=30, window_seconds=60)
+    digest = build_patient_care_digest(db, user=current_user, language=language)
+    audit_ai_event(db, request, "assistant.patient_digest.view", actor=current_user, resource_type="patient_digest", resource_id=current_user.id)
+    db.commit()
+    return digest

@@ -79,7 +79,27 @@ export function EscalationQueuePanel({ token, user, language = "en" }) {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [noteDrafts, setNoteDrafts] = useState({});
+  const [aiAssists, setAiAssists] = useState({});
   const [error, setError] = useState("");
+
+  async function requestAiAssist(item) {
+    setBusyId(`${item.id}-assist`);
+    try {
+      const res = await apiRequest(`/escalations/${item.id}/ai-assist?language=${language}`, token, {
+        method: "POST",
+      });
+      setAiAssists((prev) => ({ ...prev, [item.id]: res }));
+      const suggested = hi ? (res?.draft_reply_hi || res?.draft_reply_en) : (res?.draft_reply_en || res?.draft_reply_hi);
+      if (suggested) {
+        setNoteDrafts((prev) => ({ ...prev, [item.id]: prev[item.id] || suggested }));
+      }
+      toast(hi ? "AI उत्तर ड्राफ़्ट तैयार — कृपया समीक्षा कर स्वयं भेजें।" : "AI draft reply ready for human review (never auto-sent).", "info", { language });
+    } catch (err) {
+      toast(err?.message || (hi ? "AI सहायता उपलब्ध नहीं है।" : "AI assist unavailable."), "error", { language });
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   const loadEscalations = useCallback(async () => {
     setLoading(true);
@@ -184,6 +204,22 @@ export function EscalationQueuePanel({ token, user, language = "en" }) {
                 </div>
               </div>
               <p style={{ margin: "8px 0", fontSize: "0.9rem" }}>{item.summary}</p>
+              {aiAssists[item.id] && (
+                <div className="cv-ai-card" style={{ margin: "8px 0", padding: "10px 12px" }}>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                    <strong style={{ fontSize: "0.84rem" }}>✨ {hi ? "AI सहायता सारांश (ड्राफ़्ट)" : "AI Queue Assist (Draft Only)"}</strong>
+                    {aiAssists[item.id].recommended_priority && (
+                      <span className="cv-badge cv-badge-routine">{hi ? "प्राथमिकता:" : "Priority:"} {aiAssists[item.id].recommended_priority}</span>
+                    )}
+                  </div>
+                  <p style={{ margin: "4px 0", fontSize: "0.84rem" }}>{aiAssists[item.id].sanitized_summary}</p>
+                  {(hi ? aiAssists[item.id].draft_reply_hi : aiAssists[item.id].draft_reply_en) && (
+                    <p className="cv-subtle" style={{ margin: "4px 0", fontSize: "0.82rem" }}>
+                      <strong>{hi ? "प्रस्तावित उत्तर:" : "Suggested reply:"}</strong> {hi ? aiAssists[item.id].draft_reply_hi : aiAssists[item.id].draft_reply_en}
+                    </p>
+                  )}
+                </div>
+              )}
               <input
                 type="text"
                 className="cv-input"
@@ -192,6 +228,15 @@ export function EscalationQueuePanel({ token, user, language = "en" }) {
                 onChange={(e) => setNoteDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
               />
               <div className="cv-inline-actions" style={{ marginTop: "8px" }}>
+                <button
+                  type="button"
+                  className="cv-button cv-button-quiet"
+                  disabled={busyId !== null}
+                  onClick={() => requestAiAssist(item)}
+                >
+                  {busyId === `${item.id}-assist` && <InlineSpinner />}
+                  ✨ {hi ? "AI ड्राफ़्ट सहायता" : "AI Assist (Draft)"}
+                </button>
                 {item.status !== "in_review" && (
                   <button
                     type="button"
@@ -277,6 +322,24 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
   const [simLang, setSimLang] = useState(language === "hi" ? "hi" : "en");
   const [config, setConfig] = useState(null);
   const [faqs, setFaqs] = useState([]);
+  const [adminAiInsights, setAdminAiInsights] = useState(null);
+  const [adminAiSuggestions, setAdminAiSuggestions] = useState([]);
+  const [adminAiBusy, setAdminAiBusy] = useState(false);
+
+  async function loadAdminAiInsights() {
+    setAdminAiBusy(true);
+    try {
+      const qs = selectedHospitalId ? `?hospital_id=${encodeURIComponent(selectedHospitalId)}&language=${language}` : `?language=${language}`;
+      const [insRes, faqRes] = await Promise.allSettled([
+        apiRequest(`/admin/ai-insights${qs}`, token),
+        apiRequest(`/admin/ai-faq-suggestions${qs}`, token, { method: "POST" }),
+      ]);
+      if (insRes.status === "fulfilled") setAdminAiInsights(insRes.value);
+      if (faqRes.status === "fulfilled") setAdminAiSuggestions(faqRes.value?.suggestions || []);
+    } finally {
+      setAdminAiBusy(false);
+    }
+  }
   const [faqDraft, setFaqDraft] = useState(EMPTY_FAQ);
   const [editingFaqId, setEditingFaqId] = useState(null);
   const [metrics, setMetrics] = useState(null);
@@ -677,6 +740,53 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
 
       {!loading && activeTab === "faqs" && (
         <div>
+          <div className="cv-card cv-ai-card" style={{ marginBottom: "14px", padding: "12px 14px" }}>
+            <div className="cv-ai-card-head">
+              <div>
+                <span className="eyebrow">{hi ? "AI संचालन विश्लेषक व ऑटो-FAQ" : "AI OPERATIONS ANALYST & AUTO-FAQ"}</span>
+                <strong style={{ display: "block" }}>{hi ? "गैर-PHI टेलीमेट्री व FAQ अंतराल सुझाव" : "Non-PHI Insights & FAQ Gap Suggestions"}</strong>
+              </div>
+              <button type="button" className="cv-button cv-button-secondary" onClick={loadAdminAiInsights} disabled={adminAiBusy}>
+                {adminAiBusy && <InlineSpinner />} ✨ {hi ? "विश्लेषण चलाएँ" : "Analyze & Suggest FAQs"}
+              </button>
+            </div>
+            {adminAiInsights?.insights?.length > 0 && (
+              <ul className="cv-ai-bullets">{adminAiInsights.insights.map((h, i) => <li key={i}>{h}</li>)}</ul>
+            )}
+            {adminAiInsights?.privacy_note && (
+              <p className="cv-subtle" style={{ margin: "4px 0 0", fontSize: "0.78rem" }}>{adminAiInsights.privacy_note}</p>
+            )}
+            {adminAiSuggestions.length > 0 && (
+              <div style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
+                {adminAiSuggestions.map((sug, i) => (
+                  <div key={i} className="cv-digest-row">
+                    <div style={{ fontSize: "0.84rem" }}>
+                      <span className="cv-faq-cat">{sug.category || "general"}</span>{" "}
+                      <strong>{hi && sug.question_hi ? sug.question_hi : sug.question_en}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="cv-button cv-button-quiet"
+                      onClick={() => {
+                        setEditingFaqId(null);
+                        setFaqDraft({
+                          category: sug.category || "general",
+                          question_en: sug.question_en || "",
+                          answer_en: sug.answer_en || "",
+                          question_hi: sug.question_hi || "",
+                          answer_hi: sug.answer_hi || "",
+                          is_active: true,
+                          is_public: true,
+                        });
+                      }}
+                    >
+                      {hi ? "ड्राफ़्ट भरें" : "Use Draft"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <p className="cv-subtle">
             {hi
               ? "क्लिनिक FAQ मेडिकल RAG कॉर्पस (WHO/NIH/MoHFW) से पूरी तरह अलग रखे जाते हैं। सार्वजनिक FAQ तुरंत लैंडिंग कार्ड 02 पर दिखते हैं।"

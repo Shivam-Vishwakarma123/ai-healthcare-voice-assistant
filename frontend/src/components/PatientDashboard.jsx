@@ -143,6 +143,33 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
   // Record details tab state
   const [activeRecordsTab, setActiveRecordsTab] = useState("medications");
 
+  // Full-site AI cards: Patient Digest & Vitals Trend AI Insights (deterministic preemption first)
+  const [aiDigest, setAiDigest] = useState(null);
+  const [aiDigestBusy, setAiDigestBusy] = useState(false);
+  const [vitalsAi, setVitalsAi] = useState(null);
+  const [vitalsAiBusy, setVitalsAiBusy] = useState(false);
+
+  async function loadPatientAiInsights() {
+    if (!token) return;
+    setAiDigestBusy(true);
+    setVitalsAiBusy(true);
+    try {
+      const [digRes, vitRes] = await Promise.allSettled([
+        apiRequest(`/assistant/patient/digest?language=${language}`, token),
+        apiRequest(`/records/vitals/ai-insights?language=${language}`, token),
+      ]);
+      if (digRes.status === "fulfilled") setAiDigest(digRes.value);
+      if (vitRes.status === "fulfilled") setVitalsAi(vitRes.value);
+    } finally {
+      setAiDigestBusy(false);
+      setVitalsAiBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    loadPatientAiInsights();
+  }, [token, language]);
+
   // Vitals logger modal state
   const [showLogModal, setShowLogModal] = useState(false);
   const [loggingBusy, setLoggingBusy] = useState(false);
@@ -470,7 +497,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
           style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "16px", borderLeft: "4px solid var(--cv-accent, #059669)" }}
         >
           <div>
-            <strong>{isHindi ? "1-चरण सेटअप: अपनी स्वास्थ्य प्रोफ़ाइल पूरी करें" : "1-Step Setup: Complete Your Health Profile"}</strong>
+            <strong>{isHindi ? "1-चरण सेटअप: अपनी स्वास्थ्य प्रोफ़ाइल पूरी करें" : "1-Step Setup: Complete your Health Profile"}</strong>
             <p className="cv-subtle" style={{ margin: "4px 0 0" }}>
               {isHindi
                 ? "डॉक्टर को सुरक्षित संदर्भ देने के लिए अपनी आयु और लिंग जानकारी जोड़ें (अन्यथा बुकिंग व रिकॉर्ड अधूरे रह सकते हैं)।"
@@ -539,21 +566,6 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
           </div>
         </div>
 
-        {/* Non-blocking onboarding prompt when demographic Health Profile is missing */}
-        {user?.role === "patient" && !patient && !loading && (
-          <div className="cv-alert cv-alert-warning" role="region" aria-label={isHindi ? "प्रोफ़ाइल पूरा करें" : "Complete Health Profile"} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
-            <div>
-              <strong>{isHindi ? "अपनी स्वास्थ्य प्रोफ़ाइल पूरी करें:" : "Complete your Health Profile:"}</strong>{" "}
-              {isHindi
-                ? "आयु और लिंग की जानकारी जोड़ने से डॉक्टरों और देखभाल टीम को बेहतर संदर्भ मिलता है।"
-                : "Add your age and gender so clinicians and care coordinators have complete visit context."}
-            </div>
-            <button type="button" className="cv-button cv-button-secondary" onClick={() => onNavigate("Profile")}>
-              {isHindi ? "प्रोफ़ाइल पूरी करें →" : "Complete profile →"}
-            </button>
-          </div>
-        )}
-
         {/* Clinical Status Summary Banner */}
         <div
           className={`cv-status-banner ${counts.allergies > 0 ? "has-alert" : ""}`}
@@ -617,6 +629,69 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             <span>{isHindi ? "AI वॉइस सहायक" : "Voice Assistant"}</span>
           </button>
         </nav>
+      </section>
+
+      {/* AI Care Digest & Vitals Critical-Threshold Insights */}
+      <section className="cv-ai-grid" aria-label={isHindi ? "AI देखभाल सारांश व वाइटल्स विश्लेषण" : "AI Care Digest and Vitals Insights"}>
+        <article className="cv-card cv-ai-card">
+          <div className="cv-ai-card-head">
+            <div>
+              <span className="eyebrow">{isHindi ? "AI केयर डाइजेस्ट" : "AI CARE DIGEST"}</span>
+              <h2>{isHindi ? "आज के स्वास्थ्य प्राथमिकता बिंदु" : "Your Care Snapshot"}</h2>
+            </div>
+            <button type="button" className="cv-button cv-button-quiet" onClick={loadPatientAiInsights} disabled={aiDigestBusy}>
+              {aiDigestBusy ? <InlineSpinner /> : "↻"} {isHindi ? "अपडेट" : "Refresh"}
+            </button>
+          </div>
+          {aiDigest?.bullets?.length > 0 ? (
+            <ul className="cv-ai-bullets">
+              {aiDigest.bullets.slice(0, 4).map((b, idx) => <li key={idx}>{b}</li>)}
+            </ul>
+          ) : (
+            <p className="cv-subtle">{aiDigestBusy ? (isHindi ? "सारांश लोड हो रहा है…" : "Loading digest…") : (isHindi ? "कोई लंबित कार्य नहीं।" : "No urgent updates pending.")}</p>
+          )}
+          {aiDigest?.quick_actions?.length > 0 && (
+            <div className="cv-inline-actions" style={{ marginTop: "10px" }}>
+              {aiDigest.quick_actions.slice(0, 3).map((act, i) => (
+                <button key={i} type="button" className="cv-filter-chip" onClick={() => (act.target || act.page) && onNavigate?.(act.target || act.page)}>
+                  {act.label} →
+                </button>
+              ))}
+            </div>
+          )}
+          {aiDigest?.disclaimer && <p className="cv-subtle" style={{ marginTop: "8px", fontSize: "0.78rem" }}>{aiDigest.disclaimer}</p>}
+        </article>
+
+        <article className={`cv-card cv-ai-card ${vitalsAi?.critical_evaluation?.has_critical_alert ? "has-critical" : ""}`}>
+          <div className="cv-ai-card-head">
+            <div>
+              <span className="eyebrow">{isHindi ? "वाइटल्स AI अंतर्दृष्टि" : "VITALS AI INSIGHTS"}</span>
+              <h2>{isHindi ? "सुरक्षा सीमा व प्रवृत्तियाँ" : "Threshold Check & Trends"}</h2>
+            </div>
+            <span className={`cv-ai-badge ${vitalsAi?.critical_evaluation?.has_critical_alert ? "danger" : ""}`}>
+              {vitalsAi?.critical_evaluation?.has_critical_alert ? (isHindi ? "🚨 तत्काल जाँच" : "🚨 Alert") : (isHindi ? "सीमा जाँच सक्रिय" : "AHA / SpO2 Gate")}
+            </span>
+          </div>
+          {vitalsAi?.critical_evaluation?.has_critical_alert && (
+            <div className="cv-alert cv-alert-emergency" role="alert" style={{ marginBottom: "10px" }}>
+              <strong>{isHindi ? "गंभीर वाइटल्स चेतावनी (112 / 108)" : "Critical Vitals Preemption (112 / 108)"}</strong>
+              {vitalsAi.critical_evaluation.alerts?.map((flag, i) => (
+                <p key={i} style={{ margin: "4px 0 0" }}>{isHindi ? (flag.message_hi || flag.message_en) : flag.message_en}</p>
+              ))}
+            </div>
+          )}
+          {vitalsAi?.summary ? (
+            <p style={{ margin: "6px 0", fontSize: "0.9rem" }}>{vitalsAi.summary}</p>
+          ) : (
+            <p className="cv-subtle">{vitalsAiBusy ? (isHindi ? "वाइटल्स विश्लेषण हो रहा है…" : "Checking vitals thresholds…") : (isHindi ? "नए वाइटल्स दर्ज करने पर AI रुझान दिखेगा।" : "Log vitals to see educational trends and safety threshold checks.")}</p>
+          )}
+          {vitalsAi?.follow_up_prompts?.length > 0 && (
+            <ul className="cv-ai-bullets">
+              {vitalsAi.follow_up_prompts.slice(0, 3).map((q, idx) => <li key={idx}>{q}</li>)}
+            </ul>
+          )}
+          {vitalsAi?.disclaimer && <p className="cv-subtle" style={{ marginTop: "8px", fontSize: "0.78rem" }}>{vitalsAi.disclaimer}</p>}
+        </article>
       </section>
 
       {/* ----------------------------------------------------------------------

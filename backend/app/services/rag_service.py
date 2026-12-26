@@ -415,23 +415,34 @@ class RAGService:
         if not valid_candidates:
             return []
 
-        # Calculate BM25 scores across candidates
+        # Calculate dense cosine + BM25 lexical ranks and fuse via Reciprocal Rank Fusion (RRF, k=60)
         bm25_raw = compute_bm25_scores(query_tokens, valid_candidates)
         max_bm25 = max(bm25_raw) if bm25_raw else 0.0
+        dense_scores = [cosine_similarity(query_vector, chunk.embedding) for chunk, _ in valid_candidates]
+
+        rrf_k = 60.0
+        dense_order = sorted(range(len(valid_candidates)), key=lambda i: dense_scores[i], reverse=True)
+        bm25_order = sorted(range(len(valid_candidates)), key=lambda i: bm25_raw[i], reverse=True)
+        dense_rank = {idx: rank + 1 for rank, idx in enumerate(dense_order)}
+        bm25_rank = {idx: rank + 1 for rank, idx in enumerate(bm25_order)}
 
         boost_terms = [k.strip().casefold() for k in settings.rag_boost_keywords.split(",") if k.strip()]
         query_cf = sanitized.casefold()
 
         scored: list[tuple[float, KnowledgeChunk, KnowledgeDocument]] = []
         for idx, (chunk, document) in enumerate(valid_candidates):
-            dense_score = cosine_similarity(query_vector, chunk.embedding)
+            dense_score = dense_scores[idx]
             norm_bm25 = (bm25_raw[idx] / max_bm25) if max_bm25 > 0.0 else 0.0
 
-            # Hybrid score fusing dense semantic vector similarity and lexical BM25 token relevance
+            # Normalized RRF score (range ~0..1) combined with calibrated similarity floor
+            rrf_score = (1.0 / (rrf_k + dense_rank[idx])) + ((1.0 / (rrf_k + bm25_rank[idx])) if max_bm25 > 0 else 0.0)
+            max_rrf = (1.0 / (rrf_k + 1.0)) + ((1.0 / (rrf_k + 1.0)) if max_bm25 > 0 else 0.0)
+            rrf_norm = (rrf_score / max_rrf) if max_rrf > 0 else 0.0
+
             if max_bm25 > 0:
-                score = (0.70 * dense_score) + (0.30 * norm_bm25)
+                score = (0.55 * dense_score) + (0.25 * norm_bm25) + (0.20 * rrf_norm)
             else:
-                score = dense_score
+                score = (0.80 * dense_score) + (0.20 * rrf_norm)
 
             # Query keyword boost for critical clinical terms ('ORS', 'SpO2', '14416', '112')
             chunk_cf = chunk.content.casefold()

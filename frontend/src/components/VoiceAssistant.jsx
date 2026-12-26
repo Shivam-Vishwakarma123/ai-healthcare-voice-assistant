@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../services/api";
 import { safeHttpUrl } from "../services/roleAccess";
+import { streamSsePost } from "../services/sseStream";
+import { createTtsQueue, splitCompletedSentences } from "../services/ttsQueue";
+import { cleanupMedicalTranscript } from "../services/medicalSttCleanup";
 import { useToast } from "./ToastProvider";
 import Modal from "./Modal";
 import { InlineSpinner, ThinkingIndicator, TopProgressBar } from "./Loaders";
@@ -168,6 +171,26 @@ export default function VoiceAssistant({
   const analyserFrameRef = useRef(null);
   const chatEndRef = useRef(null);
   const phaseTimerRef = useRef(null);
+  const streamAbortRef = useRef(null);
+  const ttsQueueRef = useRef(null);
+  const [autoSpeak, setAutoSpeak] = useState(false);
+
+  useEffect(() => {
+    ttsQueueRef.current = createTtsQueue({
+      lang: voiceLang === "hi" ? "hi-IN" : "en-IN",
+      onStateChange: (active) => {
+        setSpeaking(active);
+        if (active) setAgentPhase("speaking");
+      },
+    });
+    return () => {
+      ttsQueueRef.current?.cancelAll();
+    };
+  }, []);
+
+  useEffect(() => {
+    ttsQueueRef.current?.setLang(voiceLang === "hi" ? "hi-IN" : "en-IN");
+  }, [voiceLang]);
 
   const hi = language === "hi";
   const effectiveVoiceHi = voiceLang === "hi";
@@ -198,6 +221,7 @@ export default function VoiceAssistant({
   }, [messages.length, busy]);
 
   function stopSpeaking() {
+    ttsQueueRef.current?.cancelAll();
     try {
       window.speechSynthesis?.cancel?.();
     } catch {
@@ -210,6 +234,8 @@ export default function VoiceAssistant({
   }
 
   function interruptAll() {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
     stopSpeaking();
     try {
       if (mediaRecorderRef.current?.state === "recording") {
@@ -220,6 +246,7 @@ export default function VoiceAssistant({
       // ignore
     }
     setListening(false);
+    setBusy(false);
     setAgentPhase("idle");
   }
 
@@ -308,6 +335,8 @@ export default function VoiceAssistant({
       }
       mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
       stopMicVisualizer();
+      streamAbortRef.current?.abort();
+      ttsQueueRef.current?.cancelAll();
       window.speechSynthesis?.cancel?.();
       window.clearTimeout(recordingTimeoutRef.current);
       window.clearTimeout(phaseTimerRef.current);
@@ -556,9 +585,24 @@ export default function VoiceAssistant({
     const content = (rawContent || "").trim();
     if (!content || busy || transcriptionBusy) return;
     stopSpeaking(); // Auto barge-in: stop TTS immediately when user sends a turn
+    streamAbortRef.current?.abort();
+
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
+    const payloadBody = {
+      messages: [...messages, { role: "user", content }].slice(-20).map(({ role, content: text }) => ({ role, content: text })),
+      conversation_id: activeConversationId,
+      consent_to_store: consentToStore,
+      intent_hint: intentHintOverride || selectedIntentHint || null,
+      hospital_id: selectedHospitalId ? Number(selectedHospitalId) : null,
+      language: voiceLang,
+      specialist_id: selectedSpecialistId || null,
+      allow_offline_fallback: true,
+    };
 
     const nextMessages = [...messages, { role: "user", content }];
-    setMessages(nextMessages);
+    setMessages([...nextMessages, { role: "assistant", content: "", citations: [], urgency: "routine", streaming: true }]);
     setDraft("");
     setTranscriptNeedsConfirmation(false);
     setError("");
@@ -569,22 +613,11 @@ export default function VoiceAssistant({
       setAgentPhase((cur) => (cur === "safety_check" ? "lookup" : cur));
     }, 350);
 
-    try {
-      const result = await apiRequest("/assistant/chat", token, {
-        method: "POST",
-        body: JSON.stringify({
-          messages: nextMessages.slice(-20).map(({ role, content: text }) => ({ role, content: text })),
-          conversation_id: activeConversationId,
-          consent_to_store: consentToStore,
-          intent_hint: intentHintOverride || selectedIntentHint || null,
-          hospital_id: selectedHospitalId ? Number(selectedHospitalId) : null,
-          language: voiceLang,
-          specialist_id: selectedSpecialistId || null,
-          allow_offline_fallback: true,
-        }),
-      });
+    let streamedText = "";
+    let ttsRemainder = "";
+    let receivedDone = false;
+    const applyFinalAnswer = (result) => {
       setSelectedIntentHint(null);
-
       if (result.conversation_id) {
         if (!activeConversationId) setActiveConversationId(result.conversation_id);
         if (consentToStore && token) {
@@ -593,10 +626,9 @@ export default function VoiceAssistant({
           }).catch(() => {});
         }
       }
-
       const answer = {
         role: "assistant",
-        content: result.reply,
+        content: result.reply || streamedText,
         citations: result.citations || [],
         urgency: result.urgency || "routine",
         recommended_doctors: result.recommended_doctors || [],
@@ -616,21 +648,107 @@ export default function VoiceAssistant({
         triage_latency_ms: result.triage_latency_ms ?? null,
         llm_latency_ms: result.llm_latency_ms ?? null,
         total_latency_ms: result.total_latency_ms ?? null,
+        ttft_ms: result.ttft_ms ?? null,
         offline_notice: result.offline_notice || null,
         specialist_id: result.specialist_id || null,
         specialist_title: result.specialist_title || null,
         specialist_helplines: result.specialist_helplines || [],
         specialist_disclaimer: result.specialist_disclaimer || null,
+        streaming: false,
       };
-      setMessages((current) => [...current, answer]);
+      setMessages((current) => [...current.slice(0, -1), answer]);
+    };
+
+    try {
+      await streamSsePost("/assistant/chat/stream", token, payloadBody, {
+        signal: controller.signal,
+        onEvent: ({ event: eventType, data }) => {
+          if (eventType === "stage") {
+            if (data?.stage === "emergency_bypass") {
+              setAgentPhase("safety_check");
+            } else if (data?.stage === "lookup" || data?.stage === "thinking") {
+              setAgentPhase(data.stage);
+            }
+            return;
+          }
+          if (eventType === "token" && typeof data?.delta === "string") {
+            streamedText += data.delta;
+            setAgentPhase("thinking");
+            setMessages((current) => {
+              const last = current[current.length - 1];
+              if (!last || last.role !== "assistant") return current;
+              return [...current.slice(0, -1), { ...last, content: streamedText, streaming: true }];
+            });
+            if (autoSpeak && ttsQueueRef.current) {
+              ttsQueueRef.current.setLang(voiceLang === "hi" ? "hi-IN" : "en-IN");
+              const { sentences, remainder } = splitCompletedSentences(ttsRemainder + data.delta);
+              ttsRemainder = remainder;
+              sentences.forEach((s) => ttsQueueRef.current.enqueue(s));
+            }
+            return;
+          }
+          if (eventType === "actions" && data) {
+            setMessages((current) => {
+              const last = current[current.length - 1];
+              if (!last || last.role !== "assistant") return current;
+              return [...current.slice(0, -1), { ...last, ...data }];
+            });
+            return;
+          }
+          if (eventType === "done" && data) {
+            receivedDone = true;
+            if (autoSpeak && ttsRemainder.trim() && ttsQueueRef.current) {
+              ttsQueueRef.current.setLang(voiceLang === "hi" ? "hi-IN" : "en-IN");
+              ttsQueueRef.current.enqueue(ttsRemainder.trim());
+              ttsRemainder = "";
+            }
+            applyFinalAnswer(data);
+          }
+        },
+      });
+      if (!receivedDone && !controller.signal.aborted) {
+        if (streamedText) {
+          applyFinalAnswer({ reply: streamedText });
+        } else {
+          const fallbackRes = await apiRequest("/assistant/chat", token, {
+            method: "POST",
+            body: JSON.stringify(payloadBody),
+          });
+          applyFinalAnswer(fallbackRes);
+        }
+      }
     } catch (requestError) {
-      setError(assistantErrorMessage(requestError.message, hi));
-      setMessages((current) => current.slice(0, -1));
+      if (requestError?.name === "AbortError") {
+        setMessages((current) => {
+          const last = current[current.length - 1];
+          if (last?.streaming && !last.content) return current.slice(0, -1);
+          if (last?.streaming) return [...current.slice(0, -1), { ...last, streaming: false }];
+          return current;
+        });
+        return;
+      }
+      // Graceful non-streaming fallback if stream failed before any tokens arrived
+      if (!streamedText) {
+        try {
+          const fallbackRes = await apiRequest("/assistant/chat", token, {
+            method: "POST",
+            body: JSON.stringify(payloadBody),
+          });
+          applyFinalAnswer(fallbackRes);
+          return;
+        } catch (fallbackError) {
+          setError(assistantErrorMessage(fallbackError.message, hi));
+        }
+      } else {
+        setError(assistantErrorMessage(requestError.message, hi));
+      }
+      setMessages((current) => current.slice(0, -2));
       setDraft(content);
     } finally {
       window.clearTimeout(phaseTimerRef.current);
+      if (streamAbortRef.current === controller) streamAbortRef.current = null;
       setBusy(false);
-      setAgentPhase("idle");
+      if (!speaking) setAgentPhase("idle");
     }
   }
 
@@ -712,7 +830,8 @@ export default function VoiceAssistant({
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
     recognition.onresult = (event) => {
-      setDraft(event.results[0][0].transcript);
+      const cleaned = cleanupMedicalTranscript(event.results[0][0].transcript, { specialistId: selectedSpecialistId });
+      setDraft(cleaned);
       setTranscriptNeedsConfirmation(true);
     };
     recognition.onerror = (event) =>
@@ -831,9 +950,18 @@ export default function VoiceAssistant({
       setError("Speech playback is not supported in this browser.");
       return;
     }
+    const langTag = effectiveVoiceHi ? "hi-IN" : "en-IN";
+    if (ttsQueueRef.current) {
+      ttsQueueRef.current.cancelAll();
+      ttsQueueRef.current.setLang(langTag);
+      const { sentences, remainder } = splitCompletedSentences(content);
+      const chunks = [...sentences, ...(remainder.trim() ? [remainder.trim()] : [])];
+      (chunks.length ? chunks : [content]).forEach((chunk) => ttsQueueRef.current.enqueue(chunk));
+      return;
+    }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(content);
-    utterance.lang = effectiveVoiceHi ? "hi-IN" : "en-IN";
+    utterance.lang = langTag;
     utterance.onstart = () => {
       setSpeaking(true);
       setAgentPhase("speaking");
@@ -894,7 +1022,7 @@ export default function VoiceAssistant({
           {phaseText}
         </div>
 
-        {(speaking || listening) && (
+        {(speaking || listening || busy) && (
           <button
             type="button"
             className="cv-barge-in-btn"
@@ -950,6 +1078,19 @@ export default function VoiceAssistant({
 
         {/* Conversation Consent & Privacy Controls */}
         <div className="cv-conversation-bar">
+          <label className="cv-consent-box">
+            <input
+              type="checkbox"
+              checked={autoSpeak}
+              onChange={(e) => {
+                setAutoSpeak(e.target.checked);
+                if (!e.target.checked) stopSpeaking();
+              }}
+            />
+            <span>
+              {hi ? "स्ट्रीमिंग वॉइस उत्तर (TTS स्वतः बोलें)" : "Auto-speak streamed replies (sentence TTS)"}
+            </span>
+          </label>
           <label className="cv-consent-box">
             <input
               type="checkbox"
@@ -1144,6 +1285,7 @@ export default function VoiceAssistant({
               {/* Real measured latency telemetry */}
               {message.role === "assistant" && (message.total_latency_ms !== null && message.total_latency_ms !== undefined) && (
                 <div className="cv-latency-strip" aria-label={hi ? "मापी गई विलंबता" : "Measured turnaround latency"}>
+                  {message.ttft_ms != null && <span>TTFT: {message.ttft_ms}ms</span>}
                   {message.triage_latency_ms != null && <span>{hi ? "ट्राइएज" : "Triage"}: {message.triage_latency_ms}ms</span>}
                   {message.llm_latency_ms != null && <span>LLM: {message.llm_latency_ms}ms</span>}
                   <span>{hi ? "कुल" : "Total"}: {message.total_latency_ms}ms</span>

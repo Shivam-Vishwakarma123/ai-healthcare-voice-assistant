@@ -1,0 +1,331 @@
+{
+  "agent": "inspector",
+  "timestamp": "2026-12-26T17:15:25.815754+00:00",
+  "branch": "feat/full-site-ai-2026",
+  "working_tree_clean": false,
+  "paused": false,
+  "auto_agent_branches": [],
+  "memory": {
+    "mem_total_mb": 6362,
+    "mem_available_mb": 1930,
+    "swap_free_mb": 1656,
+    "gpu": "none/nouveau"
+  },
+  "docker": {
+    "available": true,
+    "context": "docker --context desktop-linux",
+    "services": [
+      {
+        "name": "healthcare-backend",
+        "service": "backend",
+        "state": "running",
+        "health": "healthy"
+      },
+      {
+        "name": "healthcare-frontend",
+        "service": "frontend",
+        "state": "running",
+        "health": "healthy"
+      },
+      {
+        "name": "healthcare-ollama",
+        "service": "ollama",
+        "state": "running",
+        "health": "healthy"
+      },
+      {
+        "name": "healthcare-pgadmin",
+        "service": "pgadmin",
+        "state": "running",
+        "health": ""
+      },
+      {
+        "name": "healthcare-postgres",
+        "service": "db",
+        "state": "running",
+        "health": "healthy"
+      }
+    ]
+  },
+  "backend_ready": {
+    "reachable": true,
+    "status_code": 200,
+    "data": {
+      "status": "healthy",
+      "service": "backend"
+    }
+  },
+  "assistant_health": {
+    "reachable": true,
+    "status_code": 200,
+    "data": {
+      "status": "healthy",
+      "app_healthy": true,
+      "database_connected": true,
+      "rag_documents_count": 10,
+      "ai_provider": {
+        "provider": "ollama",
+        "model": "qwen2.5:1.5b",
+        "is_local": true,
+        "configured": true,
+        "live_reachable": true,
+        "available_models": [
+          "qwen3:1.7b",
+          "embeddinggemma:300m-qat-q4_0",
+          "qwen2.5:1.5b",
+          "llama3.2:1b-instruct-q4_K_M",
+          "qwen2.5:3b",
+          "qwen2.5-coder:1.5b",
+          "qwen2.5-coder:3b"
+        ],
+        "configured_model_available": true,
+        "circuit_breaker_state": "CLOSED",
+        "fallback_ready": true,
+        "metrics": {
+          "total_requests": 0,
+          "successful_requests": 0,
+          "failed_requests": 0,
+          "error_rate_pct": 0.0,
+          "avg_latency_ms": 0.0
+        }
+      },
+      "embedding_provider": {
+        "provider": "hash",
+        "model": "text-embedding-3-small",
+        "rag_enabled": true,
+        "rag_chunks_count": 31
+      }
+    }
+  },
+  "frontend_reachable": {
+    "reachable": true,
+    "status_code": 200,
+    "data": null
+  },
+  "alembic": {
+    "checked": true,
+    "in_sync": true,
+    "current_revision": "0020_voice_saas_config (head)",
+    "exit_code": 0,
+    "summary": "No drift detected"
+  },
+  "frontend_bundle": {
+    "built": true,
+    "total_chunks": 13,
+    "js_chunks": 12,
+    "css_chunks": 1,
+    "largest_js": {
+      "file": "index-BYxMwm70.js",
+      "type": "js",
+      "raw_kb": 419.56,
+      "gzip_kb": 117.19
+    },
+    "oversized_chunks": [],
+    "chunks": [
+      {
+        "file": "index-BYxMwm70.js",
+        "type": "js",
+        "raw_kb": 419.56,
+        "gzip_kb": 117.19
+      },
+      {
+        "file": "index-6Ys0Tnpg.css",
+        "type": "css",
+        "raw_kb": 182.01,
+        "gzip_kb": 30.07
+      },
+      {
+        "file": "PatientHealthRecords-D5Rmthz-.js",
+        "type": "js",
+        "raw_kb": 123.96,
+        "gzip_kb": 26.22
+      },
+      {
+        "file": "DoctorWorkspace-mvAL_d9R.js",
+        "type": "js",
+        "raw_kb": 90.17,
+        "gzip_kb": 21.69
+      },
+      {
+        "file": "VoiceAssistant-Bx9r4HeW.js",
+        "type": "js",
+        "raw_kb": 50.53,
+        "gzip_kb": 15.62
+      },
+      {
+        "file": "ClinicPilotHub-LoSHVEmB.js",
+        "type": "js",
+        "raw_kb": 42.2,
+        "gzip_kb": 11.37
+      },
+      {
+        "file": "Billing-DZnJlyos.js",
+        "type": "js",
+        "raw_kb": 29.28,
+        "gzip_kb": 8.83
+      },
+      {
+        "file": "AdminManagement-1asGR83i.js",
+        "type": "js",
+        "raw_kb": 31.71,
+        "gzip_kb": 8.82
+      },
+      {
+        "file": "DPDPPrivacyCenter-9562L-BL.js",
+        "type": "js",
+        "raw_kb": 30.97,
+        "gzip_kb": 8.59
+      },
+      {
+        "file": "LandingCareModals-Do7iQkO5.js",
+        "type": "js",
+        "raw_kb": 14.02,
+        "gzip_kb": 4.76
+      },
+      {
+        "file": "GlobalAiCopilot-B8VCiINv.js",
+        "type": "js",
+        "raw_kb": 6.63,
+        "gzip_kb": 2.8
+      },
+      {
+        "file": "medicalSttCleanup-CmkOKns8.js",
+        "type": "js",
+        "raw_kb": 2.09,
+        "gzip_kb": 1.03
+      }
+    ]
+  },
+  "static_hygiene": {
+    "god_files": [
+      {
+        "file": "backend/app/routes/assistant_routes.py",
+        "lines": 1894
+      },
+      {
+        "file": "backend/app/routes/clinical_routes.py",
+        "lines": 2854
+      },
+      {
+        "file": "backend/app/seed_demo.py",
+        "lines": 2785
+      },
+      {
+        "file": "frontend/src/components/DoctorWorkspace.jsx",
+        "lines": 2060
+      },
+      {
+        "file": "frontend/src/components/PatientDashboard.jsx",
+        "lines": 2127
+      },
+      {
+        "file": "frontend/src/components/PatientHealthRecords.jsx",
+        "lines": 3515
+      },
+      {
+        "file": "frontend/src/components/PortalScreens.jsx",
+        "lines": 2706
+      }
+    ],
+    "hardcoded_hex_css": [
+      {
+        "file": "frontend/src/patientDashboard.css",
+        "count": 124
+      },
+      {
+        "file": "frontend/src/portal.css",
+        "count": 13
+      }
+    ],
+    "route_prefix_mismatches": [],
+    "python_files_checked": 67,
+    "python_syntax_errors": [],
+    "nav_i18n_missing_keys": []
+  },
+  "safety_invariants": {
+    "all_ok": true,
+    "checks": {
+      "emergency_numbers_present": true,
+      "clinician_primacy_draft_flag": true,
+      "rag_approved_hosts_configured": true,
+      "pdf_author_carevoice_set": true,
+      "no_metadata_create_all": true,
+      "no_live_razorpay_keys": true
+    },
+    "create_all_hits": [],
+    "rzp_live_hits": [],
+    "anonymous_pdf_hits": []
+  },
+  "findings": [
+    {
+      "id": "INS-HEX-frontend_src_patientDashboard.css",
+      "priority": "P3",
+      "category": "design_tokens",
+      "title": "Hardcoded hex colors in frontend/src/patientDashboard.css (124 hits)",
+      "evidence": "124 hex color literals outside token files (total files flagged: 2).",
+      "files": [
+        "frontend/src/patientDashboard.css",
+        "frontend/src/healthcare.css"
+      ],
+      "fix_hint": "Migrate hardcoded hex literals to unified --cv-* Light/Dark design tokens while preserving WCAG AA contrast."
+    },
+    {
+      "id": "INS-HEX-frontend_src_portal.css",
+      "priority": "P3",
+      "category": "design_tokens",
+      "title": "Hardcoded hex colors in frontend/src/portal.css (13 hits)",
+      "evidence": "13 hex color literals outside token files (total files flagged: 2).",
+      "files": [
+        "frontend/src/portal.css",
+        "frontend/src/healthcare.css"
+      ],
+      "fix_hint": "Migrate hardcoded hex literals to unified --cv-* Light/Dark design tokens while preserving WCAG AA contrast."
+    },
+    {
+      "id": "INS-GODFILE-assistant_routes",
+      "priority": "P3",
+      "category": "maintainability",
+      "title": "Oversized module backend/app/routes/assistant_routes.py (1894 lines)",
+      "evidence": "1894 lines exceeds 1,800-line maintainability threshold (total oversized modules: 7).",
+      "files": [
+        "backend/app/routes/assistant_routes.py"
+      ],
+      "fix_hint": "Plan a bounded incremental extraction of self-contained sub-panels or helpers without changing behavior."
+    },
+    {
+      "id": "INS-GODFILE-clinical_routes",
+      "priority": "P3",
+      "category": "maintainability",
+      "title": "Oversized module backend/app/routes/clinical_routes.py (2854 lines)",
+      "evidence": "2854 lines exceeds 1,800-line maintainability threshold (total oversized modules: 7).",
+      "files": [
+        "backend/app/routes/clinical_routes.py"
+      ],
+      "fix_hint": "Plan a bounded incremental extraction of self-contained sub-panels or helpers without changing behavior."
+    },
+    {
+      "id": "INS-GODFILE-seed_demo",
+      "priority": "P3",
+      "category": "maintainability",
+      "title": "Oversized module backend/app/seed_demo.py (2785 lines)",
+      "evidence": "2785 lines exceeds 1,800-line maintainability threshold (total oversized modules: 7).",
+      "files": [
+        "backend/app/seed_demo.py"
+      ],
+      "fix_hint": "Plan a bounded incremental extraction of self-contained sub-panels or helpers without changing behavior."
+    },
+    {
+      "id": "INS-EMB-HASH",
+      "priority": "P3",
+      "category": "ai_rag_quality",
+      "title": "RAG embeddings still using offline hash fallback instead of multilingual Ollama embeddings",
+      "evidence": "embedding_provider=hash, chunks=31.",
+      "files": [
+        ".env.example",
+        "backend/app/services/embedding_provider.py",
+        "backend/app/services/rag_service.py"
+      ],
+      "fix_hint": "When RAM headroom allows, switch EMBEDDING_PROVIDER=ollama and EMBEDDING_MODEL=embeddinggemma:300m-qat-q4_0 (OLLAMA_MAX_LOADED_MODELS=1) and re-ingest knowledge manifest."
+    }
+  ]
+}

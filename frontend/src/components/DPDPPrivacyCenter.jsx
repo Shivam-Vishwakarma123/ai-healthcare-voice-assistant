@@ -58,6 +58,8 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
   const [voiceRecordingConsent, setVoiceRecordingConsent] = useState(false);
   const [billingCommsConsent, setBillingCommsConsent] = useState(false);
   const [clinicHandoffConsent, setClinicHandoffConsent] = useState(false);
+  const [aiDocExplainerConsent, setAiDocExplainerConsent] = useState(false);
+  const [ambientScribeConsent, setAmbientScribeConsent] = useState(false);
 
   // FHIR Export State
   const [exportingFHIR, setExportingFHIR] = useState(false);
@@ -75,6 +77,8 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
       if (latest.voice_recording) setVoiceRecordingConsent(Boolean(latest.voice_recording.granted));
       if (latest.billing_comms) setBillingCommsConsent(Boolean(latest.billing_comms.granted));
       if (latest.clinic_handoff) setClinicHandoffConsent(Boolean(latest.clinic_handoff.granted));
+      if (latest.ai_document_explainer) setAiDocExplainerConsent(Boolean(latest.ai_document_explainer.granted));
+      if (latest.ambient_scribe) setAmbientScribeConsent(Boolean(latest.ambient_scribe.granted));
     } catch {
       // Non-fatal fallback to local defaults
     } finally {
@@ -105,6 +109,8 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
         apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "voice_recording", granted: voiceRecordingConsent, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
         apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "billing_comms", granted: billingCommsConsent, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
         apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "clinic_handoff", granted: clinicHandoffConsent, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
+        apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "ai_document_explainer", granted: aiDocExplainerConsent, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
+        apiRequest("/privacy/consents", token, { method: "POST", body: JSON.stringify({ purpose: "ambient_scribe", granted: ambientScribeConsent, policy_version: ledgerPolicyVersion, channel: "web_portal" }) }),
       ]);
       await loadConsentLedger();
       const msg = res.message || (isHindi ? "सहमति निर्देश सफलतापूर्वक सहेजे गए।" : "Consent directives updated in your immutable consent ledger.");
@@ -371,6 +377,38 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
                   {isHindi
                     ? "मानव सहायता अनुरोध पर आपका संक्षिप्त गैर-निदानात्मक सारांश क्लिनिक स्टाफ को दिखाने की अनुमति।"
                     : "Shares your brief non-diagnostic summary when you request a human callback."}
+                </small>
+              </div>
+            </label>
+
+            <label className="cv-checkbox-row">
+              <input
+                type="checkbox"
+                checked={aiDocExplainerConsent}
+                onChange={(e) => setAiDocExplainerConsent(e.target.checked)}
+              />
+              <div>
+                <strong>{isHindi ? "AI लैब रिपोर्ट व दस्तावेज़ व्याख्या (DPDP नियम 3)" : "AI lab & document explainer (standalone opt-in)"}</strong>
+                <small style={{ display: "block", color: "var(--cv-text-muted)" }}>
+                  {isHindi
+                    ? "PII हटाने के बाद केवल शैक्षिक व्याख्या हेतु (निदान नहीं)। कभी भी बंद किया जा सकता है।"
+                    : "Allows plain-language educational explanation after India PII redaction (non-diagnostic). Revocable anytime."}
+                </small>
+              </div>
+            </label>
+
+            <label className="cv-checkbox-row">
+              <input
+                type="checkbox"
+                checked={ambientScribeConsent}
+                onChange={(e) => setAmbientScribeConsent(e.target.checked)}
+              />
+              <div>
+                <strong>{isHindi ? "एम्बिएंट क्लिनिकल स्क्राइब ड्राफ़्ट सहायता (DPDP नियम 3)" : "Ambient clinical scribe draft assist (standalone opt-in)"}</strong>
+                <small style={{ display: "block", color: "var(--cv-text-muted)" }}>
+                  {isHindi
+                    ? "परामर्श के दौरान डॉक्टर के SOAP ड्राफ़्ट हेतु। E-Sign से पहले रोगियों से छिपा रहता है।"
+                    : "Allows clinician SOAP draft assistance during consultations. Hidden from patients until doctor E-Sign."}
                 </small>
               </div>
             </label>

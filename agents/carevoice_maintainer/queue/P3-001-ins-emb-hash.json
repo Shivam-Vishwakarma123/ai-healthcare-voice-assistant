@@ -1,0 +1,18 @@
+{
+  "id": "INS-EMB-HASH",
+  "priority": "P3",
+  "category": "ai_rag_quality",
+  "title": "RAG embeddings still using offline hash fallback instead of multilingual Ollama embeddings",
+  "evidence": "embedding_provider=hash, chunks=31.",
+  "allowed_files": [
+    ".env.example",
+    "backend/app/services/embedding_provider.py",
+    "backend/app/services/rag_service.py"
+  ],
+  "fix_hint": "When RAM headroom allows, switch EMBEDDING_PROVIDER=ollama and EMBEDDING_MODEL=embeddinggemma:300m-qat-q4_0 (OLLAMA_MAX_LOADED_MODELS=1) and re-ingest knowledge manifest.",
+  "generated_at": "2026-12-26T17:17:13.262222+00:00",
+  "is_regression": false,
+  "prior_failed_attempts": 0,
+  "needs_human_review": false,
+  "status": "advisory"
+}

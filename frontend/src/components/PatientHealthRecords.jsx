@@ -79,6 +79,28 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
   const [selectedRecordModal, setSelectedRecordModal] = useState(null);
   const [selectedConversation, setSelectedConversation] = useState(null);
   const [loadingConversation, setLoadingConversation] = useState(false);
+  const [aiExplainModal, setAiExplainModal] = useState(null);
+  const [aiExplainBusy, setAiExplainBusy] = useState(false);
+  const [aiExplainResult, setAiExplainResult] = useState(null);
+  const [aiExplainError, setAiExplainError] = useState("");
+
+  async function openAiExplain(title, path, body = null) {
+    setAiExplainModal({ title });
+    setAiExplainResult(null);
+    setAiExplainError("");
+    setAiExplainBusy(true);
+    try {
+      const res = await apiRequest(path, token, {
+        method: "POST",
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      setAiExplainResult(res);
+    } catch (err) {
+      setAiExplainError(err?.message || (isHindi ? "व्याख्या अभी उपलब्ध नहीं है।" : "AI explanation is unavailable right now."));
+    } finally {
+      setAiExplainBusy(false);
+    }
+  }
 
   // Patient Care Guide State
   const [guideApptId, setGuideApptId] = useState("");
@@ -1335,6 +1357,21 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                             )}
                           </div>
                           <div className="record-card-rx-actions">
+                            {!isDraft && (
+                              <button
+                                type="button"
+                                className="cv-btn cv-btn-sm cv-btn-outline"
+                                onClick={() =>
+                                  openAiExplain(
+                                    `${isHindi ? "पर्चा सरल व्याख्या" : "Plain-Language Prescription Guide"} · ${rx.prescription_number}`,
+                                    "/records/finalized-explain",
+                                    { prescription_id: rx.id, language }
+                                  )
+                                }
+                              >
+                                ✨ {isHindi ? "सरल भाषा में समझें" : "Explain Rx"}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="cv-btn cv-btn-sm cv-btn-ghost"
@@ -1500,6 +1537,21 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                             <span className={`cv-badge ${isDraft ? "cv-badge-warning" : "cv-badge-success"}`} style={{ textTransform: "uppercase" }}>
                               {isDraft ? "AI Draft" : n.status}
                             </span>
+                            {!isDraft && n.status === "finalized" && (
+                              <button
+                                type="button"
+                                className="cv-btn cv-btn-xs cv-btn-outline"
+                                onClick={() =>
+                                  openAiExplain(
+                                    `${isHindi ? "विज़िट नोट सरल व्याख्या" : "Plain-Language Visit Guide"} · #${n.id}`,
+                                    "/records/finalized-explain",
+                                    { note_id: n.id, language }
+                                  )
+                                }
+                              >
+                                ✨ {isHindi ? "समझें" : "Explain"}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="cv-btn cv-btn-xs cv-btn-ghost"
@@ -1877,6 +1929,18 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                             )}
                           </div>
                           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="cv-btn cv-btn-sm cv-btn-outline"
+                              onClick={() =>
+                                openAiExplain(
+                                  `${isHindi ? "दस्तावेज़ AI व्याख्या" : "AI Lab / Document Explainer"} · ${d.title}`,
+                                  `/records/documents/${d.id}/ai-explain?language=${language}`
+                                )
+                              }
+                            >
+                              ✨ {isHindi ? "AI से समझें" : "Explain with AI"}
+                            </button>
                             <button
                               type="button"
                               className="cv-btn cv-btn-sm cv-btn-ghost"
@@ -2440,6 +2504,18 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                           </div>
 
                           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="cv-btn cv-btn-sm cv-btn-outline"
+                              onClick={() =>
+                                openAiExplain(
+                                  `${isHindi ? "बिल व नीति व्याख्या" : "Explain Bill & Policy"} · ${inv.invoice_number}`,
+                                  `/billing/invoices/${inv.id}/ai-explain?language=${language}`
+                                )
+                              }
+                            >
+                              ✨ {isHindi ? "बिल समझें" : "Explain bill"}
+                            </button>
                             <button
                               type="button"
                               className="cv-btn cv-btn-sm cv-btn-ghost"
@@ -3364,6 +3440,76 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
           </div>
         </Modal>
       )}
+      <Modal
+        isOpen={Boolean(aiExplainModal)}
+        onClose={() => { setAiExplainModal(null); setAiExplainResult(null); setAiExplainError(""); }}
+        title={aiExplainModal?.title || (isHindi ? "AI सरल व्याख्या" : "AI Plain-Language Guide")}
+        language={language}
+      >
+        {aiExplainBusy && <p className="cv-subtle">{isHindi ? "PII हटाकर सुरक्षित व्याख्या तैयार की जा रही है…" : "Redacting India PII and preparing plain-language explanation…"}</p>}
+        {aiExplainError && <div className="cv-error" role="alert">{aiExplainError}</div>}
+        {!aiExplainBusy && aiExplainResult && (
+          <div className="cv-ai-modal-body">
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "8px" }}>
+              {aiExplainResult.extraction_mode && (
+                <span className="cv-badge cv-badge-routine">{aiExplainResult.extraction_mode}</span>
+              )}
+              {aiExplainResult.pii_redacted && (
+                <span className="cv-badge cv-badge-success">{isHindi ? "PII हटाया गया" : "PII Redacted"}</span>
+              )}
+              {aiExplainResult.indirect_injection_blocked && (
+                <span className="cv-badge cv-badge-warning">{isHindi ? "इंजेक्शन रोका गया" : "LLM01 Injection Blocked"}</span>
+              )}
+            </div>
+            {aiExplainResult.headline && <h4 style={{ margin: 0 }}>{aiExplainResult.headline}</h4>}
+            {aiExplainResult.summary && <p style={{ lineHeight: 1.55 }}>{aiExplainResult.summary}</p>}
+            {aiExplainResult.honest_note && <p className="cv-subtle" style={{ fontSize: "0.84rem" }}>ℹ️ {aiExplainResult.honest_note}</p>}
+            {aiExplainResult.verified_values?.length > 0 && (
+              <>
+                <h4>{isHindi ? "दस्तावेज़ से प्राप्त मान" : "Source-Verified Extracted Values"}</h4>
+                <ul>{aiExplainResult.verified_values.map((v, i) => <li key={i}>{v.parameter}: <strong>{v.value}</strong> <small className="cv-subtle">({v.source})</small></li>)}</ul>
+              </>
+            )}
+            {aiExplainResult.discussion_flags?.length > 0 && (
+              <>
+                <h4>{isHindi ? "डॉक्टर से चर्चा हेतु बिंदु" : "Flags to Discuss"}</h4>
+                <ul>{aiExplainResult.discussion_flags.map((f, i) => <li key={i}>{f}</li>)}</ul>
+              </>
+            )}
+            {aiExplainResult.medical_term_definitions?.length > 0 && (
+              <>
+                <h4>{isHindi ? "सरल शब्दार्थ" : "Plain-Language Term Definitions"}</h4>
+                <ul>{aiExplainResult.medical_term_definitions.map((d, i) => <li key={i}><strong>{d.term}:</strong> {d.definition}</li>)}</ul>
+              </>
+            )}
+            {aiExplainResult.checklist?.length > 0 && (
+              <>
+                <h4>{isHindi ? "सरल निर्देश सूची" : "Plain-Language Checklist"}</h4>
+                <ul>
+                  {aiExplainResult.checklist.map((item, i) => (
+                    <li key={i}>
+                      {typeof item === "string"
+                        ? item
+                        : item.medication
+                        ? <><strong>{item.medication} {item.strength}</strong> — {item.schedule_plain}{item.duration ? ` · ${item.duration}` : ""}{item.instructions ? ` (${item.instructions})` : ""}</>
+                        : <><strong>{item.label}:</strong> {item.detail}</>}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {aiExplainResult.questions_for_doctor?.length > 0 && (
+              <>
+                <h4>{isHindi ? "डॉक्टर से पूछने योग्य प्रश्न" : "Questions to Discuss With Your Doctor"}</h4>
+                <ul>{aiExplainResult.questions_for_doctor.map((q, i) => <li key={i}>{q}</li>)}</ul>
+              </>
+            )}
+            {aiExplainResult.disclaimer && (
+              <p className="cv-subtle" style={{ marginTop: "10px", fontSize: "0.8rem" }}>{aiExplainResult.disclaimer}</p>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
