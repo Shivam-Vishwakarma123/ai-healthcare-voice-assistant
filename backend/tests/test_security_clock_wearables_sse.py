@@ -15,6 +15,7 @@ os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("PAYMENT_MODE", "test")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-security-clock-wearables-sse-123456")
 
+from app.auth.rate_limit import reset_auth_rate_limits
 from app.auth.security import hash_password
 from app.core.database import Base, get_db
 from app.main import app
@@ -57,7 +58,13 @@ def env():
 
     app.dependency_overrides[get_db] = override_get_db
     with TestingSession() as db:
-        hospital = Hospital(name="CareVoice Test Hospital", city="Pune", is_verified=True, is_active=True)
+        hospital = Hospital(
+            name="CareVoice Test Hospital",
+            city="Pune",
+            state="MH",
+            verified=True,
+            verification_status="verified",
+        )
         db.add(hospital)
         db.flush()
 
@@ -65,10 +72,9 @@ def env():
             full_name="Dr. Asha Mehta",
             specialty="General Medicine",
             hospital_id=hospital.id,
-            city="Pune",
-            is_verified=True,
+            fee_minor=50000,
+            verified=True,
             is_active=True,
-            consultation_fee_minor=50000,
         )
         db.add(doctor)
         db.flush()
@@ -147,9 +153,11 @@ def env():
         db.commit()
 
     client = TestClient(app)
+    reset_auth_rate_limits()
     try:
         yield client, TestingSession, ids
     finally:
+        reset_auth_rate_limits()
         app.dependency_overrides.pop(get_db, None)
         Base.metadata.drop_all(bind=engine)
         engine.dispose()

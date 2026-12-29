@@ -706,7 +706,7 @@ export default function SecuritySettings({ token, user, language = "en" }) {
         </section>
 
         {/* CARD 3: Active Sessions & Devices */}
-        <section className="cv-card cv-security-card" aria-labelledby="sec-sessions-heading">
+        <section className="cv-card cv-security-card cv-security-card-wide" aria-labelledby="sec-sessions-heading">
           <div className="cv-security-card-head cv-security-card-head-split">
             <div className="cv-security-head-left">
               <span className="cv-security-icon-tile" aria-hidden="true">
