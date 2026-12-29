@@ -50,9 +50,13 @@ def record_audit(
     resource_type: str | None = None,
     resource_id: str | int | None = None,
     details: dict | None = None,
+    ip_address_override: str | None = None,
+    user_agent_override: str | None = None,
 ) -> None:
     client = request.client
     user_agent = request.headers.get("user-agent", "")
+    resolved_ip = ip_address_override if ip_address_override is not None else (client.host if client else None)
+    resolved_ua = user_agent_override if user_agent_override is not None else (user_agent[:512] or None)
     db.add(
         AuditLog(
             actor_user_id=actor.id if actor else None,
@@ -60,8 +64,8 @@ def record_audit(
             action=action,
             resource_type=resource_type,
             resource_id=str(resource_id)[:80] if resource_id is not None else None,
-            ip_address=client.host if client else None,
-            user_agent=user_agent[:512] or None,
+            ip_address=resolved_ip[:64] if resolved_ip else None,
+            user_agent=resolved_ua[:512] if resolved_ua else None,
             details=_scrub_details(details),
         )
     )

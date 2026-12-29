@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from app.controllers.patient_controller import patient_controller
 from app.auth.security import get_current_user, require_roles
 from app.core.database import get_db
+from app.models.clinical import PatientAllergy, Prescription
+from app.models.patient import Patient
 from app.models.security import NotificationDelivery
 from app.schemas.patient import (
     PatientCreate,
@@ -14,6 +16,8 @@ from app.schemas.patient import (
 )
 from app.models.user import User
 from app.services.audit_service import record_audit
+from app.services.pdf_report_service import generate_emergency_health_card_pdf
+from app.services.qr_svg_service import generate_qr_svg
 
 router = APIRouter(prefix="/patients", tags=["Patients"])
 patient_user = require_roles("patient")
@@ -160,6 +164,180 @@ def upsert_my_patient_profile(
     record_audit(db, request, "patient.me.update", actor=user, resource_type="patient", resource_id=patient.id)
     db.commit()
     return patient
+
+
+_SEVERITY_ORDER = {"life_threatening": 0, "severe": 1, "moderate": 2, "mild": 3}
+
+
+def _build_emergency_card_data(db: Session, user: User, *, include_medications: bool = False) -> dict:
+    patient = db.scalar(
+        select(Patient).where(Patient.owner_user_id == user.id).order_by(Patient.id.asc()).limit(1)
+    )
+    allergies_rows = list(
+        db.scalars(
+            select(PatientAllergy)
+            .where(PatientAllergy.patient_user_id == user.id, PatientAllergy.is_active == True)  # noqa: E712
+            .order_by(PatientAllergy.created_at.desc(), PatientAllergy.id.desc())
+        ).all()
+    )
+    allergies_rows.sort(key=lambda r: _SEVERITY_ORDER.get(str(r.severity or "mild").lower(), 9))
+    allergies = [
+        {
+            "id": r.id,
+            "allergen_or_condition": r.allergen_or_condition,
+            "category": r.category,
+            "severity": r.severity,
+            "reaction": r.reaction,
+        }
+        for r in allergies_rows
+    ]
+
+    # Clinician Primacy: strictly finalized / amended, NEVER AI drafts or draft prescriptions.
+    rx_rows = list(
+        db.scalars(
+            select(Prescription)
+            .options(selectinload(Prescription.items))
+            .where(
+                Prescription.patient_user_id == user.id,
+                Prescription.status.in_(["finalized", "amended"]),
+                Prescription.is_ai_draft == False,  # noqa: E712
+            )
+            .order_by(Prescription.finalized_at.desc(), Prescription.id.desc())
+            .limit(20)
+        ).all()
+    )
+    finalized_meds: list[dict[str, str]] = []
+    seen_meds: set[str] = set()
+    for rx in rx_rows:
+        for item in rx.items or []:
+            key = f"{item.medication_name.strip().lower()}|{(item.strength or '').strip().lower()}"
+            if key in seen_meds:
+                continue
+            seen_meds.add(key)
+            finalized_meds.append(
+                {
+                    "medication_name": item.medication_name,
+                    "strength": item.strength or "",
+                    "frequency": item.frequency or "",
+                    "prescription_number": rx.prescription_number,
+                }
+            )
+
+    full_name = (patient.full_name if patient else user.full_name) or user.full_name
+    age = patient.age if patient else None
+    gender = patient.gender if patient else None
+    blood_group = patient.blood_group if patient else None
+    emergency_contact_name = patient.emergency_contact_name if patient else None
+    emergency_contact_relation = patient.emergency_contact_relation if patient else None
+    emergency_contact_phone = patient.emergency_contact_phone if patient else None
+    chronic_conditions = list(patient.chronic_conditions) if patient and isinstance(patient.chronic_conditions, list) else []
+    abha_id = patient.abha_id if patient else None
+
+    # Minimal offline text payload for QR code (never dumps full record/emails/drafts).
+    allergy_summary = ", ".join(a["allergen_or_condition"] for a in allergies[:5]) or "None recorded"
+    qr_lines = [
+        "CAREVOICE ICE CARD",
+        f"Name: {full_name}",
+        f"Blood: {blood_group or 'N/A'} | Age: {age if age is not None else 'N/A'}",
+        f"ICE: {emergency_contact_phone or 'Not set'}"
+        + (f" ({emergency_contact_name})" if emergency_contact_name else ""),
+        f"Allergies: {allergy_summary}",
+    ]
+    if include_medications and finalized_meds:
+        med_names = ", ".join(
+            f"{m['medication_name']}{' ' + m['strength'] if m['strength'] else ''}"
+            for m in finalized_meds[:6]
+        )
+        qr_lines.append(f"Meds: {med_names}")
+    qr_lines.append("SOS: 112 / 108 / 14416")
+    qr_payload_text = "\n".join(qr_lines)[:420]
+
+    return {
+        "full_name": full_name,
+        "age": age,
+        "gender": gender,
+        "blood_group": blood_group,
+        "abha_id": abha_id,
+        "emergency_contact_name": emergency_contact_name,
+        "emergency_contact_relation": emergency_contact_relation,
+        "emergency_contact_phone": emergency_contact_phone,
+        "chronic_conditions": chronic_conditions,
+        "allergies": allergies,
+        "finalized_medications": finalized_meds,
+        "helplines": [
+            {"label": "National Emergency", "label_hi": "राष्ट्रीय आपातकाल", "number": "112"},
+            {"label": "Ambulance", "label_hi": "एम्बुलेंस", "number": "108"},
+            {"label": "Tele-MANAS 24x7", "label_hi": "टेली-मानस 24×7", "number": "14416"},
+        ],
+        "include_medications_in_qr": bool(include_medications),
+        "qr_payload_text": qr_payload_text,
+        "qr_svg": generate_qr_svg(qr_payload_text, box_size=4, border=2, ec_level="M"),
+        "profile_exists": patient is not None,
+    }
+
+
+# Returns opt-in Emergency ICE Health Card data with locally generated inline SVG QR code.
+@router.get("/me/emergency-card")
+def get_my_emergency_card(
+    request: Request,
+    include_medications: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    user: User = Depends(patient_user),
+):
+    card = _build_emergency_card_data(db, user, include_medications=include_medications)
+    record_audit(
+        db,
+        request,
+        "patient.emergency_card.read",
+        actor=user,
+        resource_type="emergency_card",
+        details={"include_medications_in_qr": bool(include_medications)},
+    )
+    db.commit()
+    return card
+
+
+# Downloads a pocket-sized CareVoice Emergency Health Card PDF with explicit non-anonymous /Title metadata.
+@router.get("/me/emergency-card/pdf")
+def download_my_emergency_card_pdf(
+    request: Request,
+    include_medications: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    user: User = Depends(patient_user),
+):
+    card = _build_emergency_card_data(db, user, include_medications=include_medications)
+    pdf_bytes = generate_emergency_health_card_pdf(
+        full_name=card["full_name"],
+        age=card["age"],
+        gender=card["gender"],
+        blood_group=card["blood_group"],
+        abha_id=card["abha_id"],
+        emergency_contact_name=card["emergency_contact_name"],
+        emergency_contact_relation=card["emergency_contact_relation"],
+        emergency_contact_phone=card["emergency_contact_phone"],
+        allergies=card["allergies"],
+        medications=card["finalized_medications"],
+        chronic_conditions=card["chronic_conditions"],
+        qr_payload_text=card["qr_payload_text"],
+        include_medications_in_qr=bool(include_medications),
+    )
+    record_audit(
+        db,
+        request,
+        "patient.emergency_card.pdf",
+        actor=user,
+        resource_type="emergency_card",
+        details={"include_medications_in_qr": bool(include_medications)},
+    )
+    db.commit()
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": 'attachment; filename="carevoice-emergency-health-card.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # Retrieves patient demographic details, emergency contacts, and blood group info.

@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.rate_limit import enforce_rate_limit
-from app.auth.security import _as_utc, get_current_user
+from app.auth.security import _as_utc, get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.upload_security import safe_download_filename
@@ -262,14 +262,14 @@ def download_invoice_pdf(
     )
 
 
-# Generates and downloads an authenticated payment receipt PDF with transaction identifier and tax details.
-@router.get("/receipts/{invoice_id}/pdf")
-def download_payment_receipt_pdf(
+def _build_invoice_receipt_pdf_response(
     invoice_id: int,
     request: Request,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
+    db: Session,
+    user: User,
+    *,
+    title_uses_invoice_number: bool = True,
+) -> Response:
     invoice = db.get(Invoice, invoice_id)
     if not invoice:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found.")
@@ -281,24 +281,46 @@ def download_payment_receipt_pdf(
     elif user.role not in {"patient", "hospital_staff", "hospital_admin", "platform_admin"}:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient permissions to download receipts.")
 
-    if invoice.status != "paid":
+    if invoice.status not in {"paid", "partially_refunded", "refunded"}:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            "Payment receipt is available only for paid and verified invoices.",
+            "Payment receipt is available only for paid, partially refunded, or refunded invoices.",
         )
 
-    # Find the verified payment record
     payment = db.scalar(
         select(Payment)
-        .where(Payment.invoice_id == invoice.id, Payment.status == "paid")
-        .order_by(Payment.updated_at.desc())
+        .where(Payment.invoice_id == invoice.id, Payment.status.in_(["paid", "partially_refunded", "refunded"]))
+        .order_by(Payment.updated_at.desc(), Payment.id.desc())
     )
     if not payment:
         payment = db.scalar(
             select(Payment)
             .where(Payment.invoice_id == invoice.id)
-            .order_by(Payment.updated_at.desc())
+            .order_by(Payment.updated_at.desc(), Payment.id.desc())
         )
+
+    refund_rows = (
+        list(
+            db.scalars(
+                select(Refund)
+                .where(Refund.payment_id == payment.id)
+                .order_by(Refund.created_at.asc(), Refund.id.asc())
+            ).all()
+        )
+        if payment is not None
+        else []
+    )
+    refunded_amount_minor = sum(r.amount_minor for r in refund_rows if r.status == "processed")
+    refund_summaries = [
+        {
+            "reference": r.provider_refund_id or f"REF-{r.id}",
+            "amount_minor": r.amount_minor,
+            "status": r.status,
+            "reason": r.reason,
+            "updated_at": r.updated_at or r.created_at,
+        }
+        for r in refund_rows
+    ]
 
     patient_user = db.get(User, invoice.owner_user_id)
     hospital = db.get(Hospital, invoice.hospital_id) if invoice.hospital_id else None
@@ -313,8 +335,20 @@ def download_payment_receipt_pdf(
             if doc:
                 doctor_name = doc.full_name
 
-    transaction_id = (payment.provider_payment_id if payment else None) or (payment.provider_order_id if payment else None) or invoice.invoice_number
-    is_demo = payment.provider_order_id.startswith("demo_") if payment else (settings.payment_mode == "demo")
+    transaction_id = (
+        (payment.provider_payment_id if payment else None)
+        or (payment.provider_order_id if payment else None)
+        or invoice.invoice_number
+    )
+    is_demo = (
+        payment.provider_order_id.startswith("demo_")
+        if payment
+        else (settings.payment_mode == "demo")
+    )
+    is_test_mode = settings.payment_mode == "test" or (
+        bool(settings.razorpay_key_id) and settings.razorpay_key_id.startswith("rzp_test_")
+    )
+    mode_label = "TEST / DEMO MODE" if (is_demo or is_test_mode or settings.payment_mode != "live") else None
     receipt_no = f"REC-{invoice.invoice_number.replace('DEMO-SEED-V1-', '').replace('INV-', '')}"
 
     pdf_bytes = generate_payment_receipt_pdf(
@@ -327,12 +361,25 @@ def download_payment_receipt_pdf(
         patient_name=patient_user.full_name if patient_user else "Patient",
         patient_email=patient_user.email if patient_user else "",
         hospital_name=hospital.name if hospital else "CareVoice Clinical Network",
-        hospital_address=f"{hospital.address}, {hospital.city}, {hospital.state}" if hospital and hospital.address else (f"{hospital.city}, {hospital.state}" if hospital else "CareVoice Telemedicine"),
+        hospital_address=(
+            f"{hospital.address}, {hospital.city}, {hospital.state}"
+            if hospital and hospital.address
+            else (f"{hospital.city}, {hospital.state}" if hospital else "CareVoice Telemedicine")
+        ),
         description=invoice.description,
-        payment_method="CareVoice Razorpay Online" if not is_demo else "CareVoice Demo Simulator",
+        payment_method="CareVoice Demo Simulator" if is_demo else ("CareVoice Razorpay Test Mode" if is_test_mode else "CareVoice Razorpay Online"),
         is_demo=is_demo,
         appointment_reference=appt_ref,
         doctor_name=doctor_name,
+        receipt_status=invoice.status,
+        refunds=refund_summaries,
+        refunded_amount_minor=refunded_amount_minor,
+        mode_label=mode_label,
+        receipt_title=(
+            f"CareVoice Payment Receipt - {invoice.invoice_number}"
+            if title_uses_invoice_number
+            else f"CareVoice Payment Receipt - {receipt_no}"
+        ),
     )
 
     record_audit(db, request, "billing.receipt.pdf_download", actor=user, resource_type="invoice", resource_id=invoice.id)
@@ -343,6 +390,28 @@ def download_payment_receipt_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="receipt-{safe_download_filename(invoice.invoice_number, str(invoice.id))}.pdf"'},
     )
+
+
+# Generates and downloads a dynamic Payment & Refund Receipt PDF (canonical Sprint 1 route).
+@router.get("/invoices/{invoice_id}/receipt/pdf")
+def download_invoice_receipt_pdf(
+    invoice_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("patient", "hospital_staff", "hospital_admin", "platform_admin")),
+):
+    return _build_invoice_receipt_pdf_response(invoice_id, request, db, user, title_uses_invoice_number=True)
+
+
+# Generates and downloads an authenticated payment receipt PDF with transaction identifier and refund details.
+@router.get("/receipts/{invoice_id}/pdf")
+def download_payment_receipt_pdf(
+    invoice_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("patient", "hospital_staff", "hospital_admin", "platform_admin")),
+):
+    return _build_invoice_receipt_pdf_response(invoice_id, request, db, user, title_uses_invoice_number=False)
 
 
 # Lists payment transaction history including appointment doctor metadata and gateway transaction identifiers.
@@ -481,6 +550,115 @@ async def create_refund(
     refund_event = "billing.refund.processed" if refund.status == "processed" else "billing.refund.requested"
     if patient_user is not None:
         notify_user(db, patient_user, refund_event, hospital_id=invoice.hospital_id)
+    return refund
+
+
+# Reconciles a refund's status against Razorpay (test/live) or demo ledger idempotently.
+@router.post("/refunds/{refund_id}/sync", response_model=RefundRead)
+async def sync_refund_status(
+    refund_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("hospital_admin", "platform_admin")),
+):
+    refund = db.scalar(select(Refund).where(Refund.id == refund_id).with_for_update())
+    if refund is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Refund not found.")
+    payment = db.scalar(select(Payment).where(Payment.id == refund.payment_id).with_for_update())
+    if payment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Linked payment not found.")
+    invoice = db.scalar(select(Invoice).where(Invoice.id == payment.invoice_id).with_for_update())
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Linked invoice not found.")
+    if user.role == "hospital_admin" and invoice.hospital_id != user.hospital_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can only reconcile refunds for your hospital.")
+
+    previous_status = refund.status
+    if settings.payment_mode == "demo":
+        if refund.status in {"pending", "processing"}:
+            refund.status = "processed"
+            if not refund.provider_refund_id:
+                refund.provider_refund_id = f"demo_rf_{refund.id}"
+    else:
+        if not refund.provider_refund_id:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This refund has no provider refund reference yet. Reconcile via webhook or Razorpay dashboard.",
+            )
+        if refund.status != "processed":
+            try:
+                provider_refund = await _payment_service().fetch_refund(refund.provider_refund_id)
+            except PaymentProviderError as exc:
+                record_audit(
+                    db,
+                    request,
+                    "billing.refund_sync_failed",
+                    actor=user,
+                    hospital_id=invoice.hospital_id,
+                    resource_type="refund",
+                    resource_id=refund.id,
+                    details={"provider_refund_id": refund.provider_refund_id},
+                )
+                db.commit()
+                raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+
+            provider_payment_id = provider_refund.get("payment_id")
+            provider_amount = provider_refund.get("amount")
+            if (provider_payment_id and payment.provider_payment_id and provider_payment_id != payment.provider_payment_id) or (
+                type(provider_amount) is int and provider_amount != refund.amount_minor
+            ):
+                raise HTTPException(status.HTTP_409_CONFLICT, "Provider refund details do not match this ledger record.")
+
+            provider_status = str(provider_refund.get("status") or "").strip().lower()
+            if provider_status == "processed":
+                refund.status = "processed"
+            elif provider_status == "failed":
+                refund.status = "failed"
+            elif provider_status in {"pending", "processing"}:
+                refund.status = "pending"
+
+    db.flush()
+    processed_total = (
+        db.scalar(
+            select(func.coalesce(func.sum(Refund.amount_minor), 0)).where(
+                Refund.payment_id == payment.id,
+                Refund.status == "processed",
+            )
+        )
+        or 0
+    )
+    if processed_total > 0:
+        reconciled_invoice_status = "refunded" if processed_total >= invoice.amount_minor else "partially_refunded"
+        payment.status = reconciled_invoice_status
+        invoice.status = reconciled_invoice_status
+
+    record_audit(
+        db,
+        request,
+        "billing.refund_synced",
+        actor=user,
+        hospital_id=invoice.hospital_id,
+        resource_type="refund",
+        resource_id=refund.id,
+        details={
+            "previous_status": previous_status,
+            "new_status": refund.status,
+            "invoice_status": invoice.status,
+            "mode": settings.payment_mode,
+        },
+    )
+    db.commit()
+    db.refresh(refund)
+
+    if refund.status != previous_status:
+        patient_user = db.get(User, invoice.owner_user_id)
+        if patient_user is not None:
+            event_type = (
+                "billing.refund.processed"
+                if refund.status == "processed"
+                else ("billing.refund.failed" if refund.status == "failed" else "billing.refund.requested")
+            )
+            notify_user(db, patient_user, event_type, hospital_id=invoice.hospital_id)
     return refund
 
 

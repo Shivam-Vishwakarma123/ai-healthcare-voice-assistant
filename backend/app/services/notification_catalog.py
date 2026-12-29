@@ -164,6 +164,76 @@ NOTIFICATION_EVENT_CATALOG: dict[str, dict[str, str]] = {
         "message": "Your clinic team sent a follow-up reminder. Open your portal to review or book a visit.",
         "message_hi": "आपकी क्लिनिक टीम ने फ़ॉलो-अप अनुस्मारक भेजा है। विवरण देखने या विज़िट बुक करने के लिए पोर्टल खोलें।",
     },
+    "passkey_registered": {
+        "category": "security",
+        "title": "New passkey added",
+        "title_hi": "नई पासकी जोड़ी गई",
+        "message": "A new passkey was registered on your CareVoice account. Review Security & Passkeys if this was not you.",
+        "message_hi": "आपके CareVoice खाते में एक नई पासकी जोड़ी गई है। यदि यह आपने नहीं किया है, तो सुरक्षा व पासकी जांचें।",
+    },
+    "passkey_revoked": {
+        "category": "security",
+        "title": "Passkey revoked",
+        "title_hi": "पासकी रद्द की गई",
+        "message": "A passkey was removed from your CareVoice account.",
+        "message_hi": "आपके CareVoice खाते से एक पासकी हटा दी गई है।",
+    },
+    "passkey_login": {
+        "category": "security",
+        "title": "Signed in with passkey",
+        "title_hi": "पासकी से साइन इन हुआ",
+        "message": "A new session started on your CareVoice account using a registered passkey.",
+        "message_hi": "एक पंजीकृत पासकी का उपयोग करके आपके CareVoice खाते में नया सत्र शुरू हुआ।",
+    },
+    "passkey_clone_suspected": {
+        "category": "security",
+        "title": "Blocked suspicious passkey sign-in",
+        "title_hi": "संदिग्ध पासकी साइन-इन रोका गया",
+        "message": "A passkey sign-in was rejected due to a signature counter anomaly. Review and revoke unused passkeys.",
+        "message_hi": "हस्ताक्षर काउंटर विसंगति के कारण एक पासकी साइन-इन अस्वीकार किया गया। अप्रयुक्त पासकी की समीक्षा कर रद्द करें।",
+    },
+    "sessions_revoked_others": {
+        "category": "security",
+        "title": "Other devices signed out",
+        "title_hi": "अन्य डिवाइस साइन आउट किए गए",
+        "message": "All other active sessions on your CareVoice account have been revoked.",
+        "message_hi": "आपके CareVoice खाते के अन्य सभी सक्रिय सत्र रद्द कर दिए गए हैं।",
+    },
+    "totp_enabled": {
+        "category": "security",
+        "title": "Authenticator 2FA enabled",
+        "title_hi": "ऑथेंटिकेटर 2FA सक्षम हुआ",
+        "message": "Two-factor authentication (TOTP) has been enabled on your CareVoice account.",
+        "message_hi": "आपके CareVoice खाते पर दो-कारक प्रमाणीकरण (TOTP) सक्षम कर दिया गया है।",
+    },
+    "totp_disabled": {
+        "category": "security",
+        "title": "Authenticator 2FA disabled",
+        "title_hi": "ऑथेंटिकेटर 2FA बंद किया गया",
+        "message": "Two-factor authentication (TOTP) was disabled on your CareVoice account. Review Security & Passkeys if this was not you.",
+        "message_hi": "आपके CareVoice खाते से दो-कारक प्रमाणीकरण (TOTP) बंद किया गया है। यदि यह आपने नहीं किया, तो सुरक्षा व पासकी जांचें।",
+    },
+    "billing.refund.failed": {
+        "category": "billing",
+        "title": "Refund status update",
+        "title_hi": "रिफंड स्थिति अपडेट",
+        "message": "A refund reconciliation reported a failed status. Contact the clinic billing desk if needed.",
+        "message_hi": "रिफंड मिलान में विफल स्थिति दर्ज हुई है। आवश्यकता होने पर क्लिनिक बिलिंग डेस्क से संपर्क करें।",
+    },
+    "vitals_anomaly_alert": {
+        "category": "clinical",
+        "title": "Urgent wearable vital alert",
+        "title_hi": "महत्वपूर्ण वियरेबल वाइटल अलर्ट",
+        "message": "A synced wearable reading crossed an urgent safety threshold. Review Health Records or call 112/108 for emergencies.",
+        "message_hi": "एक सिंक किया गया वियरेबल मान सुरक्षा सीमा से बाहर है। स्वास्थ्य रिकॉर्ड देखें या आपातकाल में 112/108 पर कॉल करें।",
+    },
+    "care_reminder_due": {
+        "category": "reminders",
+        "title": "Post-visit follow-up reminder",
+        "title_hi": "विज़िट के बाद फ़ॉलो-अप अनुस्मारक",
+        "message": "You have a care follow-up check-in ready. Open CareVoice Reminders to review and acknowledge.",
+        "message_hi": "आपका फ़ॉलो-अप चेक-इन तैयार है। समीक्षा और पुष्टि के लिए CareVoice अनुस्मारक खोलें।",
+    },
 }
 
 
@@ -181,6 +251,12 @@ def category_for_event(event_type: str) -> str:
         return "escalation"
     if prefix in {"provider", "hospital", "admin", "account"}:
         return "account"
+    if prefix in {"security", "passkey", "sessions"} or "passkey" in (event_type or "").lower():
+        return "security"
+    if "reminder" in (event_type or "").lower():
+        return "reminders"
+    if "vitals" in (event_type or "").lower():
+        return "clinical"
     return "general"
 
 
@@ -191,11 +267,15 @@ def event_prefixes_for_category(category: str | None) -> list[str]:
     if normalized == "billing":
         return ["billing."]
     if normalized == "clinical":
-        return ["clinical."]
+        return ["clinical.", "vitals_"]
     if normalized in {"escalation", "escalations"}:
         return ["escalation."]
     if normalized == "account":
         return ["provider.", "hospital.", "admin.", "account."]
+    if normalized == "security":
+        return ["security.", "passkey_", "sessions_"]
+    if normalized in {"reminders", "reminder"}:
+        return ["care_reminder"]
     return []
 
 

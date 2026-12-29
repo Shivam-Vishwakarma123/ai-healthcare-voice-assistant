@@ -59,6 +59,9 @@ export async function apiRequest(path, token, options = {}) {
         : `Request failed (${response.status})`;
     const error = new Error(message);
     error.status = response.status;
+    if (response.headers.get("x-2fa-required") === "true") {
+      error.twoFactorRequired = true;
+    }
     if (detail && typeof detail === "object") {
       error.providerHttpStatus = Number.isInteger(detail.provider_http_status) ? detail.provider_http_status : undefined;
       error.providerCode = typeof detail.provider_code === "string" ? detail.provider_code : undefined;
@@ -68,6 +71,67 @@ export async function apiRequest(path, token, options = {}) {
     throw error;
   }
   return data;
+}
+
+// Downloads authenticated binary files (e.g. PDF receipts) through the centralized API helper.
+export async function apiDownloadBlob(path, token, options = {}) {
+  const headers = {
+    ...normalizeHeaders(options.headers),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${normalizedPath}`, { ...options, headers });
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    if (error instanceof TypeError) {
+      throw new Error("Could not reach the CareVoice API. Check that the backend is running and that its CORS settings allow this page.");
+    }
+    throw error;
+  }
+  if (!response.ok) {
+    if (response.status === 401 && token && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent("carevoice:unauthorized"));
+    }
+    let detailMessage = `Request failed (${response.status})`;
+    try {
+      const payload = await response.json();
+      if (typeof payload?.detail === "string") detailMessage = payload.detail;
+      else if (typeof payload?.detail?.message === "string") detailMessage = payload.detail.message;
+    } catch {
+      // Keep HTTP status fallback
+    }
+    const error = new Error(detailMessage);
+    error.status = response.status;
+    throw error;
+  }
+  const blob = await response.blob();
+  const contentDisposition = response.headers.get("content-disposition") || "";
+  const match = /filename="([^"]+)"/i.exec(contentDisposition);
+  return {
+    blob,
+    filename: match?.[1] || "",
+    contentType: response.headers.get("content-type") || blob.type || "application/octet-stream",
+  };
+}
+
+// Opens an authenticated Server-Sent Events (SSE) stream via Authorization header (never URL query tokens).
+export async function openEventStream(path, token, options = {}) {
+  const headers = {
+    Accept: "text/event-stream",
+    ...normalizeHeaders(options.headers),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return fetch(`${API_BASE}${normalizedPath}`, {
+    method: "GET",
+    headers,
+    signal: options.signal,
+    cache: "no-store",
+  });
 }
 
 // Safely parses stored user profile data from localStorage with corrupted JSON fallback cleanup.

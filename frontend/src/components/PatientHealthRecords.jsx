@@ -6,6 +6,7 @@ import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
 import Modal from "./Modal";
 import { DPDPPrivacyCenter } from "./DPDPPrivacyCenter";
+import WearableVitalsSyncCard, { sourceBadgeMeta } from "./WearableVitalsSyncCard";
 import { useToast } from "./ToastProvider";
 import { PageLoader, TopProgressBar } from "./Loaders";
 
@@ -35,10 +36,17 @@ function formatDate(isoString) {
 }
 
 // Patient health records dashboard organizing longitudinal timelines, doctor notes, prescriptions, and FHIR exports.
-export function PatientHealthRecords({ token, language = "en", onNavigate }) {
+export function PatientHealthRecords({ token, language = "en", onNavigate, initialTab = "timeline", onInitialTabConsumed }) {
   const toast = useToast();
   const isHindi = language === "hi";
-  const [activeTab, setActiveTab] = useState("timeline");
+  const [activeTab, setActiveTab] = useState(initialTab || "timeline");
+
+  useEffect(() => {
+    if (initialTab && initialTab !== activeTab) {
+      setActiveTab(initialTab);
+      onInitialTabConsumed?.();
+    }
+  }, [initialTab]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [downloadingId, setDownloadingId] = useState(null);
@@ -100,12 +108,12 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
     loadAllRecords();
   }, [token]);
 
-  useAutoRefresh(() => loadAllRecords(), 30000, Boolean(token));
+  useAutoRefresh(() => loadAllRecords(true), 30000, Boolean(token));
 
   // Fetches timeline events, clinical notes, prescriptions, lab reports, allergies, and billing invoices.
-  async function loadAllRecords() {
+  async function loadAllRecords(silent = false) {
     if (!token) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     setError("");
     try {
       const [tlData, repData, rxData, noteData, docData, algData, ovData, convData, invData] = await Promise.all([
@@ -2010,6 +2018,13 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                 </span>
               </div>
 
+              <WearableVitalsSyncCard
+                token={token}
+                language={language}
+                overview={overview}
+                onSynced={() => loadAllRecords(true)}
+              />
+
               {/* Vitals Summary Grid */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: "14px", marginBottom: "20px" }}>
                 <div className="record-card" style={{ padding: "16px", textAlign: "center" }}>
@@ -2137,6 +2152,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                       <thead style={{ background: "var(--cv-surface-soft)" }}>
                         <tr>
                           <th style={{ padding: "8px 12px", textAlign: "left" }}>Recorded Date</th>
+                          <th style={{ padding: "8px 12px", textAlign: "left" }}>{isHindi ? "स्रोत" : "Source"}</th>
                           <th style={{ padding: "8px 12px", textAlign: "left" }}>Blood Pressure</th>
                           <th style={{ padding: "8px 12px", textAlign: "left" }}>Heart Rate</th>
                           <th style={{ padding: "8px 12px", textAlign: "left" }}>SpO2</th>
@@ -2148,31 +2164,45 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                       </thead>
                       <tbody>
                         {overview.recent_vitals.map((v) => {
+                          const srcMeta = sourceBadgeMeta(v.source, isHindi);
                           const statusClass =
-                            v.status === "febrile" || v.status === "stage_1_hypertension"
-                              ? "cv-badge-warning"
-                              : "cv-badge-success";
+                            v.anomaly_flagged || v.status === "critical_alert"
+                              ? "cv-badge-danger"
+                              : v.status === "febrile" || v.status === "stage_1_hypertension" || v.status === "warning"
+                                ? "cv-badge-warning"
+                                : "cv-badge-success";
                           return (
                             <tr key={v.id} style={{ borderTop: "1px solid var(--cv-border-soft)" }}>
                               <td style={{ padding: "8px 12px", whiteSpace: "nowrap", color: "var(--cv-text-muted)" }}>
                                 {formatDate(v.recorded_at)}
                               </td>
-                              <td style={{ padding: "8px 12px", fontWeight: "600", color: "var(--cv-text-primary)" }}>
-                                {v.bp_systolic}/{v.bp_diastolic} mmHg
-                              </td>
-                              <td style={{ padding: "8px 12px" }}>{v.heart_rate} bpm</td>
-                              <td style={{ padding: "8px 12px", fontWeight: "600", color: v.spo2 < 94 ? "var(--cv-danger-text)" : "var(--cv-text-primary)" }}>
-                                {v.spo2}%
-                              </td>
-                              <td style={{ padding: "8px 12px" }}>{v.temperature_f}°F</td>
-                              <td style={{ padding: "8px 12px" }}>{v.blood_glucose} mg/dL</td>
-                              <td style={{ padding: "8px 12px" }}>
-                                <span className={`cv-badge ${statusClass}`} style={{ fontSize: "10px", padding: "2px 6px", textTransform: "capitalize" }}>
-                                  {v.status?.replace("_", " ")}
+                              <td style={{ padding: "8px 12px", whiteSpace: "nowrap" }}>
+                                <span className={`cv-badge ${srcMeta.cls}`} style={{ fontSize: "10px", padding: "2px 6px" }}>
+                                  {srcMeta.label}
                                 </span>
                               </td>
+                              <td style={{ padding: "8px 12px", fontWeight: "600", color: "var(--cv-text-primary)" }}>
+                                {v.bp_systolic ?? "—"}/{v.bp_diastolic ?? "—"} mmHg
+                              </td>
+                              <td style={{ padding: "8px 12px" }}>{v.heart_rate ?? "—"} bpm</td>
+                              <td style={{ padding: "8px 12px", fontWeight: "600", color: v.spo2 != null && v.spo2 < 94 ? "var(--cv-danger-text)" : "var(--cv-text-primary)" }}>
+                                {v.spo2 != null ? `${v.spo2}%` : "—"}
+                              </td>
+                              <td style={{ padding: "8px 12px" }}>{v.temperature_f != null ? `${v.temperature_f}°F` : "—"}</td>
+                              <td style={{ padding: "8px 12px" }}>{v.blood_glucose != null ? `${v.blood_glucose} mg/dL` : "—"}</td>
+                              <td style={{ padding: "8px 12px", whiteSpace: "nowrap" }}>
+                                {v.anomaly_flagged ? (
+                                  <span className="cv-badge cv-badge-danger" style={{ fontSize: "10px", padding: "2px 6px" }} title={v.anomaly_reason || "Flagged threshold alert"}>
+                                    {isHindi ? "चेतावनी" : "Anomaly Alert"}
+                                  </span>
+                                ) : (
+                                  <span className={`cv-badge ${statusClass}`} style={{ fontSize: "10px", padding: "2px 6px", textTransform: "capitalize" }}>
+                                    {v.status?.replace("_", " ")}
+                                  </span>
+                                )}
+                              </td>
                               <td style={{ padding: "8px 12px", color: "var(--cv-text-secondary)", fontSize: "11px" }}>
-                                {v.notes}
+                                {v.anomaly_reason || v.notes || (v.device_name || "")}
                               </td>
                             </tr>
                           );

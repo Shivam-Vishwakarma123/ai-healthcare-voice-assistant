@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.security import NotificationDelivery
 from app.models.user import User
+from app.services.live_events import publish_user_event
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,13 @@ def notify_user(
         db.rollback()
         logger.error("Notification delivery outcomes could not be recorded (%s)", type(exc).__name__)
         return {channel: "tracking_failed" for channel in outcomes}
+    publish_user_event(user.id, "notification_created", {"event_type": event_type[:80]})
+    if event_type == "vitals_anomaly_alert":
+        publish_user_event(user.id, "vitals_anomaly", {"event_type": event_type[:80]})
+    elif event_type == "care_reminder_due":
+        publish_user_event(user.id, "reminder_due", {"event_type": event_type[:80]})
+    elif event_type.startswith("appointment."):
+        publish_user_event(user.id, "appointment_updated", {"event_type": event_type[:80]})
     return outcomes
 
 

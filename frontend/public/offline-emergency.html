@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#059669" />
+  <title>CareVoice Offline Emergency Guidance</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: #f6fbf9;
+      color: #0b1f1a;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .card {
+      width: min(520px, 100%);
+      background: #ffffff;
+      border: 1px solid #c8dfd5;
+      border-top: 5px solid #dc2626;
+      border-radius: 14px;
+      padding: 24px;
+      box-shadow: 0 12px 32px rgba(11, 31, 26, 0.08);
+    }
+    h1 { margin: 0 0 8px; font-size: 1.35rem; }
+    p { margin: 0 0 16px; line-height: 1.55; color: #3d5a52; font-size: 0.95rem; }
+    .sos-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 18px 0; }
+    .sos-link {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 4px; padding: 14px 8px; border-radius: 10px;
+      background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c;
+      text-decoration: none; font-weight: 700; text-align: center;
+    }
+    .sos-link span { font-size: 1.25rem; }
+    .sos-link small { font-size: 0.72rem; font-weight: 600; color: #7f1d1d; }
+    .retry {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 10px 18px; border-radius: 10px; border: 0;
+      background: #047857; color: #ffffff; font-weight: 600; cursor: pointer;
+    }
+    @media (max-width: 420px) { .sos-grid { grid-template-columns: 1fr; } }
+    @media (prefers-color-scheme: dark) {
+      body { background: #071310; color: #f8fafc; }
+      .card { background: #101e19; border-color: #1f3b31; }
+      p { color: #cbd5e1; }
+      .sos-link { background: #2c1215; border-color: #7f1d1d; color: #fecaca; }
+      .sos-link small { color: #fca5a5; }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>You are offline — Emergency Help</h1>
+    <p>आप ऑफ़लाइन हैं। आपातकालीन स्थिति में किसी ऑनलाइन सेवा की प्रतीक्षा न करें — तुरंत नीचे दिए नंबरों पर कॉल करें।</p>
+    <p>Do not wait for an internet connection during an emergency. Call immediately:</p>
+    <div class="sos-grid">
+      <a class="sos-link" href="tel:112"><span>112</span><small>National / राष्ट्रीय</small></a>
+      <a class="sos-link" href="tel:108"><span>108</span><small>Ambulance / एम्बुलेंस</small></a>
+      <a class="sos-link" href="tel:14416"><span>14416</span><small>Tele-MANAS 24×7</small></a>
+    </div>
+    <button class="retry" type="button" onclick="window.location.href='/'">Try reconnecting / पुनः प्रयास करें</button>
+  </main>
+</body>
+</html>

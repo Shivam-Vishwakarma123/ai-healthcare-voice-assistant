@@ -37,6 +37,14 @@ from app.core.upload_security import (
     safe_download_filename,
 )
 from app.services.notification_service import notify_user
+from app.services.reminder_service import create_post_visit_reminder_idempotent
+from app.services.vitals_sync_service import (
+    URGENT_GUIDANCE_EN,
+    URGENT_GUIDANCE_HI,
+    evaluate_wearable_thresholds,
+    normalize_sync_payload,
+    to_utc,
+)
 from app.models.billing import Invoice
 from app.models.clinical import (
     ClinicalNote,
@@ -84,6 +92,9 @@ from app.schemas.clinical import (
     ShareLinkResponse,
     VitalsEvaluationRequest,
     VitalsEvaluationResponse,
+    WearableAnomalyOut,
+    WearableVitalsSyncRequest,
+    WearableVitalsSyncResponse,
 )
 from app.services.audit_service import record_audit
 from app.services.clinical_service import (
@@ -548,6 +559,10 @@ def get_patient_overview(
             "status": v.status,
             "notes": v.notes,
             "source": v.source,
+            "device_name": v.device_name,
+            "external_reading_id": v.external_reading_id,
+            "anomaly_flagged": bool(v.anomaly_flagged),
+            "anomaly_reason": v.anomaly_reason,
             "encounter_id": v.encounter_id,
         }
         for v in db_vitals
@@ -981,6 +996,16 @@ def finalize_clinical_note(
     note.finalized_by_user_id = user.id
     note.is_ai_draft = False  # Doctor explicitly signed and verified
 
+    doctor = db.get(Doctor, note.doctor_id)
+    if note.appointment_id is not None:
+        create_post_visit_reminder_idempotent(
+            db,
+            appointment_id=note.appointment_id,
+            patient_user_id=note.patient_user_id,
+            hospital_id=doctor.hospital_id if doctor else user.hospital_id,
+            base_time=note.finalized_at,
+        )
+
     db.commit()
     db.refresh(note)
 
@@ -988,7 +1013,6 @@ def finalize_clinical_note(
     db.commit()
 
     patient_user = db.get(User, note.patient_user_id)
-    doctor = db.get(Doctor, note.doctor_id)
     if patient_user is not None:
         notify_user(
             db,
@@ -1260,6 +1284,16 @@ def finalize_prescription(
     presc.finalized_by_user_id = user.id
     presc.is_ai_draft = False
 
+    doctor = db.get(Doctor, presc.doctor_id)
+    if presc.appointment_id is not None:
+        create_post_visit_reminder_idempotent(
+            db,
+            appointment_id=presc.appointment_id,
+            patient_user_id=presc.patient_user_id,
+            hospital_id=doctor.hospital_id if doctor else user.hospital_id,
+            base_time=presc.finalized_at,
+        )
+
     db.commit()
     db.refresh(presc)
 
@@ -1267,7 +1301,6 @@ def finalize_prescription(
     db.commit()
 
     patient_user = db.get(User, presc.patient_user_id)
-    doctor = db.get(Doctor, presc.doctor_id)
     if patient_user is not None:
         notify_user(
             db,
@@ -1913,6 +1946,21 @@ def get_doctor_workspace(
         rx_count = db.scalar(
             select(func.count(Prescription.id)).where(Prescription.patient_user_id == pid)
         ) or 0
+        flagged_cutoff = now_utc - timedelta(days=30)
+        flagged_count = db.scalar(
+            select(func.count(PatientVital.id)).where(
+                PatientVital.patient_user_id == pid,
+                PatientVital.anomaly_flagged.is_(True),
+                PatientVital.recorded_at >= flagged_cutoff,
+            )
+        ) or 0
+        latest_flagged_at = db.scalar(
+            select(func.max(PatientVital.recorded_at)).where(
+                PatientVital.patient_user_id == pid,
+                PatientVital.anomaly_flagged.is_(True),
+                PatientVital.recorded_at >= flagged_cutoff,
+            )
+        )
 
         assigned_patients.append(
             AssignedPatientSummary(
@@ -1924,6 +1972,8 @@ def get_doctor_workspace(
                 active_allergies_count=allergies_count,
                 pending_ai_assessments_count=ai_assessments_count,
                 total_prescriptions_count=rx_count,
+                flagged_vitals_count=int(flagged_count),
+                latest_flagged_vital_at=_normalize_dt(latest_flagged_at) if latest_flagged_at else None,
             )
         )
 
@@ -2258,6 +2308,141 @@ def record_patient_vital(
     record_audit(db, request, "records.vitals.create", actor=user, details={"vital_id": vital.id, "status": vital.status})
     db.commit()
     return PatientVitalRead.model_validate(vital)
+
+
+# Idempotently syncs a batch (1-50) of wearable/manual vitals with deterministic threshold flagging.
+@router.post("/vitals/sync", response_model=WearableVitalsSyncResponse)
+def sync_wearable_vitals(
+    payload: WearableVitalsSyncRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("patient")),
+):
+    enforce_rate_limit(
+        request,
+        f"vitals-sync:{user.id}",
+        limit=20,
+        window_seconds=60,
+        message="Too many wearable sync requests. Please wait before retrying.",
+    )
+    normalized = normalize_sync_payload(payload)
+    if not normalized:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide between 1 and 50 supported vital sign readings to sync.",
+        )
+    if len(normalized) > 50:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="A single wearable sync batch may contain at most 50 readings.",
+        )
+
+    existing_ext_keys: set[tuple[str, str]] = set()
+    existing_ts_keys: set[tuple[str, datetime]] = set()
+    existing_rows = db.scalars(
+        select(PatientVital).where(PatientVital.patient_user_id == user.id)
+    ).all()
+    for row in existing_rows:
+        if row.external_reading_id:
+            existing_ext_keys.add((row.source, row.external_reading_id))
+        existing_ts_keys.add((row.source, to_utc(row.recorded_at)))
+
+    inserted_count = 0
+    skipped_duplicates_count = 0
+    pending_anomalies: list[tuple[PatientVital, str]] = []
+
+    for item in normalized:
+        rec_ts = to_utc(item.recorded_at)
+        ext_id = (item.external_reading_id or "").strip() or None
+        device = (item.device_name or "").strip()[:120] or None
+
+        if (ext_id and (item.source, ext_id) in existing_ext_keys) or (
+            (item.source, rec_ts) in existing_ts_keys
+        ):
+            skipped_duplicates_count += 1
+            continue
+
+        evaluation = evaluate_wearable_thresholds(
+            spo2=item.spo2,
+            heart_rate=item.heart_rate,
+            systolic_bp=item.systolic_bp,
+            diastolic_bp=item.diastolic_bp,
+            blood_glucose=item.blood_glucose,
+            temperature_f=item.temperature_f,
+        )
+        vital = PatientVital(
+            patient_user_id=user.id,
+            recorded_at=rec_ts,
+            bp_systolic=item.systolic_bp,
+            bp_diastolic=item.diastolic_bp,
+            heart_rate=item.heart_rate,
+            spo2=item.spo2,
+            temperature_f=item.temperature_f,
+            respiratory_rate=item.respiratory_rate,
+            blood_glucose=item.blood_glucose,
+            weight_kg=item.weight_kg,
+            status=evaluation.computed_status,
+            notes=item.notes,
+            source=item.source,
+            device_name=device,
+            external_reading_id=ext_id,
+            anomaly_flagged=evaluation.flagged,
+            anomaly_reason=evaluation.reason,
+        )
+        db.add(vital)
+        db.flush()
+        inserted_count += 1
+        if ext_id:
+            existing_ext_keys.add((item.source, ext_id))
+        existing_ts_keys.add((item.source, rec_ts))
+        if evaluation.flagged and evaluation.severity and evaluation.reason:
+            pending_anomalies.append((vital, evaluation.severity))
+
+    anomalies_out = [
+        WearableAnomalyOut(
+            vital_id=vital.id,
+            recorded_at=to_utc(vital.recorded_at),
+            source=vital.source,
+            severity=severity,  # type: ignore[arg-type]
+            reason=vital.anomaly_reason or "",
+            device_name=vital.device_name,
+        )
+        for vital, severity in pending_anomalies
+    ]
+
+    record_audit(
+        db,
+        request,
+        "records.vitals.sync",
+        actor=user,
+        details={
+            "inserted_count": inserted_count,
+            "skipped_duplicates_count": skipped_duplicates_count,
+            "anomaly_count": len(anomalies_out),
+        },
+    )
+    for vital, severity in pending_anomalies:
+        record_audit(
+            db,
+            request,
+            "records.vitals.anomaly_flagged",
+            actor=user,
+            resource_type="patient_vital",
+            resource_id=vital.id,
+            details={"source": vital.source, "severity": severity},
+        )
+    db.commit()
+
+    if anomalies_out:
+        notify_user(db, user, "vitals_anomaly_alert")
+
+    return WearableVitalsSyncResponse(
+        inserted_count=inserted_count,
+        skipped_duplicates_count=skipped_duplicates_count,
+        anomalies=anomalies_out,
+        urgent_guidance_banner=URGENT_GUIDANCE_EN if anomalies_out else None,
+        urgent_guidance_banner_hi=URGENT_GUIDANCE_HI if anomalies_out else None,
+    )
 
 
 # Generates AI-powered health insights grounded in the patient's authorized longitudinal records.

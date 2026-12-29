@@ -278,11 +278,133 @@ class PatientVitalRead(BaseModel):
     weight_kg: float | None = None
     status: str = "normal"
     notes: str | None = None
-    source: str = "clinical_encounter"
+    source: str = "manual"
+    device_name: str | None = None
+    external_reading_id: str | None = None
+    anomaly_flagged: bool = False
+    anomaly_reason: str | None = None
     encounter_id: int | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class WearableVitalReadingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recorded_at: datetime
+    spo2: int | None = Field(default=None, ge=50, le=100)
+    heart_rate: int | None = Field(default=None, ge=25, le=260)
+    systolic_bp: int | None = Field(default=None, ge=50, le=280)
+    diastolic_bp: int | None = Field(default=None, ge=30, le=180)
+    blood_glucose: float | None = Field(default=None, ge=20.0, le=700.0)
+    temperature_f: float | None = Field(default=None, ge=90.0, le=110.0)
+    respiratory_rate: int | None = Field(default=None, ge=6, le=60)
+    weight_kg: float | None = Field(default=None, ge=1.0, le=300.0)
+    source: Literal["manual", "apple_health", "google_health_connect", "wearable_api"] = "wearable_api"
+    device_name: str | None = Field(default=None, max_length=120)
+    external_reading_id: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class AppleHealthSampleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: str = Field(min_length=2, max_length=120)
+    value: float
+    startDate: datetime
+    sourceName: str | None = Field(default=None, max_length=120)
+    uuid: str | None = Field(default=None, max_length=128)
+
+
+class HealthConnectSampleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recordType: str = Field(min_length=2, max_length=120)
+    value: float | None = None
+    systolic: int | None = Field(default=None, ge=50, le=280)
+    diastolic: int | None = Field(default=None, ge=30, le=180)
+    time: datetime
+    deviceModel: str | None = Field(default=None, max_length=120)
+    metadataId: str | None = Field(default=None, max_length=128)
+
+
+class WearableVitalsSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    readings: list[WearableVitalReadingIn] = Field(default_factory=list, max_length=50)
+    apple_health_samples: list[AppleHealthSampleIn] = Field(default_factory=list, max_length=50)
+    health_connect_samples: list[HealthConnectSampleIn] = Field(default_factory=list, max_length=50)
+
+
+class WearableAnomalyOut(BaseModel):
+    vital_id: int
+    recorded_at: datetime
+    source: str
+    severity: Literal["warning", "critical"]
+    reason: str
+    device_name: str | None = None
+
+
+class WearableVitalsSyncResponse(BaseModel):
+    inserted_count: int
+    skipped_duplicates_count: int
+    anomalies: list[WearableAnomalyOut] = Field(default_factory=list)
+    urgent_guidance_banner: str | None = None
+    urgent_guidance_banner_hi: str | None = None
+
+
+class CareReminderRead(BaseModel):
+    id: int
+    patient_user_id: int
+    appointment_id: int | None = None
+    hospital_id: int | None = None
+    reminder_type: str
+    scheduled_for: datetime
+    channel: str
+    status: str
+    message_en: str
+    message_hi: str
+    acknowledged_at: datetime | None = None
+    created_at: datetime
+    is_due: bool = False
+    is_overdue: bool = False
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PatientReminderCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reminder_type: Literal["medication_adherence", "post_visit_checkin", "upcoming_appointment"] = "medication_adherence"
+    scheduled_for: datetime
+    channel: Literal["in_app", "sms", "email"] = "in_app"
+    message_en: str = Field(min_length=3, max_length=600)
+    message_hi: str | None = Field(default=None, max_length=600)
+
+
+class ProviderReminderCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reminder_type: Literal["post_visit_checkin", "medication_adherence", "upcoming_appointment"] = "post_visit_checkin"
+    channel: Literal["in_app", "sms", "email"] = "in_app"
+    message_en: str | None = Field(default=None, min_length=5, max_length=600)
+    message_hi: str | None = Field(default=None, min_length=5, max_length=600)
+
+
+class OverdueReminderItem(BaseModel):
+    reminder_id: int
+    appointment_id: int | None = None
+    hospital_id: int | None = None
+    reminder_type: str
+    scheduled_for: datetime
+    hours_overdue: int
+    status: str
+
+
+class OverdueRemindersResponse(BaseModel):
+    overdue_count: int
+    items: list[OverdueReminderItem] = Field(default_factory=list)
 
 
 # ============================================================================
@@ -345,6 +467,8 @@ class AssignedPatientSummary(BaseModel):
     active_allergies_count: int = 0
     pending_ai_assessments_count: int = 0
     total_prescriptions_count: int = 0
+    flagged_vitals_count: int = 0
+    latest_flagged_vital_at: datetime | None = None
 
 
 class DoctorWorkspaceResponse(BaseModel):

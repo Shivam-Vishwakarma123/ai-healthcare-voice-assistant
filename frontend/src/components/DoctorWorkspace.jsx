@@ -128,14 +128,22 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
   const [reviewingId, setReviewingId] = useState(null);
   const [signConfirmTarget, setSignConfirmTarget] = useState(null);
   const [lastSignedRx, setLastSignedRx] = useState(null);
+  const [overdueReminders, setOverdueReminders] = useState({ overdue_count: 0, items: [] });
+  const [followupTarget, setFollowupTarget] = useState(null);
+  const [sendingFollowup, setSendingFollowup] = useState(false);
+  const [completingApptId, setCompletingApptId] = useState(null);
 
   const loadWorkspace = useCallback(async () => {
     if (!token) return;
     setLoading(true);
     setError("");
     try {
-      const data = await apiRequest("/records/doctor/workspace", token);
+      const [data, overdueRes] = await Promise.all([
+        apiRequest("/records/doctor/workspace", token),
+        apiRequest("/providers/reminders/overdue", token).catch(() => ({ overdue_count: 0, items: [] })),
+      ]);
       setWorkspace(data);
+      setOverdueReminders(overdueRes || { overdue_count: 0, items: [] });
       const firstPid = selectedPatientId || data?.assigned_patients?.[0]?.patient_user_id;
       if (firstPid && !selectedPatientId) {
         setSelectedPatientId(firstPid);
@@ -150,11 +158,55 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
     }
   }, [token, selectedPatientId]);
 
+  async function handleCompleteAppointment(apptId) {
+    if (!apptId || completingApptId !== null) return;
+    setCompletingApptId(apptId);
+    try {
+      await apiRequest(`/providers/appointments/${apptId}/complete`, token, { method: "POST" });
+      toast(isHindi ? "अपॉइंटमेंट पूर्ण हुआ और +24h फ़ॉलो-अप अनुस्मारक निर्धारित किया गया।" : "Visit marked completed; +24h bilingual follow-up reminder scheduled.", "success", { language });
+      await loadWorkspace();
+    } catch (err) {
+      toast(err?.message || (isHindi ? "अपॉइंटमेंट पूर्ण नहीं हो सका।" : "Could not complete appointment."), "error", { language });
+    } finally {
+      setCompletingApptId(null);
+    }
+  }
+
+  async function confirmSendFollowup() {
+    if (!followupTarget || sendingFollowup) return;
+    const apptId = followupTarget.id || followupTarget.appointment_id;
+    setSendingFollowup(true);
+    try {
+      await apiRequest(`/providers/appointments/${apptId}/reminders`, token, {
+        method: "POST",
+        body: JSON.stringify({ reminder_type: "post_visit_checkin", channel: "in_app" }),
+      });
+      toast(isHindi ? "फ़ॉलो-अप चेक-इन रोगी को भेज दिया गया।" : "Post-visit follow-up check-in sent to patient.", "success", { language });
+      setFollowupTarget(null);
+      await loadWorkspace();
+    } catch (err) {
+      toast(err?.message || (isHindi ? "फ़ॉलो-अप भेजा नहीं जा सका।" : "Could not send follow-up check-in."), "error", { language });
+    } finally {
+      setSendingFollowup(false);
+    }
+  }
+
   useEffect(() => {
     loadWorkspace();
   }, [token]);
 
   useAutoRefresh(loadWorkspace, 30000, Boolean(token));
+
+  useEffect(() => {
+    const onLiveEvent = (event) => {
+      const kind = event?.detail?.event;
+      if (kind === "appointment_updated" || kind === "vitals_anomaly" || kind === "notification_created") {
+        loadWorkspace();
+      }
+    };
+    window.addEventListener("carevoice:live-event", onLiveEvent);
+    return () => window.removeEventListener("carevoice:live-event", onLiveEvent);
+  }, [token]);
 
   // Fetches comprehensive longitudinal record overview, allergies, and assessment reports for a selected patient.
   async function loadPatientDetails(patientId) {
@@ -656,9 +708,12 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-                    {workspace.today_appointments.map((appt) => (
+                    {workspace.today_appointments.map((appt) => {
+                      const apptId = appt.id || appt.appointment_id;
+                      const patientSummary = (workspace.assigned_patients || []).find((p) => p.patient_user_id === appt.patient_user_id);
+                      return (
                       <div
-                        key={appt.appointment_id}
+                        key={apptId}
                         style={{
                           display: "flex",
                           justifyContent: "space-between",
@@ -674,8 +729,8 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                         <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
                           <div style={{ textAlign: "center", minWidth: "70px", padding: "0.4rem 0.6rem", background: "var(--cv-accent-soft)", borderRadius: "6px" }}>
                             <div style={{ fontSize: "1.1rem", fontWeight: "800", color: "var(--cv-accent-strong)" }}>
-                              {appt.appointment_time
-                                ? new Date(appt.appointment_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                              {appt.appointment_time || appt.scheduled_for
+                                ? new Date(appt.appointment_time || appt.scheduled_for).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
                                 : "TODAY"}
                             </div>
                             <small style={{ fontSize: "0.7rem", color: "var(--cv-accent-strong)", fontWeight: "600", textTransform: "uppercase" }}>
@@ -683,7 +738,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                             </small>
                           </div>
                           <div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
                               <h4 style={{ margin: 0, fontSize: "1.05rem" }}>{appt.patient_name}</h4>
                               <span style={{ fontSize: "0.78rem", color: "var(--cv-text-muted, #64748b)" }}>
                                 (Patient #{appt.patient_user_id})
@@ -691,6 +746,12 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                               <span className={`cv-badge ${appt.status === "confirmed" ? "cv-badge-signed-pill" : "cv-badge-routine"}`}>
                                 {appt.status}
                               </span>
+                              {patientSummary?.flagged_vitals_count > 0 && (
+                                <span className="cv-badge cv-badge-danger">
+                                  <CareIcon name="alert" size={12} />{" "}
+                                  {isHindi ? "फ़्लैग्ड वियरेबल वाइटल्स" : "Flagged Wearable Vitals"} ({patientSummary.flagged_vitals_count})
+                                </span>
+                              )}
                             </div>
                             <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted, #64748b)", marginTop: "0.2rem" }}>
                               <b>Chief Complaint:</b> {appt.reason || "General Medical Consultation"}
@@ -708,19 +769,19 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                               setNoteForm((prev) => ({
                                 ...prev,
                                 patient_user_id: appt.patient_user_id,
-                                appointment_id: appt.appointment_id,
+                                appointment_id: apptId,
                                 chief_complaint: appt.reason || prev.chief_complaint,
                               }));
                               setRxForm((prev) => ({
                                 ...prev,
                                 patient_user_id: appt.patient_user_id,
-                                appointment_id: appt.appointment_id,
+                                appointment_id: apptId,
                               }));
                               setActiveTab("scribe");
                             }}
                             title="Start ambient consultation scribe for this patient visit"
                           >
-                            🎙️ Ambient Scribe
+                            <CareIcon name="mic" size={13} /> Ambient Scribe
                           </button>
 
                           <button
@@ -730,14 +791,14 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                               setNoteForm((prev) => ({
                                 ...prev,
                                 patient_user_id: appt.patient_user_id,
-                                appointment_id: appt.appointment_id,
+                                appointment_id: apptId,
                                 chief_complaint: appt.reason || prev.chief_complaint,
                               }));
                               setActiveTab("notes");
                             }}
                             title="Author SOAP consultation note"
                           >
-                            ✍️ SOAP Note
+                            <CareIcon name="pen" size={13} /> SOAP Note
                           </button>
 
                           <button
@@ -747,7 +808,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                               setRxForm((prev) => ({
                                 ...prev,
                                 patient_user_id: appt.patient_user_id,
-                                appointment_id: appt.appointment_id,
+                                appointment_id: apptId,
                               }));
                               setActiveTab("prescribe");
                             }}
@@ -755,6 +816,29 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                           >
                             ℞ Prescribe
                           </button>
+
+                          {["scheduled", "confirmed"].includes(appt.status) && (
+                            <button
+                              type="button"
+                              className="cv-btn cv-btn-xs cv-btn-secondary"
+                              disabled={completingApptId === apptId}
+                              onClick={() => handleCompleteAppointment(apptId)}
+                            >
+                              {completingApptId === apptId ? <InlineSpinner size={12} /> : <CareIcon name="check" size={13} />}
+                              <span>{isHindi ? "पूर्ण चिह्नित करें" : "Mark Completed"}</span>
+                            </button>
+                          )}
+
+                          {appt.status === "completed" && (
+                            <button
+                              type="button"
+                              className="cv-btn cv-btn-xs cv-btn-outline"
+                              onClick={() => setFollowupTarget(appt)}
+                            >
+                              <CareIcon name="bell" size={13} />
+                              <span>{isHindi ? "फ़ॉलो-अप चेक-इन भेजें" : "Send Follow-Up Check-In"}</span>
+                            </button>
+                          )}
 
                           <button
                             className="cv-btn cv-btn-xs cv-btn-ghost"
@@ -764,11 +848,12 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                             }}
                             title="View longitudinal clinical history"
                           >
-                            📋 History
+                            <CareIcon name="clipboard" size={13} /> History
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -846,6 +931,14 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
           {/* TAB 1: ASSIGNED PATIENTS */}
           {activeTab === "patients" && (
             <div>
+              {overdueReminders.overdue_count > 0 && (
+                <div style={{ marginBottom: "0.75rem" }}>
+                  <span className="cv-badge cv-badge-danger">
+                    <CareIcon name="alert" size={12} />{" "}
+                    {isHindi ? `अतिदेय फ़ॉलो-अप: ${overdueReminders.overdue_count}` : `Overdue Follow-Ups: ${overdueReminders.overdue_count}`}
+                  </span>
+                </div>
+              )}
               {workspace?.assigned_patients?.length === 0 ? (
                 <EmptyState
                   icon="👥"
@@ -861,11 +954,19 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                           <h4 style={{ margin: "0 0 0.2rem 0", fontSize: "1.1rem" }}>{p.patient_name}</h4>
                           <span style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)" }}>{p.email}</span>
                         </div>
-                        {p.active_allergies_count > 0 && (
-                          <span className="cv-badge cv-badge-urgent" title="Patient has recorded allergies">
-                            ⚠️ {p.active_allergies_count} Allergies
-                          </span>
-                        )}
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.35rem" }}>
+                          {p.flagged_vitals_count > 0 && (
+                            <span className="cv-badge cv-badge-danger" title="Patient has flagged wearable vitals in the past 30 days">
+                              <CareIcon name="alert" size={12} />{" "}
+                              {isHindi ? "फ़्लैग्ड वियरेबल वाइटल्स" : "Flagged Wearable Vitals"} ({p.flagged_vitals_count})
+                            </span>
+                          )}
+                          {p.active_allergies_count > 0 && (
+                            <span className="cv-badge cv-badge-urgent" title="Patient has recorded allergies">
+                              <CareIcon name="alert" size={12} /> {p.active_allergies_count} {isHindi ? "एलर्जी" : "Allergies"}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div style={{ margin: "0.8rem 0", fontSize: "0.85rem", display: "grid", gap: "0.3rem" }}>
@@ -1903,6 +2004,30 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
             >
               {(savingNote || savingRx) && <InlineSpinner />}
               {isHindi ? "हस्ताक्षर करें और अंतिम रूप दें" : "Confirm & Electronically Sign"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+      <Modal
+        isOpen={Boolean(followupTarget)}
+        onClose={() => { if (!sendingFollowup) setFollowupTarget(null); }}
+        title={isHindi ? "फ़ॉलो-अप चेक-इन भेजें" : "Send Follow-Up Check-In"}
+        size="small"
+        language={language}
+      >
+        <div className="cv-form">
+          <p className="cv-subtle">
+            {isHindi
+              ? `अपॉइंटमेंट #${followupTarget?.id || followupTarget?.appointment_id} के लिए रोगी को सुरक्षित द्विभाषी फ़ॉलो-अप चेक-इन भेजें।`
+              : `Send a safe, non-prescriptive bilingual post-visit check-in for Appointment #${followupTarget?.id || followupTarget?.appointment_id}.`}
+          </p>
+          <div className="cv-card-actions">
+            <button type="button" className="cv-button cv-button-quiet" disabled={sendingFollowup} onClick={() => setFollowupTarget(null)}>
+              {isHindi ? "रद्द करें" : "Cancel"}
+            </button>
+            <button type="button" className="cv-button cv-button-primary" disabled={sendingFollowup} onClick={confirmSendFollowup}>
+              {sendingFollowup && <InlineSpinner size={13} />}
+              <span>{isHindi ? "चेक-इन भेजें" : "Send Check-In"}</span>
             </button>
           </div>
         </div>

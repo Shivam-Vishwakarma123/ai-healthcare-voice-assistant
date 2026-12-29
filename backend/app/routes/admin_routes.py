@@ -20,6 +20,7 @@ from app.models.providers import Appointment, Doctor, Hospital
 from app.models.security import AuditLog, NotificationDelivery
 from app.models.user import User
 from app.services.audit_service import record_audit
+from app.services.faq_ops_service import detect_faq_gap_clusters, generate_bilingual_faq_draft
 from app.services.notification_service import notify_user
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
@@ -596,3 +597,72 @@ def list_admin_notification_deliveries(
         "limit": limit,
         "offset": offset,
     }
+
+
+# ---------------- Unified Escalation QA & Auto-FAQ Gap Detector ----------------
+
+class FAQGapDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic_key: str = Field(min_length=2, max_length=80)
+    category: str | None = Field(default=None, max_length=32)
+    sample_questions: list[str] = Field(default_factory=list, max_length=5)
+    hospital_id: int | None = Field(default=None, gt=0)
+
+
+# Aggregates escalated & unanswered clinic queries (PII-scrubbed) plus authoritative escalation QA metrics.
+@router.get("/analytics/faq-gaps")
+def get_faq_gap_analytics(
+    hospital_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if user.role not in ADMIN_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administration access is required.")
+    if user.role == "hospital_admin":
+        if user.hospital_id is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account is not linked to a hospital.")
+        if hospital_id is not None and hospital_id != user.hospital_id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot access another hospital's FAQ analytics.")
+        scope_hospital_id = user.hospital_id
+    else:
+        scope_hospital_id = hospital_id
+    return detect_faq_gap_clusters(db, scope_hospital_id=scope_hospital_id)
+
+
+# Generates a bilingual EN+HI FAQ draft (status='draft', NEVER auto-published).
+@router.post("/analytics/faq-gaps/draft")
+async def create_faq_gap_draft(
+    payload: FAQGapDraftRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if user.role not in ADMIN_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administration access is required.")
+    if user.role == "hospital_admin":
+        if user.hospital_id is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account is not linked to a hospital.")
+        if payload.hospital_id is not None and payload.hospital_id != user.hospital_id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot draft FAQs for another hospital.")
+        scope_hospital_id = user.hospital_id
+    else:
+        scope_hospital_id = payload.hospital_id
+
+    hospital = db.get(Hospital, scope_hospital_id) if scope_hospital_id is not None else None
+    draft = await generate_bilingual_faq_draft(
+        topic_key=payload.topic_key,
+        category=payload.category,
+        sample_questions=payload.sample_questions,
+        hospital_name=hospital.name if hospital else None,
+    )
+    record_audit(
+        db,
+        request,
+        "admin.faq_gap.draft_generated",
+        actor=user,
+        hospital_id=scope_hospital_id,
+        details={"topic_key": payload.topic_key, "generated_by": draft["generated_by"]},
+    )
+    db.commit()
+    return draft

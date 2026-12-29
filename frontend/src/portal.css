@@ -1044,6 +1044,120 @@
   white-space: nowrap;
 }
 
+/* Locked 1-line dismissible Pre-Chat Appointment Context Chip (<=38px desktop) */
+.cv-prechat-chip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  max-height: 38px;
+  padding: 3px 10px 3px 14px;
+  border-bottom: 1px solid var(--cv-border-soft);
+  background: var(--cv-surface-card);
+  color: var(--cv-text);
+  font-size: 12px;
+  line-height: 1.25;
+  overflow: hidden;
+}
+
+.cv-prechat-chip.active {
+  background: color-mix(in srgb, var(--cv-accent, #0f766e) 8%, var(--cv-surface-card));
+}
+
+.cv-prechat-chip-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--cv-accent-text);
+}
+
+.cv-prechat-chip-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.cv-prechat-chip-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cv-prechat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--cv-border-soft);
+  border-radius: 999px;
+  background: var(--cv-surface-soft);
+  color: var(--cv-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cv-prechat-btn.on,
+.cv-prechat-btn-prep {
+  border-color: var(--cv-accent, #0f766e);
+  background: color-mix(in srgb, var(--cv-accent, #0f766e) 14%, var(--cv-surface-card));
+  color: var(--cv-accent-text);
+}
+
+.cv-prechat-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cv-prechat-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cv-text-muted);
+  cursor: pointer;
+}
+
+.cv-prechat-dismiss:hover {
+  background: var(--cv-surface-soft);
+  color: var(--cv-text);
+}
+
+@media (max-width: 520px) {
+  .cv-prechat-chip {
+    flex-wrap: wrap;
+    max-height: none;
+    padding: 6px 10px;
+    gap: 5px;
+  }
+
+  .cv-prechat-chip-label {
+    flex: 1 1 calc(100% - 24px);
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  .cv-prechat-chip-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 .cv-helpline-inline {
   display: inline-flex;
   align-items: center;

@@ -52,6 +52,8 @@ from app.schemas.providers import (
 from app.services.audit_service import record_audit
 from app.services.appointment_payment_eligibility import appointment_payment_block_reason
 from app.services.notification_service import notify_user
+from app.services.live_events import publish_user_event
+from app.services.reminder_service import create_post_visit_reminder_idempotent
 
 router = APIRouter(prefix="/providers", tags=["Providers"])
 patient_user = require_roles("patient")
@@ -1219,6 +1221,70 @@ def confirm_appointment(
     db.refresh(appointment)
     logger.info("Appointment confirmation completed.")
     _notify_appointment_patient(db, appointment, "appointment.confirmed")
+    return _appointment_read(db, appointment)
+
+
+# Marks an appointment as completed and creates ONE idempotent +24h bilingual post-visit reminder.
+@router.post("/appointments/{appointment_id}/complete", response_model=AppointmentRead)
+def complete_appointment(
+    appointment_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor", "hospital_staff", "hospital_admin", "platform_admin")),
+):
+    appointment = _appointment_access(db, appointment_id, user, lock=True)
+    if appointment.status == "completed":
+        create_post_visit_reminder_idempotent(
+            db,
+            appointment_id=appointment.id,
+            patient_user_id=appointment.patient_user_id,
+            hospital_id=appointment.hospital_id,
+        )
+        db.commit()
+        return _appointment_read(db, appointment)
+    if appointment.status not in {"scheduled", "confirmed"}:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Cannot complete an appointment in the '{appointment.status}' state.")
+    previous_status = appointment.status
+    appointment.status = "completed"
+    db.add(
+        AppointmentEvent(
+            appointment_id=appointment.id,
+            actor_user_id=user.id,
+            event_type="completed",
+            from_status=previous_status,
+            to_status="completed",
+            scheduled_for=_as_utc(appointment.scheduled_for),
+        )
+    )
+    reminder, created = create_post_visit_reminder_idempotent(
+        db,
+        appointment_id=appointment.id,
+        patient_user_id=appointment.patient_user_id,
+        hospital_id=appointment.hospital_id,
+    )
+    record_audit(
+        db,
+        request,
+        "appointment.complete",
+        actor=user,
+        hospital_id=appointment.hospital_id,
+        resource_type="appointment",
+        resource_id=appointment.id,
+        details={"post_visit_reminder_id": reminder.id, "reminder_created": created},
+    )
+    db.commit()
+    db.refresh(appointment)
+    publish_user_event(
+        appointment.patient_user_id,
+        "appointment_updated",
+        {"appointment_id": appointment.id, "status": "completed"},
+    )
+    if created:
+        publish_user_event(
+            appointment.patient_user_id,
+            "reminder_due",
+            {"reminder_id": reminder.id, "appointment_id": appointment.id},
+        )
     return _appointment_read(db, appointment)
 
 

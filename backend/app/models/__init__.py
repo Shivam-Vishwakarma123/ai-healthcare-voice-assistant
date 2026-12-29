@@ -12,10 +12,20 @@ from app.models.providers import (
 from app.models.user import User
 from app.models.billing import Invoice, Payment, PaymentWebhookEvent, Refund
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
-from app.models.security import AdminBootstrapState, AuditLog, AuthSession, NotificationDelivery, PasswordResetToken
+from app.models.security import (
+    AdminBootstrapState,
+    AuditLog,
+    AuthSession,
+    NotificationDelivery,
+    PasswordResetToken,
+    UserPasskey,
+    UserTotpFactor,
+    WebAuthnChallenge,
+)
 from app.models.conversation import AssistantConversation, AssistantMessage
 from app.models.clinic import AISessionEvent, CareEscalation, ClinicPilotConfig, ConsentLedgerEntry, HospitalFAQ
 from app.models.clinical import (
+    CareReminder,
     ClinicalNote,
     MedicalDocument,
     MedicalReport,
@@ -37,6 +47,7 @@ __all__ = [
     "AuditLog",
     "AuthSession",
     "CareEscalation",
+    "CareReminder",
     "ClinicPilotConfig",
     "ClinicalNote",
     "ConsentLedgerEntry",
@@ -61,4 +72,7 @@ __all__ = [
     "PrescriptionItem",
     "Refund",
     "User",
+    "UserPasskey",
+    "UserTotpFactor",
+    "WebAuthnChallenge",
 ]

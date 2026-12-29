@@ -123,6 +123,8 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
   const [notes, setNotes] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [allergies, setAllergies] = useState([]);
+  const [reminders, setReminders] = useState([]);
+  const [ackReminderId, setAckReminderId] = useState(null);
 
   // UI interaction states
   const [loading, setLoading] = useState(true);
@@ -219,6 +221,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
         notesRes,
         docsRes,
         allergiesRes,
+        remindersRes,
       ] = await Promise.allSettled([
         apiRequest("/records/overview", token),
         apiRequest("/records/vitals", token),
@@ -230,6 +233,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
         apiRequest("/records/notes", token),
         apiRequest("/records/documents", token),
         apiRequest("/records/allergies", token),
+        apiRequest("/patient/reminders", token),
       ]);
 
       if (overviewRes.status === "fulfilled") setOverview(overviewRes.value);
@@ -242,6 +246,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
       if (notesRes.status === "fulfilled") setNotes(Array.isArray(notesRes.value) ? notesRes.value : []);
       if (docsRes.status === "fulfilled") setDocuments(Array.isArray(docsRes.value) ? docsRes.value : []);
       if (allergiesRes.status === "fulfilled") setAllergies(Array.isArray(allergiesRes.value) ? allergiesRes.value : []);
+      if (remindersRes.status === "fulfilled") setReminders(Array.isArray(remindersRes.value) ? remindersRes.value : []);
 
       // If overview failed, show error banner + toast
       if (overviewRes.status === "rejected") {
@@ -452,6 +457,21 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
     total_records: timelineEvents.length || 0,
   };
 
+  async function acknowledgeReminder(reminderId) {
+    if (!reminderId || ackReminderId !== null) return;
+    setAckReminderId(reminderId);
+    try {
+      const updated = await apiRequest(`/patient/reminders/${reminderId}/acknowledge`, token, { method: "POST" });
+      setReminders((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      toast(isHindi ? "अनुस्मारक पूर्ण चिह्नित किया गया।" : "Care reminder marked done.", "success", { language });
+    } catch (err) {
+      toast(err?.message || (isHindi ? "अनुस्मारक अपडेट नहीं हो सका।" : "Could not acknowledge reminder."), "error", { language });
+    } finally {
+      setAckReminderId(null);
+    }
+  }
+
+  const activeReminders = reminders.filter((r) => r.status === "pending" || r.status === "sent");
   const patientName = user?.full_name || patient?.full_name || "Aarav Demo";
   const firstName = patientName.split(" ")[0];
 
@@ -462,6 +482,49 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
         <PageLoader label={isHindi ? "स्वास्थ्य डैशबोर्ड लोड हो रहा है…" : "Loading your health dashboard…"} metricCount={8} rowCount={3} />
       ) : (
       <>
+      {/* Follow-Up & Care Reminders Action Strip */}
+      {activeReminders.length > 0 && (
+        <section className="cv-card cv-reminders-strip" aria-label={isHindi ? "फ़ॉलो-अप व देखभाल अनुस्मारक" : "Follow-Up & Care Reminders"}>
+          <div className="cv-reminders-strip-head">
+            <div className="cv-reminders-title-group">
+              <span className="cv-reminders-icon" aria-hidden="true">
+                <CareIcon name="bell" size={16} />
+              </span>
+              <strong>{isHindi ? "फ़ॉलो-अप व देखभाल अनुस्मारक" : "Follow-Up & Care Reminders"}</strong>
+              <span className="cv-badge cv-badge-info">{activeReminders.length}</span>
+            </div>
+            <button type="button" className="cv-button cv-button-quiet" onClick={() => onNavigate?.("Notifications")}>
+              {isHindi ? "सभी देखें →" : "View all →"}
+            </button>
+          </div>
+          <div className="cv-reminders-list">
+            {activeReminders.slice(0, 3).map((rem) => (
+              <article key={rem.id} className={`cv-reminder-row ${rem.is_overdue ? "is-overdue" : rem.is_due ? "is-due" : ""}`}>
+                <div className="cv-reminder-copy">
+                  <div className="cv-reminder-meta-row">
+                    <span className={`cv-badge ${rem.is_overdue ? "cv-badge-danger" : rem.is_due ? "cv-badge-warning" : "cv-badge-neutral"}`}>
+                      {rem.is_overdue ? (isHindi ? "अतिदेय" : "Overdue") : rem.is_due ? (isHindi ? "देय" : "Due now") : (isHindi ? "आगामी" : "Scheduled")}
+                    </span>
+                    <small className="cv-subtle">
+                      {new Date(rem.scheduled_for).toLocaleString(isHindi ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata" })} IST
+                    </small>
+                  </div>
+                  <p>{isHindi ? rem.message_hi : rem.message_en}</p>
+                </div>
+                <button
+                  type="button"
+                  className="cv-button cv-button-primary cv-reminder-ack-btn"
+                  disabled={ackReminderId === rem.id}
+                  onClick={() => acknowledgeReminder(rem.id)}
+                >
+                  {ackReminderId === rem.id ? <InlineSpinner size={13} /> : <CareIcon name="check" size={14} />}
+                  <span>{isHindi ? "पूर्ण चिह्नित करें" : "Mark Done / Acknowledge"}</span>
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       {/* Guided onboarding strip if no patient health profile exists yet */}
       {!patient && (
         <div
@@ -612,12 +675,64 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
           <button
             type="button"
             className="cv-action-pill"
+            onClick={() => onNavigate("Care clock")}
+          >
+            <span className="cv-action-pill-icon" aria-hidden="true"><CareIcon name="clock" size={16} /></span>
+            <span>{isHindi ? "केयर क्लॉक" : "Care Clock"}</span>
+          </button>
+          <button
+            type="button"
+            className="cv-action-pill"
+            onClick={() => onNavigate("Emergency card")}
+          >
+            <span className="cv-action-pill-icon" aria-hidden="true"><CareIcon name="heart-shield" size={16} /></span>
+            <span>{isHindi ? "आपातकालीन कार्ड" : "ICE Card"}</span>
+          </button>
+          <button
+            type="button"
+            className="cv-action-pill"
             onClick={() => onNavigate("Assistant")}
           >
             <span className="cv-action-pill-icon" aria-hidden="true"><CareIcon name="mic" size={16} /></span>
             <span>{isHindi ? "AI वॉइस सहायक" : "Voice Assistant"}</span>
           </button>
         </nav>
+
+        {/* Compact Next Visit Countdown & Due Reminders Strip */}
+        <div className="cv-overview-clock-strip" role="region" aria-label={isHindi ? "अगली विज़िट व अनुस्मारक" : "Next visit countdown and due reminders"}>
+          <div className="cv-overview-clock-info">
+            <CareIcon name="clock" size={16} />
+            {nextAppointment ? (
+              <span>
+                <strong>{isHindi ? "अगली विज़िट:" : "Next visit:"}</strong>{" "}
+                {(() => {
+                  const diffMs = new Date(nextAppointment.scheduled_for).getTime() - Date.now();
+                  if (diffMs <= 0) return isHindi ? "शीघ्र ही" : "Starting soon";
+                  const totalMin = Math.floor(diffMs / 60000);
+                  const days = Math.floor(totalMin / 1440);
+                  const hrs = Math.floor((totalMin % 1440) / 60);
+                  const mins = totalMin % 60;
+                  return days > 0 ? `${days}d ${hrs}h ${mins}m` : `${hrs}h ${mins}m`;
+                })()}{" "}
+                ({nextAppointment.doctor_name || (isHindi ? "चिकित्सक" : "Clinician")})
+              </span>
+            ) : (
+              <span>{isHindi ? "कोई आगामी विज़िट निर्धारित नहीं।" : "No upcoming visit scheduled."}</span>
+            )}
+            <span className={`cv-badge ${reminders.filter((r) => r.status === "sent" || (r.status === "pending" && r.is_due)).length > 0 ? "cv-badge-warning" : "cv-badge-neutral"}`}>
+              {reminders.filter((r) => r.status === "sent" || (r.status === "pending" && r.is_due)).length}{" "}
+              {isHindi ? "देय अनुस्मारक" : "due reminder(s)"}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="cv-button cv-button-secondary"
+            onClick={() => onNavigate("Care clock")}
+          >
+            <CareIcon name="watch" size={14} />
+            <span>{isHindi ? "केयर क्लॉक व वियरेबल →" : "Care Clock & Wearables →"}</span>
+          </button>
+        </div>
       </section>
 
       {/* ----------------------------------------------------------------------

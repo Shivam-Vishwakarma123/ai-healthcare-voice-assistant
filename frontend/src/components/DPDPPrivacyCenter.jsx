@@ -1,10 +1,9 @@
 import { useState, useEffect } from "react";
-import { apiRequest } from "../services/api";
+import { apiRequest, apiDownloadBlob } from "../services/api";
 import { ScreenTitle } from "./PortalScreens";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, TopProgressBar } from "./Loaders";
-
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
+import CareIcon from "./CareIcons";
 
 // Manages DPDP Act 2023 consent directives, 48-hour PIN-protected share links, FHIR exports, and data erasure.
 export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) {
@@ -244,12 +243,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
     setExportingFHIR(true);
     try {
       const patientId = user?.patient_id || user?.id;
-      const resp = await fetch(`${API_BASE}/records/fhir/export`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) throw new Error(`Export failed (${resp.status})`);
-      const bundle = await resp.json();
-      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const { blob } = await apiDownloadBlob("/records/fhir/export", token);
       const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
@@ -672,8 +666,19 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
             onClick={handleExportFHIR}
             disabled={exportingFHIR}
           >
-            {exportingFHIR ? (isHindi ? "निर्यात हो रहा है…" : "Exporting…") : (isHindi ? "📥 HL7 FHIR R4 JSON बंडल निर्यात करें" : "📥 Export HL7 FHIR R4 JSON Bundle")}
+            {exportingFHIR ? <InlineSpinner size={14} /> : <CareIcon name="download" size={14} />}
+            <span>{exportingFHIR ? (isHindi ? "निर्यात हो रहा है…" : "Exporting…") : (isHindi ? "HL7 FHIR R4 JSON बंडल निर्यात करें" : "Export HL7 FHIR R4 JSON Bundle")}</span>
           </button>
+          {onNavigate && (
+            <button
+              type="button"
+              className="cv-btn cv-btn-outline"
+              onClick={() => onNavigate("Security")}
+            >
+              <CareIcon name="key" size={14} />
+              <span>{isHindi ? "सुरक्षा व पासकी खोलें" : "Manage Security & Passkeys"}</span>
+            </button>
+          )}
         </div>
       </div>
 

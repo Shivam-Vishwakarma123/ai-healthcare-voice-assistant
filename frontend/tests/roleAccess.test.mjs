@@ -17,10 +17,13 @@ test("authoritative 5-role workspace map prevents privilege creep", () => {
     "Find care",
     "Appointments",
     "Health records",
+    "Care clock",
+    "Emergency card",
     "Symptom check",
     "Assistant",
     "Profile",
     "Privacy",
+    "Security",
     "Notifications",
     "Billing",
   ]);
@@ -28,6 +31,7 @@ test("authoritative 5-role workspace map prevents privilege creep", () => {
     "Provider dashboard",
     "Doctor workspace",
     "Appointments",
+    "Security",
     "Notifications",
   ]);
   assert.deepEqual(ALLOWED_PAGES_BY_ROLE.hospital_staff, [
@@ -35,6 +39,7 @@ test("authoritative 5-role workspace map prevents privilege creep", () => {
     "Appointments",
     "Billing",
     "Find care",
+    "Security",
     "Notifications",
   ]);
   assert.deepEqual(ALLOWED_PAGES_BY_ROLE.hospital_admin, [
@@ -42,12 +47,14 @@ test("authoritative 5-role workspace map prevents privilege creep", () => {
     "Administration",
     "Appointments",
     "Billing",
+    "Security",
     "Notifications",
   ]);
   assert.deepEqual(ALLOWED_PAGES_BY_ROLE.platform_admin, [
     "Provider dashboard",
     "Administration",
     "Billing",
+    "Security",
     "Notifications",
   ]);
 

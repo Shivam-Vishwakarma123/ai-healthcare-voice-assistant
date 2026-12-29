@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiRequest, formatMoney } from "../services/api";
+import { apiRequest, apiDownloadBlob, formatMoney } from "../services/api";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import Modal from "./Modal";
 import InvoiceReceiptModal from "./InvoiceReceiptModal";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, SkeletonMetricGrid, SkeletonRowList, TopProgressBar } from "./Loaders";
 import { RefreshIcon } from "./NavIcons";
+import CareIcon from "./CareIcons";
 import { useAnimatedNumber } from "../hooks/useAnimatedNumber";
 import { razorpayPaymentDisplayConfig } from "../services/razorpayCheckoutConfig";
 
@@ -282,6 +283,59 @@ export default function Billing({ token, user, language = "en", target, onTarget
     }
   }
 
+  // Downloads dynamic ReportLab PDF Payment & Refund Receipt via authenticated api.js blob request.
+  async function downloadReceiptPdf(invoice) {
+    if (!invoice?.id || busyId !== null) return;
+    setBusyId(`pdf-${invoice.id}`);
+    try {
+      const { blob, filename } = await apiDownloadBlob(`/billing/invoices/${invoice.id}/receipt/pdf`, token);
+      const objUrl = window.URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objUrl;
+      anchor.download = filename || `receipt-${invoice.invoice_number}.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(objUrl);
+      toast(hi ? "PDF रसीद डाउनलोड हो गई।" : "PDF receipt downloaded.", "success", { language });
+    } catch (reason) {
+      toast(
+        reason?.message || (hi ? "PDF रसीद डाउनलोड नहीं हो सकी।" : "Could not download PDF receipt."),
+        "error",
+        { language },
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  // Reconciles refund status against Razorpay / demo ledger idempotently (admin only).
+  async function syncRefundStatus(refund) {
+    if (!refund?.id || busyId !== null) return;
+    setBusyId(`sync-${refund.id}`);
+    try {
+      const updated = await apiRequest(`/billing/refunds/${refund.id}/sync`, token, {
+        method: "POST",
+      });
+      toast(
+        hi
+          ? `रिफंड स्थिति सिंक हुई: ${updated.status}`
+          : `Refund status reconciled: ${updated.status}.`,
+        "success",
+        { language },
+      );
+      await load();
+    } catch (reason) {
+      toast(
+        reason?.message || (hi ? "रिफंड स्थिति सिंक नहीं हो सकी।" : "Could not reconcile refund status."),
+        "error",
+        { language },
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   // Opens accessible refund confirmation modal for approved facility administrators.
   function requestRefund(payment) {
     setRefundTarget(payment);
@@ -324,7 +378,22 @@ export default function Billing({ token, user, language = "en", target, onTarget
   }
 
   const dueMinor = invoices.filter((invoice) => invoice.status === "unpaid").reduce((sum, invoice) => sum + invoice.amount_minor, 0);
-  const paidMinor = invoices.filter((invoice) => invoice.status === "paid").reduce((sum, invoice) => sum + invoice.amount_minor, 0);
+  const paidMinor = invoices
+    .filter((invoice) => ["paid", "partially_refunded", "refunded"].includes(invoice.status))
+    .reduce((sum, invoice) => sum + invoice.amount_minor, 0);
+  const paidCount = invoices.filter((item) => ["paid", "partially_refunded", "refunded"].includes(item.status)).length;
+
+  function invoiceStatusLabel(status, simulatedPayment) {
+    if (status === "refunded") return hi ? "रिफंड पूरा" : "Refunded";
+    if (status === "partially_refunded") return hi ? "आंशिक रिफंड" : "Partially Refunded";
+    if (status === "paid") {
+      return simulatedPayment
+        ? (hi ? "डेमो · वास्तविक भुगतान नहीं" : "DEMO · not a real payment")
+        : (hi ? "भुगतान हुआ" : "Paid");
+    }
+    if (status === "unpaid") return hi ? "बकाया" : "Unpaid";
+    return status;
+  }
 
   return (
     <>
@@ -335,7 +404,7 @@ export default function Billing({ token, user, language = "en", target, onTarget
       ) : loaded && (
         <div className="metrics">
           <AnimatedMoneyMetric label={hi ? "बकाया राशि" : "Outstanding balance"} amountMinor={dueMinor} note={`${invoices.filter((item) => item.status === "unpaid").length} ${hi ? "बकाया इनवॉइस" : "unpaid invoices"}`} />
-          <AnimatedMoneyMetric label={hi ? "भुगतान किए गए इनवॉइस" : "Paid invoices"} amountMinor={paidMinor} note={`${invoices.filter((item) => item.status === "paid").length} ${hi ? "भुगतान दर्ज" : "payments recorded"}`} />
+          <AnimatedMoneyMetric label={hi ? "भुगतान किए गए इनवॉइस" : "Paid invoices"} amountMinor={paidMinor} note={`${paidCount} ${hi ? "भुगतान दर्ज" : "payments recorded"}`} />
         </div>
       )}
       {isStaff && <form className="card form-card invoice-form" onSubmit={createInvoice}>
@@ -378,21 +447,33 @@ export default function Billing({ token, user, language = "en", target, onTarget
           {loaded && paymentMode !== "demo" && !providerCheckoutEnabled && <p className="muted">{hi ? "Razorpay चेकआउट कॉन्फ़िगर नहीं है। सर्वर की .env फ़ाइल में Test Mode की RAZORPAY_KEY_ID और RAZORPAY_KEY_SECRET सेट करें।" : "Razorpay checkout is not configured. Set Test Mode RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in the server .env file."}</p>}
           {loading ? <SkeletonRowList count={3} variant="invoice" /> : !loaded ? null : !invoices.length ? <div className="empty-row"><span className="empty-symbol">₹</span><div><b>{hi ? "अभी कोई इनवॉइस नहीं" : "No invoices yet"}</b><p>{hi ? "क्लिनिक द्वारा जारी इनवॉइस यहाँ दिखेंगे।" : "Invoices issued by your clinic will show here."}</p></div></div> :
           <div className="invoice-list">{invoices.map((invoice, index) => {
-            const payment = payments.find((item) => item.invoice_id === invoice.id && item.status === "paid") || payments.find((item) => item.invoice_id === invoice.id);
+            const payment = payments.find((item) => item.invoice_id === invoice.id && ["paid", "partially_refunded", "refunded"].includes(item.status)) || payments.find((item) => item.invoice_id === invoice.id);
             const simulatedPayment = payment?.is_demo === true;
+            const hasReceipt = ["paid", "partially_refunded", "refunded"].includes(invoice.status);
             return <article className="invoice-row cv-stagger-item" style={{ "--stagger-index": Math.min(index, 6) }} id={`invoice-${invoice.id}`} tabIndex={-1} key={invoice.id}>
               <div><b>{invoice.invoice_number}</b><p>{invoice.description} · {new Date(invoice.created_at).toLocaleDateString(hi ? "hi-IN" : "en-IN")}</p></div>
               <strong>{formatMoney(invoice.amount_minor, invoice.currency)}</strong>
-              <span className={`invoice-status ${invoice.status}`}>{invoice.status === "paid" ? simulatedPayment ? (hi ? "डेमो · वास्तविक भुगतान नहीं" : "DEMO · not a real payment") : (hi ? "भुगतान हुआ" : "Paid") : invoice.status === "unpaid" ? (hi ? "बकाया" : "Unpaid") : invoice.status}</span>
+              <span className={`invoice-status ${invoice.status}`}>{invoiceStatusLabel(invoice.status, simulatedPayment)}</span>
               <div className="cv-card-actions">
-                {invoice.status === "paid" && (
-                  <button
-                    className="cv-button cv-button-quiet"
-                    type="button"
-                    onClick={() => setSelectedReceipt({ invoice, payment })}
-                  >
-                    {hi ? "रसीद देखें" : "View receipt"}
-                  </button>
+                {hasReceipt && (
+                  <>
+                    <button
+                      className="cv-button cv-button-quiet"
+                      type="button"
+                      onClick={() => setSelectedReceipt({ invoice, payment })}
+                    >
+                      {hi ? "रसीद देखें" : "View receipt"}
+                    </button>
+                    <button
+                      className="cv-button cv-button-secondary"
+                      type="button"
+                      disabled={busyId !== null}
+                      onClick={() => downloadReceiptPdf(invoice)}
+                    >
+                      {busyId === `pdf-${invoice.id}` ? <InlineSpinner size={13} /> : <CareIcon name="download" size={14} />}
+                      <span>{hi ? "PDF रसीद डाउनलोड करें" : "Download PDF Receipt"}</span>
+                    </button>
+                  </>
                 )}
                 {canPay && invoice.status === "unpaid" && (
                   <button
@@ -454,13 +535,33 @@ export default function Billing({ token, user, language = "en", target, onTarget
           </div>
         </article>)}</div> : <p className="muted">{loading ? "Loading payment history…" : "No payment attempts recorded yet."}</p>}
         {refunds.length > 0 && (
-          <div style={{ marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--cv-border-soft)" }}>
-            <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.95rem" }}>{hi ? "रिफंड समीक्षा एवं स्थिति" : "Refund Reviews & Status"}</h4>
-            {refunds.map((refund) => (
-              <p className="muted" key={refund.id}>
-                Refund {refund.provider_refund_id || `#${refund.id}`} · {formatMoney(refund.amount_minor, refund.currency)} · Status: <b>{refund.status}</b> {refund.reason ? `(${refund.reason})` : ""}
-              </p>
-            ))}
+          <div className="cv-refund-queue">
+            <h4 className="cv-refund-queue-title">{hi ? "रिफंड समीक्षा एवं स्थिति" : "Refund Reviews & Status"}</h4>
+            <div className="cv-refund-list">
+              {refunds.map((refund) => (
+                <article className="cv-refund-row" key={refund.id}>
+                  <div className="cv-refund-copy">
+                    <strong>{refund.provider_refund_id || `Refund #${refund.id}`}</strong>
+                    <small className="muted">
+                      {formatMoney(refund.amount_minor, refund.currency)}
+                      {refund.reason ? ` · ${refund.reason}` : ""}
+                    </small>
+                  </div>
+                  <span className={`invoice-status ${refund.status}`}>{refund.status}</span>
+                  {canRefund && (
+                    <button
+                      type="button"
+                      className="cv-button cv-button-secondary cv-refund-sync-btn"
+                      disabled={busyId !== null}
+                      onClick={() => syncRefundStatus(refund)}
+                    >
+                      {busyId === `sync-${refund.id}` ? <InlineSpinner size={13} /> : <RefreshIcon spinning={false} size={13} />}
+                      <span>{busyId === `sync-${refund.id}` ? (hi ? "सिंक हो रहा है…" : "Syncing…") : (hi ? "रिफंड स्थिति सिंक करें" : "Sync Refund Status")}</span>
+                    </button>
+                  )}
+                </article>
+              ))}
+            </div>
           </div>
         )}
       </section>

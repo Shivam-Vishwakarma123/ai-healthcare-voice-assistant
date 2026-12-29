@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import re
 import time
 from typing import Any, Literal
@@ -13,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth.rate_limit import enforce_rate_limit
-from app.auth.security import get_current_user
+from app.auth.security import get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.upload_security import is_valid_audio_magic
@@ -93,6 +94,8 @@ class ChatRequest(BaseModel):
     language: Literal["en", "hi"] | None = None
     specialist_id: str | None = Field(default=None, max_length=40)
     allow_offline_fallback: bool = False
+    include_appointment_context: bool = False
+    appointment_context_id: int | None = Field(default=None, gt=0)
 
 
 # Encapsulates clinical knowledge source provenance and license information for patient safety.
@@ -808,6 +811,99 @@ def clear_all_conversations(
     }
 
 
+# Builds a patient-owned, non-PII pre-chat appointment context summary (never exposes drafts/PHI).
+def _build_prechat_context(
+    db: Session,
+    user: User,
+    *,
+    appointment_context_id: int | None = None,
+) -> dict[str, Any]:
+    from app.models.clinical import Prescription
+    from app.models.providers import Appointment, Doctor, Hospital
+
+    now = datetime.now(timezone.utc)
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    window_end = now + timedelta(days=7)
+
+    if appointment_context_id is not None:
+        appt = db.get(Appointment, appointment_context_id)
+        if appt is None or appt.patient_user_id != user.id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Referenced appointment not found.")
+        next_appt = appt
+    else:
+        next_appt = db.scalars(
+            select(Appointment)
+            .where(
+                Appointment.patient_user_id == user.id,
+                Appointment.status.in_(["scheduled", "confirmed"]),
+                Appointment.scheduled_for >= now,
+                Appointment.scheduled_for <= window_end,
+            )
+            .order_by(Appointment.scheduled_for.asc())
+            .limit(1)
+        ).first()
+
+    # STRICT CLINICIAN PRIMACY: count ONLY finalized, non-AI-draft prescriptions. Never include drafts!
+    finalized_rx_count = int(
+        db.scalar(
+            select(func.count(Prescription.id)).where(
+                Prescription.patient_user_id == user.id,
+                Prescription.status == "finalized",
+                Prescription.is_ai_draft.is_(False),
+            )
+        )
+        or 0
+    )
+
+    if next_appt is None:
+        summary = f"Active finalized prescriptions: {finalized_rx_count}."
+        return {
+            "has_upcoming_appointment": False,
+            "appointment": None,
+            "finalized_prescriptions_count": finalized_rx_count,
+            "llm_context_summary": scrub_phi_for_llm(summary),
+        }
+
+    doctor = db.get(Doctor, next_appt.doctor_id) if next_appt.doctor_id else None
+    hospital = db.get(Hospital, next_appt.hospital_id) if next_appt.hospital_id else None
+    sched_utc = next_appt.scheduled_for
+    if sched_utc.tzinfo is None:
+        sched_utc = sched_utc.replace(tzinfo=timezone.utc)
+    sched_ist = sched_utc.astimezone(ist_tz)
+    sched_ist_str = sched_ist.strftime("%d %b %Y, %I:%M %p IST")
+    short_ist_str = sched_ist.strftime("%d %b, %I:%M %p IST")
+    specialty = doctor.specialty if doctor else "General Medicine"
+    consult_mode = next_appt.consultation_type or "in_person"
+
+    # Strictly non-PII LLM summary: specialty, IST date/time window, consultation mode, finalized Rx count only.
+    llm_summary = scrub_phi_for_llm(
+        f"Upcoming appointment: {specialty} consultation on {sched_ist_str} ({consult_mode}). "
+        f"Active finalized prescriptions: {finalized_rx_count}."
+    )
+    return {
+        "has_upcoming_appointment": True,
+        "appointment": {
+            "appointment_id": next_appt.id,
+            "doctor_name": doctor.full_name if doctor else "Clinician",
+            "specialty": specialty,
+            "hospital_name": hospital.name if hospital else None,
+            "scheduled_for_ist": sched_ist_str,
+            "short_ist_date": short_ist_str,
+            "consultation_type": consult_mode,
+        },
+        "finalized_prescriptions_count": finalized_rx_count,
+        "llm_context_summary": llm_summary,
+    }
+
+
+@router.get("/pre-chat-context")
+def get_pre_chat_context(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("patient")),
+):
+    return _build_prechat_context(db, current_user)
+
+
 # Processes multi-turn AI health consultations with emergency triage early-exit, RAG citations, and clinical safety filters.
 @router.post("/chat", response_model=ChatResponse)
 async def chat(
@@ -1018,6 +1114,21 @@ async def chat(
             specialist_helplines=nav_helplines,
             specialist_disclaimer=nav_disclaimer,
         )
+
+    # Validate optional pre-chat appointment context AFTER Stage-0 emergency screening
+    # so foreign IDs deterministically fail closed with 404 even when tools/LLM run offline.
+    prechat_summary_line = ""
+    if payload.appointment_context_id is not None:
+        prechat = _build_prechat_context(
+            db,
+            current_user,
+            appointment_context_id=payload.appointment_context_id,
+        )
+        if payload.include_appointment_context and current_user.role == "patient":
+            prechat_summary_line = prechat["llm_context_summary"]
+    elif payload.include_appointment_context and current_user.role == "patient":
+        prechat = _build_prechat_context(db, current_user)
+        prechat_summary_line = prechat["llm_context_summary"]
 
     # Safe medication refill-request routing (never prescribes or suggests dosages!)
     if intent_result.intent == "medication_refill_request" and not re.search(
@@ -1370,6 +1481,10 @@ async def chat(
     patient_context = PatientContextService.get_patient_context(db, requesting_user=current_user)
     patient_context_str = patient_context.context_text if patient_context else ""
     provenance_list = [p.model_dump() for p in patient_context.provenance] if patient_context else []
+
+    # Optional server-built non-PII pre-chat appointment context (validated after Stage-0 screening above).
+    if prechat_summary_line:
+        patient_context_str = f"{patient_context_str}\n{prechat_summary_line}".strip()
 
     system_instructions = build_navigator_system_prompt(
         active_nav,

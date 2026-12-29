@@ -896,14 +896,24 @@ export default function PatientHealthProfile({
                       : (hi ? "स्वास्थ्य रिकॉर्ड से सिंक्ड" : "Read-only preview from /records/vitals")}
                   </small>
                 </div>
-                <button
-                  type="button"
-                  className="cv-button cv-button-secondary cv-hp-mini-btn"
-                  onClick={() => onNavigate?.("Health records")}
-                >
-                  <CareIcon name="activity" size={13} />
-                  <span>{hi ? "वाइटल्स देखें / दर्ज करें" : "Log Vitals"}</span>
-                </button>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="cv-button cv-button-secondary cv-hp-mini-btn"
+                    onClick={() => onNavigate?.("Health records", { tab: "vitals" })}
+                  >
+                    <CareIcon name="watch" size={13} />
+                    <span>{hi ? "वियरेबल सिंक" : "Sync Wearable"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cv-button cv-button-secondary cv-hp-mini-btn"
+                    onClick={() => onNavigate?.("Health records", { tab: "vitals" })}
+                  >
+                    <CareIcon name="activity" size={13} />
+                    <span>{hi ? "वाइटल्स देखें / दर्ज करें" : "Log Vitals"}</span>
+                  </button>
+                </div>
               </div>
 
               {recordsLoading ? (
@@ -1027,6 +1037,18 @@ export default function PatientHealthProfile({
                   : "Only save information you intend to keep in this portal account. Development environment — do not enter real patient information."}
               </p>
             </div>
+            {onNavigate && (
+              <div className="cv-hp-shortcut-group">
+                <button
+                  type="button"
+                  className="cv-button cv-button-secondary cv-hp-mini-btn"
+                  onClick={() => onNavigate("Security")}
+                >
+                  <CareIcon name="key" size={13} />
+                  <span>{hi ? "सुरक्षा व पासकी" : "Security & Passkeys"}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="cv-hp-save-bar">

@@ -46,6 +46,8 @@ class PaymentService(Protocol):
 
     async def create_refund(self, *, payment_id: str, amount_minor: int, reason: str) -> dict[str, Any]: ...
 
+    async def fetch_refund(self, refund_id: str) -> dict[str, Any]: ...
+
 
 # Payment service implementation integrating with the Razorpay Payment Gateway.
 class RazorpayPaymentService:
@@ -254,3 +256,29 @@ class RazorpayPaymentService:
             raise
         except (httpx.RequestError, ValueError, KeyError, TypeError) as exc:
             raise PaymentProviderError("Could not create a Razorpay refund.") from exc
+
+    # Queries Razorpay for refund reconciliation status with bounded timeout.
+    async def fetch_refund(self, refund_id: str) -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(
+                auth=(self.key_id, self.key_secret),
+                timeout=httpx.Timeout(15.0, connect=5.0),
+            ) as client:
+                response = await client.get(f"{self.api_base_url}/refunds/{refund_id}")
+                response.raise_for_status()
+                refund = response.json()
+            if (
+                not isinstance(refund, dict)
+                or refund.get("id") != refund_id
+                or not isinstance(refund.get("status"), str)
+            ):
+                raise PaymentProviderError("Razorpay returned invalid or mismatched refund status details.")
+            return refund
+        except httpx.HTTPStatusError as exc:
+            logger.warning("Razorpay refund status lookup failed (status=%s).", exc.response.status_code)
+            raise PaymentProviderError("Razorpay could not retrieve refund status.") from exc
+        except PaymentProviderError:
+            raise
+        except (httpx.RequestError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("Razorpay refund status lookup failed (kind=%s).", type(exc).__name__)
+            raise PaymentProviderError("Could not retrieve refund status from Razorpay.") from exc

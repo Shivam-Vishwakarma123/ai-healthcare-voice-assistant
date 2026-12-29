@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { InlineSpinner, PageLoader, TopProgressBar } from "./components/Loaders";
+import { InlineSpinner, PageLoader, SkeletonLoader, TopProgressBar } from "./components/Loaders";
 import { AlertIcon, BellIcon, NavIcon, SignOutIcon } from "./components/NavIcons";
+import CareIcon from "./components/CareIcons";
 import {
   AppointmentsPage,
   CareDirectoryPage,
@@ -14,6 +15,7 @@ import {
 import PublicTriage from "./components/PublicTriage";
 import { useToast } from "./components/ToastProvider";
 import { useAutoRefresh } from "./hooks/useAutoRefresh";
+import { useLiveEvents } from "./hooks/useLiveEvents";
 import { apiRequest, readCachedUser } from "./services/api";
 import {
   clearStaleUrlHash,
@@ -34,6 +36,12 @@ function readAndClearPendingBooking() {
   }
 }
 import { applyTheme, persistThemePreference, readThemePreference } from "./services/theme";
+import {
+  getWebAuthnEnvironmentIssue,
+  isWebAuthnSupported,
+  serializeAuthenticationCredential,
+  toPublicKeyRequestOptions,
+} from "./services/webauthn";
 import "./App.css";
 import "./portal.css";
 import "./healthcare.css";
@@ -41,6 +49,10 @@ import "./healthcare.css";
 const VoiceAssistant = lazy(() => import("./components/VoiceAssistant"));
 const Billing = lazy(() => import("./components/Billing"));
 const AdminManagement = lazy(() => import("./components/AdminManagement"));
+const SecuritySettings = lazy(() => import("./components/SecuritySettings"));
+const CareClockWorkspace = lazy(() => import("./components/CareClockWorkspace"));
+const EmergencyCardWorkspace = lazy(() => import("./components/EmergencyCardWorkspace"));
+const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const DoctorWorkspace = lazy(() =>
   import("./components/DoctorWorkspace").then((mod) => ({ default: mod.DoctorWorkspace })),
 );
@@ -123,8 +135,12 @@ export default function App() {
   const [bookingDoctorPrefill, setBookingDoctorPrefill] = useState(null);
   const [specialtyPrefill, setSpecialtyPrefill] = useState("");
   const [assistantPromptPrefill, setAssistantPromptPrefill] = useState("");
+  const [healthRecordsTabPrefill, setHealthRecordsTabPrefill] = useState("");
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine === false : false));
+  const [offlineCardOpen, setOfflineCardOpen] = useState(false);
   const [profile, setProfile] = useState(emptyProfile);
   const [accountLoading, setAccountLoading] = useState(Boolean(!isPasswordResetPath && storageGet("ahva_token")));
   const [busy, setBusy] = useState(false);
@@ -145,6 +161,7 @@ export default function App() {
     bootstrap_token: "",
     reset_token: new URLSearchParams(window.location.search).get("token") || "",
     consent_notice: false,
+    totp_code: "",
   });
 
   useEffect(() => {
@@ -192,6 +209,38 @@ export default function App() {
   }, [token, user, refreshNavBadges]);
 
   useAutoRefresh(refreshNavBadges, 30000, Boolean(token && user));
+
+  // Real-time FastAPI SSE signal subscription (zero Redis/Celery overhead).
+  useLiveEvents(token, user, useCallback((evt) => {
+    if (evt?.event === "notification_created" || evt?.event === "reminder_due" || evt?.event === "vitals_anomaly") {
+      refreshNavBadges();
+    }
+  }, [refreshNavBadges]));
+
+  // Global Ctrl+K / Cmd+K Command Palette shortcut (all 5 authenticated roles).
+  useEffect(() => {
+    if (!token || !user) return undefined;
+    const onKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [token, user]);
+
+  // Network offline / online readiness banner listener.
+  useEffect(() => {
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => setIsOffline(false);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -369,7 +418,10 @@ export default function App() {
   }
 
   // Handles navigation item clicks, enforcing role guards, clearing stale hashes, and dismissing mobile drawers.
-  const handleNavClick = useCallback((pageId) => {
+  const handleNavClick = useCallback((pageId, options) => {
+    if (pageId === "Health records" && options?.tab) {
+      setHealthRecordsTabPrefill(String(options.tab));
+    }
     const safeTarget = user?.role ? getSafePageForRole(user.role, pageId) : pageId;
     setPage(safeTarget);
     clearStaleUrlHash();
@@ -487,9 +539,12 @@ export default function App() {
               bootstrap_token: auth.bootstrap_token,
             }
           : authMode === "login"
-            ? (auth.email.includes("@")
-              ? { email: auth.email, password: auth.password }
-              : { username: auth.email, password: auth.password })
+            ? {
+                ...(auth.email.includes("@")
+                  ? { email: auth.email, password: auth.password }
+                  : { username: auth.email, password: auth.password }),
+                ...(auth.totp_code?.trim() ? { totp_code: auth.totp_code.trim() } : {}),
+              }
             : { email: auth.email, password: auth.password };
       const result = await apiRequest(path, "", {
         method: "POST",
@@ -527,11 +582,15 @@ export default function App() {
         }
       }
       setNotice(authMode === "register" ? "Your account was created." : "You’re signed in.");
+      setAuth((prev) => ({ ...prev, totp_code: "" }));
       setBootstrapStatus({ setup_available: false, reason: "complete" });
       if (authMode === "bootstrap" || window.location.hash) {
         window.history.replaceState({}, "", "/");
       }
     } catch (reason) {
+      if (reason?.twoFactorRequired) {
+        setAuth((prev) => ({ ...prev, _needsTotp: true }));
+      }
       setError(reason.message || "We couldn’t complete sign-in. Please try again.");
     } finally {
       setBusy(false);
@@ -674,6 +733,20 @@ export default function App() {
         bootstrapStatus={bootstrapStatus}
         setMode={changeAuthMode}
         onSubmit={submitAuth}
+        onPasskeyLogin={(result) => {
+          try {
+            window.localStorage.setItem("ahva_token", result.access_token);
+            window.localStorage.setItem("ahva_user", JSON.stringify(result.user));
+          } catch {
+            setError("Your browser could not save the sign-in session. Check browser storage settings and try again.");
+            return;
+          }
+          setUser(result.user);
+          setPage(getDefaultPageForRole(result.user.role));
+          setToken(result.access_token);
+          setNotice(language === "hi" ? "पासकी से साइन इन सफल हुआ।" : "You’re signed in with your passkey.");
+          clearStaleUrlHash();
+        }}
         onResetRequest={submitPasswordResetRequest}
         onResetConfirm={submitPasswordReset}
         resetToken={auth.reset_token}
@@ -783,6 +856,17 @@ export default function App() {
           <div className="cv-topbar-actions">
             <button
               type="button"
+              className="cv-button cv-button-quiet cv-cmdk-trigger"
+              onClick={() => setCommandPaletteOpen(true)}
+              aria-label={isHindi ? "त्वरित खोज खोलें (Ctrl+K)" : "Open quick command palette (Ctrl+K)"}
+              title={isHindi ? "त्वरित खोज (Ctrl+K)" : "Quick jump (Ctrl+K)"}
+            >
+              <CareIcon name="search" size={15} />
+              <span className="cv-cmdk-trigger-label">{isHindi ? "खोजें" : "Jump"}</span>
+              <kbd className="cv-cmdk-kbd">Ctrl K</kbd>
+            </button>
+            <button
+              type="button"
               className={`cv-button cv-button-quiet cv-bell-btn ${safePage === "Notifications" ? "active" : ""}`}
               onClick={() => handleNavClick("Notifications")}
               aria-label={
@@ -801,6 +885,13 @@ export default function App() {
             <button className="cv-mobile-signout" onClick={signOut}>{isHindi ? "बाहर जाएँ" : "Sign out"}</button>
           </div>
         </header>
+        {isOffline && (
+          <OfflineEmergencyBanner
+            language={language}
+            expanded={offlineCardOpen}
+            onToggle={() => setOfflineCardOpen((prev) => !prev)}
+          />
+        )}
         <div className={`cv-content ${safePage === "Assistant" ? "cv-content-assistant" : ""}`}>
           {accountLoading ? <PageLoader label={isHindi ? "आपका खाता लोड हो रहा है…" : "Loading your account…"} metricCount={4} rowCount={3} /> : (
             <Suspense fallback={<PageLoader label={isHindi ? "मॉड्यूल लोड हो रहा है…" : "Loading workspace module…"} metricCount={3} rowCount={3} />}>
@@ -811,11 +902,34 @@ export default function App() {
                 {safePage === "Administration" && isAdmin && <AdminManagement token={token} user={user} onUserUpdated={updateCurrentUser} onSessionInvalidated={signOut} language={language} />}
                 {safePage === "Find care" && isPageAllowedForRole(user?.role, "Find care") && <CareDirectoryPage token={token} onNavigate={handleNavClick} onAppointmentBooked={(appointment) => { setRecentAppointment(appointment); handleNavClick("Appointments"); refreshNavBadges(); }} language={language} canBook={isPatient} patient={patients[0]} preselectedDoctor={bookingDoctorPrefill} onPreselectedHandled={() => setBookingDoctorPrefill(null)} specialtyPrefill={specialtyPrefill} onSpecialtyPrefillHandled={() => setSpecialtyPrefill("")} />}
                 {safePage === "Appointments" && isPageAllowedForRole(user?.role, "Appointments") && <AppointmentsPage token={token} language={language} user={user} patient={patients[0]} recentAppointment={recentAppointment} onNavigate={(nextPage, request) => { if (nextPage === "Billing") setBillingRequest(request || null); handleNavClick(nextPage); }} />}
-                {safePage === "Health records" && isPatient && <PatientHealthRecords token={token} user={user} language={language} onNavigate={handleNavClick} />}
+                {safePage === "Health records" && isPatient && <PatientHealthRecords token={token} user={user} language={language} onNavigate={handleNavClick} initialTab={healthRecordsTabPrefill || "timeline"} onInitialTabConsumed={() => setHealthRecordsTabPrefill("")} />}
+                {safePage === "Care clock" && isPatient && (
+                  <CareClockWorkspace
+                    token={token}
+                    language={language}
+                    onNavigate={handleNavClick}
+                    onPrepAssistant={(promptText) => {
+                      setAssistantPromptPrefill(promptText);
+                      handleNavClick("Assistant");
+                    }}
+                  />
+                )}
+                {safePage === "Emergency card" && isPatient && (
+                  <EmergencyCardWorkspace
+                    token={token}
+                    language={language}
+                    onNavigate={handleNavClick}
+                  />
+                )}
                 {safePage === "Symptom check" && isPatient && <TriagePage language={language} onNavigate={handleNavClick} onAskAssistant={handleTriageAskAssistant} onExploreSpecialty={handleTriageExploreSpecialty} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} />}
                 {safePage === "Assistant" && isPatient && <><ScreenTitle title={isHindi ? "CareVoice सहायक" : "CareVoice assistant"} description={isHindi ? "सामान्य स्वास्थ्य जानकारी, लाइव डॉक्टर स्लॉट, क्लिनिक FAQ व स्टाफ हैंडऑफ़ के लिए लिखें या बोलें।" : "Type or speak for multi-turn intake, live IST slots, clinic FAQs, refill-request routing, or warm staff handoff."} /><VoiceAssistant token={token} user={user} language={language} onNavigate={handleNavClick} initialPrompt={assistantPromptPrefill} onInitialPromptConsumed={() => setAssistantPromptPrefill("")} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} /></>}
                 {safePage === "Profile" && isPatient && <ProfilePage profile={profile} setProfile={setProfile} patient={patients[0]} busy={busy} onSave={saveProfile} onDelete={deleteProfile} token={token} user={user} onUserUpdated={updateCurrentUser} language={language} onNavigate={handleNavClick} />}
                 {safePage === "Privacy" && isPatient && <DPDPPrivacyCenter token={token} user={user} language={language} onNavigate={handleNavClick} />}
+                {safePage === "Security" && isPageAllowedForRole(user?.role, "Security") && (
+                  <Suspense fallback={<SkeletonLoader lines={4} label={isHindi ? "सुरक्षा कार्यक्षेत्र लोड हो रहा है…" : "Loading security settings…"} />}>
+                    <SecuritySettings token={token} user={user} language={language} />
+                  </Suspense>
+                )}
                 {safePage === "Notifications" && isPageAllowedForRole(user?.role, "Notifications") && <NotificationsPage token={token} user={user} onUserUpdated={updateCurrentUser} language={language} onUnreadChange={setUnreadNotifications} />}
                 {safePage === "Billing" && canAccessBilling && <Billing token={token} user={user} language={language} target={billingRequest} onTargetHandled={() => setBillingRequest(null)} />}
               </div>
@@ -823,12 +937,26 @@ export default function App() {
           )}
         </div>
       </main>
+      <Suspense fallback={null}>
+        {commandPaletteOpen && (
+          <CommandPalette
+            isOpen={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            user={user}
+            language={language}
+            theme={theme}
+            onNavigate={handleNavClick}
+            onChangeTheme={changeTheme}
+            onChangeLanguage={changeLanguage}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
 
 // Renders public landing and authentication screens (login, signup, recovery, bootstrap).
-function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, error, notice, language, setLanguage, theme, setTheme, bootstrapStatus, onSubmit, onResetRequest, onResetConfirm, resetToken }) {
+function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, error, notice, language, setLanguage, theme, setTheme, bootstrapStatus, onSubmit, onPasskeyLogin, onResetRequest, onResetConfirm, resetToken }) {
   const hi = language === "hi";
   const isLogin = mode === "login";
   const isRegister = mode === "register";
@@ -836,6 +964,53 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
   const isResetConfirm = mode === "reset-password";
   const isBootstrap = mode === "bootstrap";
   const formSubmit = isResetRequest ? onResetRequest : isResetConfirm ? onResetConfirm : onSubmit;
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const canShowPasskeyLogin = isLogin && isWebAuthnSupported();
+
+  async function handlePasskeySignIn() {
+    setError("");
+    setNotice("");
+    const envStatus = getWebAuthnEnvironmentIssue("localhost");
+    if (!envStatus.supported) {
+      setError(
+        envStatus.reason === "raw_ip"
+          ? (hi
+              ? "ब्राउज़र सुरक्षा के कारण पासकी 127.0.0.1 पर काम नहीं करती। कृपया http://localhost:3000 या HTTPS पर खोलें।"
+              : "Browsers block WebAuthn passkeys on raw IP addresses (127.0.0.1). Open http://localhost:3000 or HTTPS to sign in with a passkey.")
+          : (hi
+              ? "इस ब्राउज़र या संदर्भ में पासकी उपलब्ध नहीं है।"
+              : "Passkeys are unavailable in this browser or context."),
+      );
+      return;
+    }
+    setPasskeyBusy(true);
+    try {
+      const identifier = auth.email.trim() || undefined;
+      const challengePayload = await apiRequest("/auth/passkeys/login/options", "", {
+        method: "POST",
+        body: JSON.stringify(identifier ? { identifier } : {}),
+      });
+      const credential = await navigator.credentials.get({
+        publicKey: toPublicKeyRequestOptions(challengePayload.options),
+      });
+      if (!credential) {
+        throw new Error(hi ? "पासकी साइन-इन रद्द किया गया।" : "Passkey sign-in was cancelled.");
+      }
+      const result = await apiRequest("/auth/passkeys/login/verify", "", {
+        method: "POST",
+        body: JSON.stringify({ credential: serializeAuthenticationCredential(credential) }),
+      });
+      onPasskeyLogin?.(result);
+    } catch (reason) {
+      if (reason?.name === "NotAllowedError") {
+        setError(hi ? "पासकी अनुरोध रद्द कर दिया गया या समय समाप्त हो गया।" : "Passkey prompt was cancelled or timed out.");
+      } else {
+        setError(reason?.message || (hi ? "पासकी से साइन इन नहीं हो सका।" : "Could not sign in with passkey."));
+      }
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
   const [activeLandingModal, setActiveLandingModal] = useState(null); // "care-path" | "directory" | "triage" | null
   const [directorySpecialty, setDirectorySpecialty] = useState("");
   const [trustPopover, setTrustPopover] = useState(null); // "profile" | "safety" | "lang" | null
@@ -1092,6 +1267,22 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
             {isResetConfirm && !resetToken && <p className="cv-error" role="alert">{hi ? "रीसेट लिंक में टोकन नहीं है। कृपया नया लिंक माँगें।" : "The reset link has no token. Please request a new link."}</p>}
             {(isLogin || isRegister || isResetConfirm || isBootstrap) && <label>{isResetConfirm ? (hi ? "नया पासवर्ड" : "New password") : (hi ? "पासवर्ड" : "Password")}<input type="password" autoComplete={isLogin ? "current-password" : "new-password"} required minLength={isBootstrap ? 12 : isRegister || isResetConfirm ? 10 : 1} maxLength={128} value={auth.password} onChange={(event) => setAuth({ ...auth, password: event.target.value })} placeholder={isLogin ? "Enter your password" : isBootstrap ? "12+ characters with upper/lowercase, number, and symbol" : (hi ? "कम से कम 10 अक्षर" : "At least 10 characters")} /></label>}
             {isBootstrap && <label>{hi ? "पासवर्ड की पुष्टि करें" : "Confirm password"}<input type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={auth.password_confirmation} onChange={(event) => setAuth({ ...auth, password_confirmation: event.target.value })} /></label>}
+            {isLogin && auth._needsTotp && (
+              <label>
+                {hi ? "ऑथेंटिकेटर 6-अंकों का कोड या रिकवरी कोड" : "Authenticator 6-digit or recovery code"}
+                <input
+                  type="text"
+                  name="totp_code"
+                  autoComplete="one-time-code"
+                  maxLength={16}
+                  required
+                  autoFocus
+                  value={auth.totp_code || ""}
+                  onChange={(event) => setAuth({ ...auth, totp_code: event.target.value })}
+                  placeholder="123456 or ABCD-EFGH"
+                />
+              </label>
+            )}
             {isRegister && (
               <label className="cv-checkbox-row" style={{ fontSize: "0.86rem", gap: "8px", alignItems: "flex-start" }}>
                 <input
@@ -1106,7 +1297,18 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
                 </span>
               </label>
             )}
-            <button className="cv-button cv-button-primary cv-full" disabled={busy || (isBootstrap && !bootstrapStatus.setup_available) || (isResetConfirm && !resetToken)}>{busy && <InlineSpinner />}{busy ? (hi ? "कृपया प्रतीक्षा करें…" : "Please wait…") : isRegister ? (hi ? "खाता बनाएँ" : "Create account") : isBootstrap ? (hi ? "व्यवस्थापक सेटअप करें" : "Set up administrator") : isResetRequest ? (hi ? "रीसेट निर्देश भेजें" : "Send reset instructions") : isResetConfirm ? (hi ? "पासवर्ड बदलें" : "Change password") : (hi ? "साइन इन करें" : "Sign in")} {!busy && <span aria-hidden="true">→</span>}</button>
+            <button className="cv-button cv-button-primary cv-full" disabled={busy || passkeyBusy || (isBootstrap && !bootstrapStatus.setup_available) || (isResetConfirm && !resetToken)}>{busy && <InlineSpinner />}{busy ? (hi ? "कृपया प्रतीक्षा करें…" : "Please wait…") : isRegister ? (hi ? "खाता बनाएँ" : "Create account") : isBootstrap ? (hi ? "व्यवस्थापक सेटअप करें" : "Set up administrator") : isResetRequest ? (hi ? "रीसेट निर्देश भेजें" : "Send reset instructions") : isResetConfirm ? (hi ? "पासवर्ड बदलें" : "Change password") : (hi ? "साइन इन करें" : "Sign in")} {!busy && <span aria-hidden="true">→</span>}</button>
+            {canShowPasskeyLogin && (
+              <button
+                type="button"
+                className="cv-button cv-button-secondary cv-full cv-passkey-login-btn"
+                disabled={busy || passkeyBusy}
+                onClick={handlePasskeySignIn}
+              >
+                {passkeyBusy ? <InlineSpinner /> : <CareIcon name="key" size={16} />}
+                <span>{passkeyBusy ? (hi ? "पासकी सत्यापित हो रही है…" : "Verifying passkey…") : (hi ? "पासकी से साइन इन करें" : "Sign in with Passkey")}</span>
+              </button>
+            )}
             {isLogin && <p className="cv-auth-switch"><button type="button" onClick={() => { setError(""); setNotice(""); setMode("forgot-password"); }}>{hi ? "पासवर्ड भूल गए?" : "Forgot password?"}</button></p>}
             {(isLogin || isRegister) ? <p className="cv-auth-switch">{isRegister ? (hi ? "पहले से खाता है?" : "Already have an account?") : (hi ? "CareVoice में नए हैं?" : "New to CareVoice?")} <button type="button" onClick={() => { setError(""); setMode(isRegister ? "login" : "register"); }}>{isRegister ? (hi ? "साइन इन" : "Sign in") : (hi ? "खाता बनाएँ" : "Create account")}</button></p> : <p className="cv-auth-switch"><button type="button" onClick={() => { setError(""); setNotice(""); setMode("login"); }}>{hi ? "साइन इन पर वापस जाएँ" : "Back to sign in"}</button></p>}
             <div className="cv-auth-emergency"><strong>{hi ? "आपातकाल?" : "Is this an emergency?"}</strong><span>{hi ? "112 या 108 पर कॉल करें।" : "Call 112 or 108 now."}</span></div>
@@ -1143,6 +1345,51 @@ function ThemeSelector({ theme, setTheme, language }) {
         <option value="dark">{hi ? "🌙 डार्क" : "🌙 Dark"}</option>
       </select>
     </label>
+  );
+}
+
+// Renders subtle offline emergency readiness banner with 112/108/14416 and optional cached ICE summary.
+function OfflineEmergencyBanner({ language, expanded, onToggle }) {
+  const hi = language === "hi";
+  let cached = null;
+  try {
+    const raw = window.localStorage.getItem("carevoice_offline_emergency_card");
+    cached = raw ? JSON.parse(raw) : null;
+  } catch {
+    cached = null;
+  }
+  return (
+    <div className="cv-offline-banner" role="alert">
+      <div className="cv-offline-banner-row">
+        <div className="cv-offline-banner-copy">
+          <CareIcon name="wifi-off" size={16} />
+          <span>
+            {hi
+              ? "आप ऑफ़लाइन हैं। आपातकाल में तुरंत कॉल करें:"
+              : "You are offline. For emergencies call immediately:"}
+            {" "}
+            <a href="tel:112">112</a> · <a href="tel:108">108</a> · <a href="tel:14416">14416</a>
+          </span>
+        </div>
+        {cached && (
+          <button type="button" className="cv-button cv-button-secondary cv-offline-card-btn" onClick={onToggle}>
+            <CareIcon name="heart-shield" size={14} />
+            <span>{expanded ? (hi ? "छुपाएँ" : "Hide ICE Card") : (hi ? "सहेजा ICE कार्ड देखें" : "View Cached ICE Card")}</span>
+          </button>
+        )}
+      </div>
+      {expanded && cached && (
+        <div className="cv-offline-card-summary">
+          <strong>{cached.full_name}</strong> · {hi ? "रक्त समूह:" : "Blood:"} <b>{cached.blood_group || "N/A"}</b>
+          {cached.emergency_contact_phone && (
+            <> · ICE: <a href={`tel:${cached.emergency_contact_phone}`}>{cached.emergency_contact_name || "Contact"} ({cached.emergency_contact_phone})</a></>
+          )}
+          {Array.isArray(cached.allergies) && cached.allergies.length > 0 && (
+            <div><small>{hi ? "एलर्जी:" : "Allergies:"} {cached.allergies.join(", ")}</small></div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

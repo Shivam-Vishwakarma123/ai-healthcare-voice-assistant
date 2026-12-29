@@ -18,9 +18,11 @@ from app.routes.auth_routes import router as auth_router
 from app.routes.billing_routes import router as billing_router
 from app.routes.clinic_routes import admin_clinic_router, escalation_router, privacy_router
 from app.routes.clinical_routes import router as clinical_router
+from app.routes.events_routes import router as events_router
 from app.routes.notification_routes import router as notification_router
 from app.routes.patient_routes import router as patient_router
 from app.routes.provider_routes import router as provider_router
+from app.routes.reminder_routes import patient_reminder_router, provider_reminder_router
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,7 @@ _SENSITIVE_PATH_PREFIXES = (
     f"{settings.api_v1_prefix}/assistant",
     f"{settings.api_v1_prefix}/escalations",
     f"{settings.api_v1_prefix}/notifications",
+    f"{settings.api_v1_prefix}/events",
 )
 
 
@@ -74,7 +77,11 @@ def _apply_security_headers(headers, request: Request, request_id: str) -> None:
     if _IS_PRODUCTION or request.url.scheme == "https" or forwarded_proto == "https":
         headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if any(path.startswith(prefix) for prefix in _SENSITIVE_PATH_PREFIXES):
-        headers["Cache-Control"] = "no-store"
+        if path.startswith(f"{settings.api_v1_prefix}/events"):
+            headers["Cache-Control"] = "no-cache, no-transform"
+            headers["X-Accel-Buffering"] = "no"
+        else:
+            headers["Cache-Control"] = "no-store"
         headers["Pragma"] = "no-cache"
 
 
@@ -143,6 +150,9 @@ app.include_router(admin_clinic_router, prefix=settings.api_v1_prefix)
 app.include_router(escalation_router, prefix=settings.api_v1_prefix)
 app.include_router(privacy_router, prefix=settings.api_v1_prefix)
 app.include_router(notification_router, prefix=settings.api_v1_prefix)
+app.include_router(events_router, prefix=settings.api_v1_prefix)
+app.include_router(patient_reminder_router, prefix=settings.api_v1_prefix)
+app.include_router(provider_reminder_router, prefix=settings.api_v1_prefix)
 
 
 @app.get("/", tags=["System"])

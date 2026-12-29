@@ -71,6 +71,55 @@ def _drop_session_fingerprint(session_id: str) -> None:
         _session_fingerprints.pop(session_id, None)
 
 
+# Derives a concise, non-identifying browser/OS label from the User-Agent header.
+def summarize_user_agent(user_agent: str | None) -> str | None:
+    raw = (user_agent or "").strip()
+    if not raw:
+        return None
+    lower = raw.lower()
+    if "edg/" in lower or "edge/" in lower:
+        browser = "Edge"
+    elif "opr/" in lower or "opera" in lower:
+        browser = "Opera"
+    elif "firefox/" in lower:
+        browser = "Firefox"
+    elif "chrome/" in lower and "chromium" not in lower:
+        browser = "Chrome"
+    elif "chromium" in lower:
+        browser = "Chromium"
+    elif "safari/" in lower:
+        browser = "Safari"
+    elif "playwright" in lower:
+        browser = "Playwright Browser"
+    elif "httpx" in lower or "python-requests" in lower or "curl" in lower or "testclient" in lower:
+        browser = "API Client"
+    else:
+        browser = "Web Browser"
+
+    if "iphone" in lower or "ipad" in lower or "ios" in lower:
+        os_name = "iOS"
+    elif "android" in lower:
+        os_name = "Android"
+    elif "windows" in lower:
+        os_name = "Windows"
+    elif "mac os x" in lower or "macintosh" in lower:
+        os_name = "macOS"
+    elif "cros" in lower:
+        os_name = "ChromeOS"
+    elif "linux" in lower:
+        os_name = "Linux"
+    else:
+        os_name = None
+    return (f"{browser} on {os_name}" if os_name else browser)[:160]
+
+
+# Returns a SHA-256 hex digest of the client IP address so raw IPs are never stored on passkeys.
+def hash_client_ip(request: Request | None) -> str | None:
+    if request is None or not request.client or not request.client.host:
+        return None
+    return hashlib.sha256(request.client.host.encode("utf-8")).hexdigest()
+
+
 # Hashes a plaintext password securely using the recommended Argon2 algorithm.
 def hash_password(password: str) -> str:
     return password_hash.hash(password)
@@ -101,10 +150,12 @@ def create_access_token(user_id: int, role: str, session_id: str) -> str:
 # Creates a persistent database authentication session and returns its signed JWT.
 def issue_access_token(db: Session, user: User, request: Request | None = None) -> str:
     now = datetime.now(timezone.utc)
+    ua_summary = summarize_user_agent(request.headers.get("user-agent")) if request is not None else None
     session = AuthSession(
         id=str(uuid4()),
         user_id=user.id,
         expires_at=now + timedelta(minutes=settings.access_token_minutes),
+        user_agent_summary=ua_summary,
     )
     db.add(session)
     db.flush()

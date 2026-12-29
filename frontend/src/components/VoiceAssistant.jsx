@@ -159,6 +159,11 @@ export default function VoiceAssistant({
   const [selectedHospitalId, setSelectedHospitalId] = useState("");
   const [clinicAgentConfig, setClinicAgentConfig] = useState(null);
 
+  // Patient pre-chat appointment context (strictly non-PII, finalized Rx only)
+  const [preChatContext, setPreChatContext] = useState(null);
+  const [usePreChatContext, setUsePreChatContext] = useState(true);
+  const [preChatDismissed, setPreChatDismissed] = useState(false);
+
   // Specialty Care Navigators (single local model, safe non-diagnostic guides)
   const [specialists, setSpecialists] = useState([]);
   const [selectedSpecialistId, setSelectedSpecialistId] = useState("general_health");
@@ -376,6 +381,30 @@ export default function VoiceAssistant({
       active = false;
     };
   }, [selectedHospitalId]);
+
+  useEffect(() => {
+    if (!token || user?.role !== "patient") {
+      setPreChatContext(null);
+      return;
+    }
+    let active = true;
+    apiRequest("/assistant/pre-chat-context", token)
+      .then((ctx) => {
+        if (active && ctx) {
+          setPreChatContext(ctx);
+          if (ctx.has_upcoming_appointment) {
+            setPreChatDismissed(false);
+            setUsePreChatContext(true);
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setPreChatContext(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, user?.role]);
 
   useEffect(() => {
     if (!token || !consentToStore) {
@@ -599,11 +628,17 @@ export default function VoiceAssistant({
     setNavMenuOpen(false);
   }
 
-  async function dispatchPrompt(rawContent, intentHintOverride = null) {
+  async function dispatchPrompt(rawContent, intentHintOverride = null, forceAppointmentContext = null) {
     const content = (rawContent || "").trim();
     if (!content || busy || transcriptionBusy) return;
     stopSpeaking(); // Auto barge-in: stop TTS immediately when user sends a turn
     setNavMenuOpen(false);
+
+    const isPatient = user?.role === "patient";
+    const hasApptCtx = Boolean(isPatient && preChatContext?.has_upcoming_appointment && preChatContext?.appointment?.appointment_id);
+    const shouldIncludeApptCtx = forceAppointmentContext !== null
+      ? Boolean(forceAppointmentContext && hasApptCtx)
+      : Boolean(usePreChatContext && !preChatDismissed && hasApptCtx);
 
     const nextMessages = [...messages, { role: "user", content }];
     setMessages(nextMessages);
@@ -629,6 +664,10 @@ export default function VoiceAssistant({
           language: voiceLang,
           specialist_id: selectedSpecialistId || null,
           allow_offline_fallback: true,
+          include_appointment_context: shouldIncludeApptCtx,
+          ...(shouldIncludeApptCtx
+            ? { appointment_context_id: Number(preChatContext.appointment.appointment_id) }
+            : {}),
         }),
       });
       setSelectedIntentHint(null);
@@ -1080,6 +1119,60 @@ export default function VoiceAssistant({
                   : (hi ? activeSpecialist.red_flags_hi : activeSpecialist.red_flags_en)}
               </span>
             </span>
+          </div>
+        )}
+
+        {/* Locked 1-line dismissible Pre-Chat Appointment Context Chip (patients only, <=38px desktop) */}
+        {user?.role === "patient" && preChatContext?.has_upcoming_appointment && preChatContext?.appointment && !preChatDismissed && (
+          <div className={`cv-prechat-chip ${usePreChatContext ? "active" : ""}`} role="region" aria-label={hi ? "आगामी अपॉइंटमेंट संदर्भ" : "Upcoming appointment context"}>
+            <span className="cv-prechat-chip-icon" aria-hidden="true">
+              <CareIcon name="calendar" size={13} />
+            </span>
+            <span
+              className="cv-prechat-chip-label"
+              title={hi
+                ? `आगामी: डॉ. ${preChatContext.appointment.doctor_name} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} अंतिम Rx`
+                : `Upcoming: Dr. ${preChatContext.appointment.doctor_name} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} finalized Rx`}
+            >
+              {hi
+                ? `आगामी: डॉ. ${preChatContext.appointment.doctor_name} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} अंतिम Rx`
+                : `Upcoming: Dr. ${preChatContext.appointment.doctor_name} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} finalized Rx`}
+            </span>
+            <div className="cv-prechat-chip-actions">
+              <button
+                type="button"
+                className={`cv-prechat-btn ${usePreChatContext ? "on" : ""}`}
+                aria-pressed={usePreChatContext}
+                onClick={() => setUsePreChatContext((prev) => !prev)}
+              >
+                {usePreChatContext ? (hi ? "उपयोग में" : "Using") : (hi ? "उपयोग" : "Use")}
+              </button>
+              <button
+                type="button"
+                className="cv-prechat-btn cv-prechat-btn-prep"
+                disabled={busy || transcriptionBusy}
+                onClick={() => {
+                  setUsePreChatContext(true);
+                  dispatchPrompt(
+                    hi
+                      ? "मेरी आगामी डॉक्टर विज़िट के लिए गैर-निदानात्मक तैयारी प्रश्न सुझाएँ।"
+                      : "Help me prepare non-diagnostic questions for my upcoming doctor visit.",
+                    null,
+                    true,
+                  );
+                }}
+              >
+                {hi ? "तैयारी" : "Prep"}
+              </button>
+              <button
+                type="button"
+                className="cv-prechat-dismiss"
+                aria-label={hi ? "संदर्भ चिप हटाएँ" : "Dismiss appointment context chip"}
+                onClick={() => setPreChatDismissed(true)}
+              >
+                <CareIcon name="x" size={12} />
+              </button>
+            </div>
           </div>
         )}
 

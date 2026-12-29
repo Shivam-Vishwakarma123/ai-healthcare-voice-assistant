@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     sms_api_url: str = ""
     sms_api_token: str = ""
     app_public_url: str = "http://localhost:3000"
+    webauthn_rp_id: str = "localhost"
+    webauthn_rp_name: str = "CareVoice Health"
+    # Comma-separated allowed WebAuthn origins. Browsers block WebAuthn on raw IP 127.0.0.1;
+    # always test passkeys on http://localhost:3000 (or HTTPS in production).
+    webauthn_origin: str = "http://localhost:3000,http://localhost:5173"
     admin_bootstrap_token: str = ""
     backend_cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173"
 
@@ -241,6 +246,18 @@ class Settings(BaseSettings):
             parsed = urlsplit(origin)
             if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
                 raise ValueError(f"Invalid CORS origin: {origin}")
+        return origins
+
+    # Parses and validates allowed WebAuthn origins (comma-separated, no wildcards/paths).
+    @property
+    def webauthn_origins(self) -> list[str]:
+        origins = [origin.strip().rstrip("/") for origin in self.webauthn_origin.split(",") if origin.strip()]
+        if not origins:
+            origins = ["http://localhost:3000"]
+        for origin in origins:
+            parsed = urlsplit(origin)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
+                raise ValueError(f"Invalid WEBAUTHN_ORIGIN value: {origin}")
         return origins
 
 # Returns cached application settings instance.

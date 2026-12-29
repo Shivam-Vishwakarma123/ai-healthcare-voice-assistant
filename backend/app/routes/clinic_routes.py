@@ -29,6 +29,7 @@ from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.providers import Appointment, Doctor, Hospital
 from app.models.user import User
 from app.services.audit_service import record_audit
+from app.services.faq_ops_service import compute_escalation_qa_metrics
 from app.services.notification_service import notify_user
 from app.services.speech_to_text import configured_speech_provider
 from app.services.voice_agent_orchestrator import VALID_INTENTS, run_voice_agent_simulation
@@ -209,7 +210,7 @@ class EscalationCreate(BaseModel):
 
     hospital_id: int | None = Field(default=None, gt=0)
     appointment_id: int | None = Field(default=None, gt=0)
-    source: Literal["voice_assistant", "triage", "booking", "billing", "shadow_review"] = "voice_assistant"
+    source: Literal["voice_assistant", "triage", "booking", "billing", "shadow_review", "wearable_vitals"] = "voice_assistant"
     reason: Literal[
         "low_confidence",
         "human_requested",
@@ -218,6 +219,7 @@ class EscalationCreate(BaseModel):
         "payment_help",
         "refill_request",
         "post_visit_followup",
+        "vitals_anomaly",
     ] = "human_requested"
     urgency: Literal["routine", "urgent", "emergency_redirected"] = "routine"
     summary: str = Field(min_length=5, max_length=1000)
@@ -559,7 +561,6 @@ def get_pilot_metrics(
         scope_hospital_id = hospital_id
 
     appt_query = select(Appointment.status, func.count()).group_by(Appointment.status)
-    esc_query = select(CareEscalation.status, func.count()).group_by(CareEscalation.status)
     inv_query = select(Invoice.status, func.count()).group_by(Invoice.status)
     ref_query = (
         select(Refund.status, func.count())
@@ -567,42 +568,26 @@ def get_pilot_metrics(
         .join(Invoice, Invoice.id == Payment.invoice_id)
         .group_by(Refund.status)
     )
-    resolved_esc_rows_q = select(CareEscalation.created_at, CareEscalation.resolved_at).where(
-        CareEscalation.status == "resolved", CareEscalation.resolved_at.is_not(None)
-    )
 
     if scope_hospital_id is not None:
         appt_query = appt_query.where(Appointment.hospital_id == scope_hospital_id)
-        esc_query = esc_query.where(CareEscalation.hospital_id == scope_hospital_id)
         inv_query = inv_query.where(Invoice.hospital_id == scope_hospital_id)
         ref_query = ref_query.where(Invoice.hospital_id == scope_hospital_id)
-        resolved_esc_rows_q = resolved_esc_rows_q.where(CareEscalation.hospital_id == scope_hospital_id)
 
     appt_counts = {str(k or "unknown"): int(v) for k, v in db.execute(appt_query).all()}
-    esc_counts = {str(k or "unknown"): int(v) for k, v in db.execute(esc_query).all()}
     inv_counts = {str(k or "unknown"): int(v) for k, v in db.execute(inv_query).all()}
     ref_counts = {str(k or "unknown"): int(v) for k, v in db.execute(ref_query).all()}
 
-    resolved_count = esc_counts.get("resolved", 0)
-    abandoned_count = esc_counts.get("abandoned", 0)
-    dismissed_count = esc_counts.get("dismissed", 0)
-    open_count = esc_counts.get("open", 0)
-    in_review_count = esc_counts.get("in_review", 0)
-    total_escalations = sum(esc_counts.values())
-
-    # CRITICAL HONESTY INVARIANT: Abandoned drop-offs are NEVER counted as resolved.
-    # Resolution rate denominator = total escalations (including open, in_review, abandoned, dismissed).
-    resolution_rate_pct = (
-        round((resolved_count / total_escalations) * 100, 1) if total_escalations > 0 else None
-    )
-
-    durations_min: list[float] = []
-    for created_at, resolved_at in db.execute(resolved_esc_rows_q).all():
-        if created_at and resolved_at:
-            delta = (_as_utc(resolved_at) - _as_utc(created_at)).total_seconds() / 60.0
-            if delta >= 0:
-                durations_min.append(delta)
-    avg_resolution_minutes = round(sum(durations_min) / len(durations_min), 1) if durations_min else None
+    # Authoritative shared escalation QA formula (zero conflicting numbers across endpoints).
+    esc_metrics = compute_escalation_qa_metrics(db, scope_hospital_id=scope_hospital_id)
+    resolved_count = esc_metrics["resolved"]
+    abandoned_count = esc_metrics["abandoned"]
+    dismissed_count = esc_metrics["dismissed"]
+    open_count = esc_metrics["open"]
+    in_review_count = esc_metrics["in_review"]
+    total_escalations = esc_metrics["total"]
+    resolution_rate_pct = esc_metrics["resolution_rate_percent"]
+    avg_resolution_minutes = esc_metrics["avg_resolution_minutes"]
 
     config = (
         db.scalar(select(ClinicPilotConfig).where(ClinicPilotConfig.hospital_id == scope_hospital_id))

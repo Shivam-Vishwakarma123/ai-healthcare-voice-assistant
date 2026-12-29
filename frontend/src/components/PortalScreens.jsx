@@ -14,8 +14,6 @@ import { safeHttpUrl } from "../services/roleAccess";
 import { createIdempotencyKey, formatAppointmentDatePart, formatAppointmentDateTime, getISTDate } from "../services/appointments";
 import { getAppointmentPaymentAction, getAppointmentPaymentState } from "../services/appointmentPayments";
 import NotificationContactForm from "./NotificationContactForm";
-import { PatientDashboard } from "./PatientDashboard";
-import PatientHealthProfile from "./PatientHealthProfile";
 import { useToast } from "./ToastProvider";
 import {
   InlineSpinner,
@@ -33,6 +31,10 @@ const EscalationQueuePanel = lazy(() =>
   import("./ClinicPilotHub").then((mod) => ({ default: mod.EscalationQueuePanel })),
 );
 const ClinicPilotHub = lazy(() => import("./ClinicPilotHub"));
+const PatientDashboard = lazy(() =>
+  import("./PatientDashboard").then((mod) => ({ default: mod.PatientDashboard })),
+);
+const PatientHealthProfile = lazy(() => import("./PatientHealthProfile"));
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
@@ -302,12 +304,15 @@ export function TriagePage({ language = "en", onNavigate, onAskAssistant, onExpl
 export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, language = "en" }) {
   const toast = useToast();
   const [notifications, setNotifications] = useState([]);
+  const [reminders, setReminders] = useState([]);
+  const [ackReminderId, setAckReminderId] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [filter, setFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState("");
   const hi = language === "hi";
+  const isPatient = user?.role === "patient";
 
   const loadNotifications = useCallback(async () => {
     if (!token) {
@@ -317,6 +322,11 @@ export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, 
     setLoading(true);
     setError("");
     try {
+      if (filter === "reminders" && isPatient) {
+        const remRows = await apiRequest("/patient/reminders", token);
+        setReminders(Array.isArray(remRows) ? remRows : []);
+        return;
+      }
       const params = new URLSearchParams({ limit: "50", offset: "0" });
       if (filter === "unread") {
         params.set("unread_only", "true");
@@ -331,6 +341,11 @@ export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, 
       setNotifications(items);
       setUnreadCount(nextUnread);
       onUnreadChange?.(nextUnread);
+      if (isPatient) {
+        apiRequest("/patient/reminders", token)
+          .then((rows) => setReminders(Array.isArray(rows) ? rows : []))
+          .catch(() => {});
+      }
     } catch (err) {
       const msg = err?.message || (hi ? "सूचनाएँ लोड नहीं हो सकीं।" : "Could not load notifications.");
       setError(msg);
@@ -345,6 +360,17 @@ export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, 
   }, [loadNotifications]);
 
   const { lastUpdated, refreshing, triggerRefresh } = useAutoRefresh(loadNotifications, 30000, Boolean(token));
+
+  useEffect(() => {
+    const onLiveEvent = (event) => {
+      const kind = event?.detail?.event;
+      if (kind === "notification_created" || kind === "reminder_due" || kind === "vitals_anomaly") {
+        loadNotifications();
+      }
+    };
+    window.addEventListener("carevoice:live-event", onLiveEvent);
+    return () => window.removeEventListener("carevoice:live-event", onLiveEvent);
+  }, [loadNotifications]);
 
   async function markAsRead(notificationId) {
     setBusyId(`read-${notificationId}`);
@@ -386,9 +412,24 @@ export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, 
     }
   }
 
+  async function acknowledgeReminder(reminderId) {
+    if (!reminderId || ackReminderId !== null) return;
+    setAckReminderId(reminderId);
+    try {
+      const updated = await apiRequest(`/patient/reminders/${reminderId}/acknowledge`, token, { method: "POST" });
+      setReminders((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      toast(hi ? "अनुस्मारक पूर्ण चिह्नित किया गया।" : "Care reminder acknowledged.", "success", { language });
+    } catch (err) {
+      toast(err?.message || (hi ? "अनुस्मारक अपडेट नहीं हो सका।" : "Could not acknowledge reminder."), "error", { language });
+    } finally {
+      setAckReminderId(null);
+    }
+  }
+
   const filterChips = [
     { id: "all", label: hi ? "सभी" : "All" },
     { id: "unread", label: hi ? `अपाठित (${unreadCount})` : `Unread (${unreadCount})` },
+    ...(isPatient ? [{ id: "reminders", label: hi ? `अनुस्मारक (${reminders.filter((r) => r.status === "sent" || r.status === "pending").length})` : `Reminders (${reminders.filter((r) => r.status === "sent" || r.status === "pending").length})` }] : []),
     { id: "appointments", label: hi ? "अपॉइंटमेंट" : "Appointments" },
     { id: "billing", label: hi ? "बिलिंग" : "Billing" },
     { id: "clinical", label: hi ? "क्लिनिकल" : "Clinical" },
@@ -451,7 +492,52 @@ export function NotificationsPage({ token, user, onUserUpdated, onUnreadChange, 
           ))}
         </div>
 
-        {loading ? (
+        {filter === "reminders" && isPatient ? (
+          loading ? (
+            <SkeletonRowList count={3} />
+          ) : reminders.length === 0 ? (
+            <EmptyState
+              icon="✓"
+              title={hi ? "कोई देखभाल अनुस्मारक नहीं" : "No care reminders yet"}
+              description={hi ? "विज़िट पूर्ण होने या डॉक्टर के हस्ताक्षर के बाद +24 घंटे के फ़ॉलो-अप अनुस्मारक यहाँ दिखाई देंगे।" : "Automated +24h post-visit follow-up reminders appear here after completed visits or finalized clinician notes."}
+            />
+          ) : (
+            <div className="cv-reminders-list">
+              {reminders.map((rem) => (
+                <article key={rem.id} className={`cv-reminder-row ${rem.is_overdue ? "is-overdue" : rem.is_due ? "is-due" : ""}`}>
+                  <div className="cv-reminder-copy">
+                    <div className="cv-reminder-meta-row">
+                      <span className={`cv-badge ${rem.status === "acknowledged" ? "cv-badge-success" : rem.is_overdue ? "cv-badge-danger" : rem.is_due ? "cv-badge-warning" : "cv-badge-info"}`}>
+                        {rem.status === "acknowledged"
+                          ? (hi ? "पूर्ण" : "Acknowledged")
+                          : rem.is_overdue
+                            ? (hi ? "अतिदेय" : "Overdue")
+                            : rem.is_due
+                              ? (hi ? "देय" : "Due")
+                              : rem.status}
+                      </span>
+                      <small className="cv-sync-meta">
+                        {new Date(rem.scheduled_for).toLocaleString(hi ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata" })} IST
+                      </small>
+                    </div>
+                    <p>{hi ? rem.message_hi : rem.message_en}</p>
+                  </div>
+                  {rem.status !== "acknowledged" && (
+                    <button
+                      type="button"
+                      className="cv-button cv-button-primary cv-reminder-ack-btn"
+                      disabled={ackReminderId === rem.id}
+                      onClick={() => acknowledgeReminder(rem.id)}
+                    >
+                      {ackReminderId === rem.id && <InlineSpinner size={13} />}
+                      <span>{hi ? "पूर्ण चिह्नित करें" : "Acknowledge"}</span>
+                    </button>
+                  )}
+                </article>
+              ))}
+            </div>
+          )
+        ) : loading ? (
           <SkeletonRowList count={3} />
         ) : error ? (
           <div className="cv-provider-inline-error" role="alert">
@@ -520,13 +606,15 @@ export function DashboardPage({ user, patient, token, onNavigate, language = "en
   const staffView = ["staff", "admin"].includes(user?.role);
   if (!staffView) {
     return (
-      <PatientDashboard
-        user={user}
-        patient={patient}
-        token={token}
-        onNavigate={onNavigate}
-        language={language}
-      />
+      <Suspense fallback={<PageLoader label={language === "hi" ? "डैशबोर्ड लोड हो रहा है…" : "Loading dashboard…"} metricCount={4} rowCount={3} />}>
+        <PatientDashboard
+          user={user}
+          patient={patient}
+          token={token}
+          onNavigate={onNavigate}
+          language={language}
+        />
+      </Suspense>
     );
   }
 
@@ -560,6 +648,17 @@ export function DashboardPage({ user, patient, token, onNavigate, language = "en
 
   useEffect(() => { loadDashboard(); }, [loadDashboard]);
   const { lastUpdated, refreshing, triggerRefresh } = useAutoRefresh(loadDashboard, 30000, Boolean(token));
+
+  useEffect(() => {
+    const onLiveEvent = (event) => {
+      const kind = event?.detail?.event;
+      if (kind === "appointment_updated" || kind === "notification_created" || kind === "reminder_due") {
+        loadDashboard();
+      }
+    };
+    window.addEventListener("carevoice:live-event", onLiveEvent);
+    return () => window.removeEventListener("carevoice:live-event", onLiveEvent);
+  }, [loadDashboard]);
 
   const upcoming = useMemo(
     () => data.appointments.filter((appointment) => appointment.status === "scheduled" && new Date(appointment.scheduled_for) >= new Date())
@@ -668,6 +767,10 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelReason, setCancelReason] = useState("");
   const [invoiceTarget, setInvoiceTarget] = useState(null);
+  const [overdueReminders, setOverdueReminders] = useState({ overdue_count: 0, items: [] });
+  const [faqOpsSummary, setFaqOpsSummary] = useState(null);
+  const [followupTarget, setFollowupTarget] = useState(null);
+  const [followupSending, setFollowupSending] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -694,12 +797,19 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
         });
       }
       if (user?.role === "hospital_staff" || user?.role === "hospital_admin") {
-        const [apptsRes, invsRes] = await Promise.allSettled([
+        const calls = [
           apiRequest("/providers/appointments", token),
           apiRequest("/billing/invoices", token),
-        ]);
+          apiRequest("/providers/reminders/overdue", token),
+        ];
+        if (user?.role === "hospital_admin") {
+          calls.push(apiRequest("/admin/analytics/faq-gaps", token));
+        }
+        const [apptsRes, invsRes, overdueRes, faqOpsRes] = await Promise.allSettled(calls);
         if (apptsRes.status === "fulfilled") setAppointments(Array.isArray(apptsRes.value) ? apptsRes.value : []);
         if (invsRes.status === "fulfilled") setInvoices(Array.isArray(invsRes.value) ? invsRes.value : []);
+        if (overdueRes.status === "fulfilled") setOverdueReminders(overdueRes.value || { overdue_count: 0, items: [] });
+        if (faqOpsRes?.status === "fulfilled") setFaqOpsSummary(faqOpsRes.value || null);
       }
       if (user?.role === "platform_admin") {
         const queue = await apiRequest("/providers/review-queue", token);
@@ -715,6 +825,17 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
 
   useEffect(() => { loadDashboard(); }, [loadDashboard]);
   const { lastUpdated, refreshing, triggerRefresh } = useAutoRefresh(loadDashboard, 30000, Boolean(token));
+
+  useEffect(() => {
+    const onLiveEvent = (event) => {
+      const kind = event?.detail?.event;
+      if (kind === "appointment_updated" || kind === "notification_created" || kind === "reminder_due") {
+        loadDashboard();
+      }
+    };
+    window.addEventListener("carevoice:live-event", onLiveEvent);
+    return () => window.removeEventListener("carevoice:live-event", onLiveEvent);
+  }, [loadDashboard]);
 
   async function confirmAppointment(appointmentId) {
     await perform(
@@ -1154,6 +1275,12 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                       value={invoices.length}
                       note={hi ? "बिलिंग डेस्क रिकॉर्ड" : "Desk billing records"}
                     />
+                    <MetricCard
+                      icon="!"
+                      label={hi ? "अतिदेय चेक-इन" : "Overdue Follow-Ups"}
+                      value={overdueReminders.overdue_count || 0}
+                      note={hi ? ">48 घंटे से अपुष्ट" : ">48h unacknowledged"}
+                    />
                   </div>
 
                   {/* Front-Desk Patient Reception & Check-In Queue */}
@@ -1348,6 +1475,36 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                                     </button>
                                   )}
 
+                                  {!isCancelled && appt.status !== "completed" && (
+                                    <button
+                                      type="button"
+                                      className="cv-button cv-button-secondary"
+                                      onClick={async () => {
+                                        try {
+                                          await apiRequest(`/providers/appointments/${appt.id}/complete`, token, { method: "POST" });
+                                          toast(hi ? "विज़िट पूर्ण हुई; +24h अनुस्मारक निर्धारित।" : "Visit completed; +24h reminder scheduled.", "success", { language });
+                                          await loadDashboard();
+                                        } catch (err) {
+                                          toast(err?.message || (hi ? "विज़िट पूर्ण नहीं हो सकी।" : "Could not complete visit."), "error", { language });
+                                        }
+                                      }}
+                                      disabled={saving}
+                                    >
+                                      {hi ? "पूर्ण करें" : "Complete"}
+                                    </button>
+                                  )}
+
+                                  {appt.status === "completed" && (
+                                    <button
+                                      type="button"
+                                      className="cv-button cv-button-secondary"
+                                      onClick={() => setFollowupTarget(appt)}
+                                      disabled={saving}
+                                    >
+                                      {hi ? "फ़ॉलो-अप चेक-इन भेजें" : "Send Follow-Up Check-In"}
+                                    </button>
+                                  )}
+
                                   {!isCancelled && (
                                     <button
                                       type="button"
@@ -1443,6 +1600,26 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                   </div>
                   {user?.role === "hospital_admin" && (
                     <>
+                      {faqOpsSummary && (
+                        <section className="cv-card cv-admin-jump-card" aria-label={hi ? "क्लिनिक इंटेलिजेंस व FAQ संचालन सारांश" : "Clinic Intelligence and FAQ Ops summary"}>
+                          <div className="cv-admin-jump-copy">
+                            <span className="eyebrow">{hi ? "एस्केलेशन QA व FAQ संचालन" : "ESCALATION QA & FAQ OPS"}</span>
+                            <h2>{hi ? "क्लिनिक इंटेलिजेंस व FAQ संचालन" : "Clinic Intelligence & FAQ Ops"}</h2>
+                            <p className="cv-subtle" style={{ margin: "4px 0 0" }}>
+                              {hi
+                                ? `${faqOpsSummary.open_gaps_count ?? 0} खुले FAQ अंतराल · समाधान दर ${faqOpsSummary.resolution_rate_percent != null ? `${faqOpsSummary.resolution_rate_percent}%` : "—"} (अधूरे/abandoned बाहर: ${faqOpsSummary.abandoned_count ?? 0}) · औसत प्रतीक्षा ${faqOpsSummary.average_handoff_wait_minutes != null ? `${faqOpsSummary.average_handoff_wait_minutes}m` : "—"}`
+                                : `${faqOpsSummary.open_gaps_count ?? 0} open FAQ gaps · Resolution rate ${faqOpsSummary.resolution_rate_percent != null ? `${faqOpsSummary.resolution_rate_percent}%` : "—"} (excludes ${faqOpsSummary.abandoned_count ?? 0} abandoned) · Avg wait ${faqOpsSummary.average_handoff_wait_minutes != null ? `${faqOpsSummary.average_handoff_wait_minutes}m` : "—"}`}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            className="cv-button cv-button-secondary"
+                            onClick={() => onNavigate?.("Administration")}
+                          >
+                            {hi ? "प्रशासन में खोलें" : "Open in Administration"}
+                          </button>
+                        </section>
+                      )}
                       <form className="cv-card cv-form" onSubmit={saveHospital}>
                         <h2>{hi ? "अस्पताल प्रोफ़ाइल" : "Hospital profile"}</h2>
                         {Object.entries(hospitalForm).map(([field, value]) => (
@@ -1691,6 +1868,50 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
         language={language}
       />
 
+      <Modal
+        isOpen={Boolean(followupTarget)}
+        onClose={() => { if (!followupSending) setFollowupTarget(null); }}
+        title={hi ? "फ़ॉलो-अप चेक-इन भेजें" : "Send Follow-Up Check-In"}
+        size="small"
+        language={language}
+      >
+        <div className="cv-form">
+          <p className="cv-subtle">
+            {hi
+              ? `अपॉइंटमेंट #${followupTarget?.id} के लिए सुरक्षित द्विभाषी फ़ॉलो-अप अनुस्मारक भेजें।`
+              : `Send a safe, non-prescriptive bilingual follow-up check-in for Appointment #${followupTarget?.id}.`}
+          </p>
+          <div className="cv-card-actions">
+            <button type="button" className="cv-button cv-button-quiet" disabled={followupSending} onClick={() => setFollowupTarget(null)}>
+              {hi ? "रद्द करें" : "Cancel"}
+            </button>
+            <button
+              type="button"
+              className="cv-button cv-button-primary"
+              disabled={followupSending}
+              onClick={async () => {
+                setFollowupSending(true);
+                try {
+                  await apiRequest(`/providers/appointments/${followupTarget.id}/reminders`, token, {
+                    method: "POST",
+                    body: JSON.stringify({ reminder_type: "post_visit_checkin", channel: "in_app" }),
+                  });
+                  toast(hi ? "फ़ॉलो-अप चेक-इन भेजा गया।" : "Follow-up check-in sent.", "success", { language });
+                  setFollowupTarget(null);
+                  await loadDashboard();
+                } catch (err) {
+                  toast(err?.message || (hi ? "चेक-इन नहीं भेजा जा सका।" : "Could not send check-in."), "error", { language });
+                } finally {
+                  setFollowupSending(false);
+                }
+              }}
+            >
+              {followupSending && <InlineSpinner size={13} />}
+              <span>{hi ? "भेजें" : "Send Check-In"}</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
       <Modal
         isOpen={Boolean(cancelTarget)}
         onClose={() => { if (!saving) { setCancelTarget(null); setCancelReason(""); } }}
@@ -2183,6 +2404,9 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
   const [error, setError] = useState("");
   const [cancellingId, setCancellingId] = useState(null);
   const [confirmingId, setConfirmingId] = useState(null);
+  const [completingId, setCompletingId] = useState(null);
+  const [followupTarget, setFollowupTarget] = useState(null);
+  const [followupSending, setFollowupSending] = useState(false);
   const [selectedRescheduleAppointment, setSelectedRescheduleAppointment] = useState(null);
   const [rescheduleTime, setRescheduleTime] = useState("");
   const [rescheduleType, setRescheduleType] = useState("in_person");
@@ -2267,6 +2491,22 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
       toast(msg, "error", { language });
     } finally {
       setConfirmingId(null);
+    }
+  }
+
+  async function completeAppointment(appointment) {
+    setCompletingId(appointment.id);
+    setError("");
+    try {
+      const updated = await apiRequest(`/providers/appointments/${appointment.id}/complete`, token, { method: "POST" });
+      setAppointments((current) => current.map((item) => item.id === updated.id ? updated : item));
+      toast(hi ? "विज़िट पूर्ण हुई और +24h अनुस्मारक निर्धारित।" : "Visit marked completed; +24h follow-up reminder scheduled.", "success", { language });
+    } catch (reason) {
+      const msg = reason?.message || (hi ? "अपॉइंटमेंट पूर्ण नहीं हो सका।" : "Could not complete appointment.");
+      setError(msg);
+      toast(msg, "error", { language });
+    } finally {
+      setCompletingId(null);
     }
   }
 
@@ -2407,6 +2647,8 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
           </button>
           {user?.role === "patient" && ["paid", "refunded", "partially_refunded"].includes(paymentState) && <button className="cv-button cv-button-quiet" type="button" onClick={() => setSelectedReceiptAppointment(appointment)}>{paymentState === "paid" ? (hi ? "रसीद देखें" : "View receipt") : (hi ? "विवरण देखें" : "View details")}</button>}
           {appointment.status === "scheduled" && canConfirm && <button className="cv-button cv-button-quiet" disabled={confirmingId === appointment.id} onClick={() => confirmAppointment(appointment)}>{confirmingId === appointment.id && <InlineSpinner />}{confirmingId === appointment.id ? (hi ? "पुष्टि हो रही है…" : "Confirming…") : (hi ? "पुष्टि करें" : "Confirm")}</button>}
+          {["scheduled", "confirmed"].includes(appointment.status) && canConfirm && <button className="cv-button cv-button-secondary" disabled={completingId === appointment.id} onClick={() => completeAppointment(appointment)}>{completingId === appointment.id && <InlineSpinner />}{hi ? "पूर्ण करें" : "Complete"}</button>}
+          {appointment.status === "completed" && canConfirm && <button className="cv-button cv-button-secondary" type="button" onClick={() => setFollowupTarget(appointment)}>{hi ? "फ़ॉलो-अप चेक-इन भेजें" : "Send Follow-Up Check-In"}</button>}
           {["scheduled", "confirmed"].includes(appointment.status) && new Date(appointment.scheduled_for) >= new Date() && <button className="cv-button cv-button-quiet" disabled={rescheduleBusy} onClick={() => { setSelectedRescheduleAppointment(appointment); setRescheduleTime(""); setRescheduleType(appointment.consultation_type); setError(""); }}>{hi ? "समय बदलें" : "Reschedule"}</button>}
           {["scheduled", "confirmed"].includes(appointment.status) && new Date(appointment.scheduled_for) >= new Date() && <button className="cv-button cv-button-quiet" disabled={cancellingId === appointment.id} onClick={() => cancelAppointment(appointment)}>{cancellingId === appointment.id && <InlineSpinner />}{cancellingId === appointment.id ? (hi ? "रद्द हो रहा है…" : "Cancelling…") : (hi ? "रद्द करें" : "Cancel")}</button>}
           <button className="cv-button cv-button-quiet" disabled={historyLoadingId === appointment.id} onClick={() => loadAppointmentHistory(appointment)}>{historyLoadingId === appointment.id && <InlineSpinner />}{historyLoadingId === appointment.id ? (hi ? "इतिहास…" : "Loading history…") : (hi ? "इतिहास" : "History")}</button>
@@ -2476,6 +2718,49 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
         user={user}
         patient={patient}
       />
+      <Modal
+        isOpen={Boolean(followupTarget)}
+        onClose={() => { if (!followupSending) setFollowupTarget(null); }}
+        title={hi ? "फ़ॉलो-अप चेक-इन भेजें" : "Send Follow-Up Check-In"}
+        size="small"
+        language={language}
+      >
+        <div className="cv-form">
+          <p className="cv-subtle">
+            {hi
+              ? `अपॉइंटमेंट #${followupTarget?.id} के लिए रोगी को सुरक्षित द्विभाषी फ़ॉलो-अप चेक-इन भेजें।`
+              : `Send a safe, non-prescriptive bilingual post-visit check-in for Appointment #${followupTarget?.id}.`}
+          </p>
+          <div className="cv-card-actions">
+            <button type="button" className="cv-button cv-button-quiet" disabled={followupSending} onClick={() => setFollowupTarget(null)}>
+              {hi ? "रद्द करें" : "Cancel"}
+            </button>
+            <button
+              type="button"
+              className="cv-button cv-button-primary"
+              disabled={followupSending}
+              onClick={async () => {
+                setFollowupSending(true);
+                try {
+                  await apiRequest(`/providers/appointments/${followupTarget.id}/reminders`, token, {
+                    method: "POST",
+                    body: JSON.stringify({ reminder_type: "post_visit_checkin", channel: "in_app" }),
+                  });
+                  toast(hi ? "फ़ॉलो-अप चेक-इन भेजा गया।" : "Follow-up check-in sent.", "success", { language });
+                  setFollowupTarget(null);
+                } catch (err) {
+                  toast(err?.message || (hi ? "चेक-इन नहीं भेजा जा सका।" : "Could not send check-in."), "error", { language });
+                } finally {
+                  setFollowupSending(false);
+                }
+              }}
+            >
+              {followupSending && <InlineSpinner size={13} />}
+              <span>{hi ? "भेजें" : "Send Check-In"}</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
     </>
   );
 }
@@ -2483,19 +2768,21 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
 // Patient demographic & health profile dashboard wrapper (kept exported as ProfilePage for compatibility).
 export function ProfilePage({ profile, setProfile, patient, busy, onSave, onDelete, language = "en", token, user, onUserUpdated, onNavigate }) {
   return (
-    <PatientHealthProfile
-      profile={profile}
-      setProfile={setProfile}
-      patient={patient}
-      busy={busy}
-      onSave={onSave}
-      onDelete={onDelete}
-      language={language}
-      token={token}
-      user={user}
-      onUserUpdated={onUserUpdated}
-      onNavigate={onNavigate}
-    />
+    <Suspense fallback={<PageLoader label={language === "hi" ? "स्वास्थ्य प्रोफ़ाइल लोड हो रही है…" : "Loading health profile…"} metricCount={3} rowCount={3} />}>
+      <PatientHealthProfile
+        profile={profile}
+        setProfile={setProfile}
+        patient={patient}
+        busy={busy}
+        onSave={onSave}
+        onDelete={onDelete}
+        language={language}
+        token={token}
+        user={user}
+        onUserUpdated={onUserUpdated}
+        onNavigate={onNavigate}
+      />
+    </Suspense>
   );
 }
 

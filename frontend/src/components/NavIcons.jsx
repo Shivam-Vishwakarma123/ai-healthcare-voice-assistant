@@ -73,6 +73,21 @@ export function NavIcon({ name, className = "" }) {
           <path d="M12 10.5v5M9.5 13h5" />
         </svg>
       );
+    case "Care clock":
+      return (
+        <svg {...baseProps} className={cls}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+          <path d="M3 12h3l1.4-2.5 2.2 5 1.4-2.5" strokeWidth="1.5" />
+        </svg>
+      );
+    case "Emergency card":
+      return (
+        <svg {...baseProps} className={cls}>
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+          <path d="M12 16s-3.5-2.1-3.5-4.6a2 2 0 0 1 3.5-1.3 2 2 0 0 1 3.5 1.3C15.5 13.9 12 16 12 16Z" />
+        </svg>
+      );
     case "Symptom check":
       return (
         <svg {...baseProps} className={cls}>
@@ -97,6 +112,15 @@ export function NavIcon({ name, className = "" }) {
         <svg {...baseProps} className={cls}>
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
           <path d="m9 12 2 2 4-4" />
+        </svg>
+      );
+    case "Security":
+      return (
+        <svg {...baseProps} className={cls}>
+          <circle cx="8" cy="15" r="4" />
+          <path d="m10.85 12.15 8.15-8.15" />
+          <path d="m16 7 2 2" />
+          <path d="m19 4 2 2" />
         </svg>
       );
     case "Notifications":

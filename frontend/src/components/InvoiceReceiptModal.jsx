@@ -1,10 +1,9 @@
 import { useState } from "react";
 import Modal from "./Modal";
-import { formatMoney } from "../services/api";
+import { apiDownloadBlob, formatMoney } from "../services/api";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner } from "./Loaders";
-
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
+import CareIcon from "./CareIcons";
 
 // Renders an accessible modal dialog displaying invoice transaction details and authenticated PDF downloads.
 export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment, token, language = "en" }) {
@@ -15,21 +14,18 @@ export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment,
   if (!invoice) return null;
 
   const simulatedPayment = payment?.is_demo === true || invoice.payment_is_demo === true;
+  const hasReceipt = ["paid", "partially_refunded", "refunded"].includes(invoice.status);
 
-  // Streams binary PDF from authenticated API endpoint and triggers client browser file download.
-  async function handleDownload(urlPath, filename) {
+  // Streams binary PDF from authenticated API endpoint via api.js and triggers client browser file download.
+  async function handleDownload(urlPath, fallbackFilename) {
     if (!token) return;
     setDownloading(true);
     try {
-      const resp = await fetch(`${API_BASE}${urlPath}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) throw new Error(`Download failed with status ${resp.status}`);
-      const blob = await resp.blob();
+      const { blob, filename } = await apiDownloadBlob(urlPath, token);
       const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
-      a.download = filename;
+      a.download = filename || fallbackFilename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -71,7 +67,13 @@ export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment,
           <div className="cv-modal-section">
             <h3>{hi ? "स्थिति" : "Status"}</h3>
             <span className={`cv-status cv-status-${invoice.status}`}>
-              {invoice.status === "paid" ? (hi ? "भुगतान हुआ" : "Paid") : invoice.status}
+              {invoice.status === "paid"
+                ? (hi ? "भुगतान हुआ" : "Paid")
+                : invoice.status === "partially_refunded"
+                  ? (hi ? "आंशिक रिफंड" : "Partially Refunded")
+                  : invoice.status === "refunded"
+                    ? (hi ? "रिफंड पूरा" : "Refunded")
+                    : invoice.status}
             </span>
           </div>
 
@@ -92,15 +94,16 @@ export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment,
         </div>
 
         <div style={{ display: "flex", gap: "10px", marginTop: "16px", flexWrap: "wrap" }}>
-          {invoice.status === "paid" && (
+          {hasReceipt && (
             <button
               className="cv-btn cv-btn-sm cv-btn-primary cv-btn-download"
               style={{ flex: 1 }}
               type="button"
               disabled={downloading}
-              onClick={() => handleDownload(`/billing/receipts/${invoice.id}/pdf`, `receipt-${invoice.invoice_number}.pdf`)}
+              onClick={() => handleDownload(`/billing/invoices/${invoice.id}/receipt/pdf`, `receipt-${invoice.invoice_number}.pdf`)}
             >
-              {downloading ? <InlineSpinner /> : "📥"} {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "सत्यापित रसीद (PDF)" : "Download Receipt (PDF)")}
+              {downloading ? <InlineSpinner size={13} /> : <CareIcon name="download" size={14} />}
+              <span>{downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "सत्यापित रसीद (PDF)" : "Download PDF Receipt")}</span>
             </button>
           )}
           <button
@@ -110,7 +113,8 @@ export default function InvoiceReceiptModal({ isOpen, onClose, invoice, payment,
             disabled={downloading}
             onClick={() => handleDownload(`/billing/invoices/${invoice.id}/pdf`, `invoice-${invoice.invoice_number}.pdf`)}
           >
-            {downloading ? <InlineSpinner /> : "📄"} {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "टैक्स इनवॉइस (PDF)" : "Download Invoice (PDF)")}
+            {downloading ? <InlineSpinner size={13} /> : <CareIcon name="file" size={14} />}
+            <span>{downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "टैक्स इनवॉइस (PDF)" : "Download Invoice (PDF)")}</span>
           </button>
         </div>
 

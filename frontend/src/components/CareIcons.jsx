@@ -180,6 +180,52 @@ export function CareIcon({ name, size = 16, className = "" }) {
           <path d="M7 11V7a5 5 0 0 1 10 0v4" />
         </svg>
       );
+    case "key":
+      return (
+        <svg {...props}>
+          <circle cx="8" cy="15" r="4" />
+          <path d="m10.85 12.15 8.15-8.15" />
+          <path d="m16 7 2 2" />
+          <path d="m19 4 2 2" />
+        </svg>
+      );
+    case "monitor":
+      return (
+        <svg {...props}>
+          <rect x="2" y="3" width="20" height="14" rx="2" />
+          <path d="M8 21h8M12 17v4" />
+        </svg>
+      );
+    case "logout":
+      return (
+        <svg {...props}>
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <polyline points="16 17 21 12 16 7" />
+          <line x1="21" y1="12" x2="9" y2="12" />
+        </svg>
+      );
+    case "shield-check":
+      return (
+        <svg {...props}>
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+      );
+    case "watch":
+      return (
+        <svg {...props}>
+          <rect x="6" y="6" width="12" height="12" rx="3" />
+          <path d="M9 6V3h6v3M9 18v3h6v-3" />
+          <path d="M12 9.5v2.5l1.5 1.5" />
+        </svg>
+      );
+    case "upload":
+      return (
+        <svg {...props}>
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <path d="m17 8-5-5-5 5M12 3v12" />
+        </svg>
+      );
     case "phone":
       return (
         <svg {...props}>
@@ -362,6 +408,82 @@ export function CareIcon({ name, size = 16, className = "" }) {
         <svg {...props}>
           <path d="M10 2v7.31L4.5 20a2 2 0 0 0 1.8 2h11.4a2 2 0 0 0 1.8-2L14 9.31V2" />
           <path d="M8.5 2h7M7 16h10" />
+        </svg>
+      );
+    case "clock":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      );
+    case "heart-shield":
+      return (
+        <svg {...props}>
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+          <path d="M12 16s-3.5-2.1-3.5-4.6a2 2 0 0 1 3.5-1.3 2 2 0 0 1 3.5 1.3C15.5 13.9 12 16 12 16Z" />
+        </svg>
+      );
+    case "search":
+      return (
+        <svg {...props}>
+          <circle cx="11" cy="11" r="7" />
+          <path d="m21 21-4.35-4.35" />
+        </svg>
+      );
+    case "wifi-off":
+      return (
+        <svg {...props}>
+          <path d="m2 2 20 20" />
+          <path d="M8.5 16.5a5 5 0 0 1 7 0" />
+          <path d="M2 8.82a15 15 0 0 1 4.17-2.65" />
+          <path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76" />
+          <path d="M16.85 11.25a10 10 0 0 1 2.22 1.68" />
+          <path d="M5 12.86a10 10 0 0 1 5.17-2.69" />
+          <circle cx="12" cy="20" r="1" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "qr":
+      return (
+        <svg {...props}>
+          <rect x="3" y="3" width="7" height="7" rx="1" />
+          <rect x="14" y="3" width="7" height="7" rx="1" />
+          <rect x="3" y="14" width="7" height="7" rx="1" />
+          <path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1" />
+        </svg>
+      );
+    case "sun":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+      );
+    case "moon":
+      return (
+        <svg {...props}>
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+        </svg>
+      );
+    case "globe":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </svg>
+      );
+    case "external":
+      return (
+        <svg {...props}>
+          <path d="M15 3h6v6M10 14 21 3" />
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+        </svg>
+      );
+    case "smartphone":
+      return (
+        <svg {...props}>
+          <rect x="6" y="2" width="12" height="20" rx="2.5" />
+          <path d="M12 18h.01" />
         </svg>
       );
     default:

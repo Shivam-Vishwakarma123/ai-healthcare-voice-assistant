@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -256,6 +256,17 @@ class MedicalDocument(Base):
 
 class PatientVital(Base):
     __tablename__ = "patient_vitals"
+    __table_args__ = (
+        Index(
+            "uq_patient_vitals_ext_reading",
+            "patient_user_id",
+            "source",
+            "external_reading_id",
+            unique=True,
+            postgresql_where=text("external_reading_id IS NOT NULL"),
+            sqlite_where=text("external_reading_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     patient_user_id: Mapped[int] = mapped_column(
@@ -272,7 +283,15 @@ class PatientVital(Base):
     weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(40), default="normal", nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    source: Mapped[str] = mapped_column(String(40), default="clinical_encounter", nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(40), default="manual", server_default="manual", nullable=False
+    )
+    device_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    external_reading_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    anomaly_flagged: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False, index=True
+    )
+    anomaly_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     encounter_id: Mapped[int | None] = mapped_column(
         ForeignKey("appointments.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -282,4 +301,41 @@ class PatientVital(Base):
 
     patient_user = relationship("User", foreign_keys=[patient_user_id])
     encounter = relationship("Appointment", foreign_keys=[encounter_id])
+
+
+class CareReminder(Base):
+    __tablename__ = "care_reminders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    patient_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    appointment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("appointments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    hospital_id: Mapped[int | None] = mapped_column(
+        ForeignKey("hospitals.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    reminder_type: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="post_visit_checkin"
+    )  # post_visit_checkin, medication_adherence, upcoming_appointment
+    scheduled_for: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    channel: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="in_app", server_default="in_app"
+    )  # in_app, sms, email
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending", index=True
+    )  # pending, sent, acknowledged, dismissed
+    message_en: Mapped[str] = mapped_column(Text, nullable=False)
+    message_hi: Mapped[str] = mapped_column(Text, nullable=False)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    patient_user = relationship("User", foreign_keys=[patient_user_id])
+    appointment = relationship("Appointment", foreign_keys=[appointment_id])
+    hospital = relationship("Hospital", foreign_keys=[hospital_id])
 

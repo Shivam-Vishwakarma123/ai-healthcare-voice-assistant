@@ -3,6 +3,8 @@ import { apiRequest } from "../services/api";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, SkeletonLoader } from "./Loaders";
+import { CareIcon } from "./CareIcons";
+import Modal from "./Modal";
 
 const ROLLOUT_LABELS = {
   readiness: { en: "Phase 0 · Readiness", hi: "चरण 0 · तैयारी" },
@@ -269,7 +271,7 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
   const [selectedHospitalId, setSelectedHospitalId] = useState(
     user?.hospital_id ? String(user.hospital_id) : (hospitals[0]?.id ? String(hospitals[0].id) : "")
   );
-  const [activeTab, setActiveTab] = useState("config"); // config | faqs | metrics | simulator | readiness
+  const [activeTab, setActiveTab] = useState("config"); // config | intel_faq | simulator | readiness
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [simBusy, setSimBusy] = useState(false);
@@ -280,6 +282,11 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
   const [faqDraft, setFaqDraft] = useState(EMPTY_FAQ);
   const [editingFaqId, setEditingFaqId] = useState(null);
   const [metrics, setMetrics] = useState(null);
+  const [faqGaps, setFaqGaps] = useState(null);
+  const [draftModalOpen, setDraftModalOpen] = useState(false);
+  const [faqDraftPreview, setFaqDraftPreview] = useState(null);
+  const [generatingTopicKey, setGeneratingTopicKey] = useState(null);
+  const [publishingDraft, setPublishingDraft] = useState(false);
   const [readiness, setReadiness] = useState(null);
   const [knowledgeStatus, setKnowledgeStatus] = useState(null);
 
@@ -294,16 +301,18 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
   const loadTabData = useCallback(async () => {
     setLoading(true);
     try {
-      const [cfgRes, faqRes, metRes, readRes, kbRes] = await Promise.allSettled([
+      const [cfgRes, faqRes, metRes, gapRes, readRes, kbRes] = await Promise.allSettled([
         apiRequest(`/admin/pilot-config${querySuffix}`, token),
         apiRequest(`/admin/faqs${querySuffix}`, token),
         apiRequest(`/admin/pilot-metrics${querySuffix}`, token),
+        apiRequest(`/admin/analytics/faq-gaps${querySuffix}`, token),
         apiRequest("/admin/readiness-status", token),
         apiRequest("/assistant/knowledge/status", token),
       ]);
       if (cfgRes.status === "fulfilled") setConfig(cfgRes.value);
       if (faqRes.status === "fulfilled") setFaqs(Array.isArray(faqRes.value) ? faqRes.value : []);
       if (metRes.status === "fulfilled") setMetrics(metRes.value);
+      if (gapRes.status === "fulfilled") setFaqGaps(gapRes.value);
       if (readRes.status === "fulfilled") setReadiness(readRes.value);
       if (kbRes.status === "fulfilled") setKnowledgeStatus(kbRes.value);
     } finally {
@@ -398,6 +407,67 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
     }
   }
 
+  async function generateFaqDraftFromCluster(cluster) {
+    if (!cluster) return;
+    setGeneratingTopicKey(cluster.topic_key);
+    try {
+      const draft = await apiRequest("/admin/analytics/faq-gaps/draft", token, {
+        method: "POST",
+        body: JSON.stringify({
+          topic_key: cluster.topic_key,
+          category: cluster.category,
+          sample_questions: (cluster.sample_questions || []).slice(0, 3),
+          hospital_id: isPlatformAdmin && selectedHospitalId ? Number(selectedHospitalId) : undefined,
+        }),
+      });
+      setFaqDraftPreview({
+        topic_key: draft.topic_key || cluster.topic_key,
+        category: draft.category || cluster.category || "general",
+        question_en: draft.question_en || "",
+        question_hi: draft.question_hi || "",
+        answer_en: draft.answer_en || "",
+        answer_hi: draft.answer_hi || "",
+        is_public: true,
+        is_active: true,
+        generated_by: draft.generated_by || "deterministic_fallback",
+      });
+      setDraftModalOpen(true);
+    } catch (err) {
+      toast(err?.message || (hi ? "द्विभाषी FAQ ड्राफ़्ट तैयार नहीं हो सका।" : "Could not generate bilingual FAQ draft."), "error", { language });
+    } finally {
+      setGeneratingTopicKey(null);
+    }
+  }
+
+  async function publishDraftFaq(event) {
+    event.preventDefault();
+    if (!faqDraftPreview) return;
+    setPublishingDraft(true);
+    try {
+      await apiRequest("/admin/faqs", token, {
+        method: "POST",
+        body: JSON.stringify({
+          hospital_id: isPlatformAdmin && selectedHospitalId ? Number(selectedHospitalId) : undefined,
+          category: faqDraftPreview.category || "general",
+          question_en: faqDraftPreview.question_en.trim(),
+          question_hi: faqDraftPreview.question_hi.trim(),
+          answer_en: faqDraftPreview.answer_en.trim(),
+          answer_hi: faqDraftPreview.answer_hi.trim(),
+          is_public: Boolean(faqDraftPreview.is_public),
+          is_active: Boolean(faqDraftPreview.is_active),
+        }),
+      });
+      toast(hi ? "समीक्षित द्विभाषी FAQ प्रकाशित किया गया।" : "Reviewed bilingual FAQ published to clinic FAQs.", "success", { language });
+      setDraftModalOpen(false);
+      setFaqDraftPreview(null);
+      await loadTabData();
+    } catch (err) {
+      toast(err?.message || (hi ? "FAQ प्रकाशित नहीं हो सका।" : "Could not publish FAQ draft."), "error", { language });
+    } finally {
+      setPublishingDraft(false);
+    }
+  }
+
   function toggleAllowedAction(key) {
     setConfig((prev) => {
       const current = new Set(prev.allowed_actions_json || []);
@@ -478,8 +548,15 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
       <div className="cv-filter-bar" role="tablist" style={{ marginBottom: "16px" }}>
         {[
           { id: "config", en: "Voice Studio & Checklist", hi: "वॉइस स्टूडियो व चेकलिस्ट" },
-          { id: "faqs", en: `Clinic FAQs (${faqs.length})`, hi: `क्लिनिक FAQ (${faqs.length})` },
-          { id: "metrics", en: "SaaS & AI Metrics", hi: "SaaS व AI मेट्रिक्स" },
+          {
+            id: "intel_faq",
+            en: faqGaps?.open_gaps_count
+              ? `Clinic Intelligence & FAQ Ops (${faqGaps.open_gaps_count} gaps)`
+              : `Clinic Intelligence & FAQ Ops (${faqs.length})`,
+            hi: faqGaps?.open_gaps_count
+              ? `क्लिनिक इंटेलिजेंस व FAQ संचालन (${faqGaps.open_gaps_count} अंतराल)`
+              : `क्लिनिक इंटेलिजेंस व FAQ संचालन (${faqs.length})`,
+          },
           { id: "simulator", en: "Voice Simulator", hi: "वॉइस सिम्युलेटर" },
           { id: "readiness", en: "Go-Live Readiness", hi: "गो-लाइव तैयारी" },
         ].map((tab) => (
@@ -675,123 +752,252 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
         </form>
       )}
 
-      {!loading && activeTab === "faqs" && (
-        <div>
-          <p className="cv-subtle">
-            {hi
-              ? "क्लिनिक FAQ मेडिकल RAG कॉर्पस (WHO/NIH/MoHFW) से पूरी तरह अलग रखे जाते हैं। सार्वजनिक FAQ तुरंत लैंडिंग कार्ड 02 पर दिखते हैं।"
-              : "Structured clinic FAQs stay cleanly separated from the WHO/NIH/MoHFW medical RAG corpus. Active public FAQs appear immediately on Landing Card 02."}
-          </p>
-          <form className="cv-form" onSubmit={saveFaq} style={{ marginBottom: "18px" }}>
-            <div className="cv-form-row">
-              <label>
-                {hi ? "श्रेणी" : "Category"}
-                <select value={faqDraft.category} onChange={(e) => setFaqDraft({ ...faqDraft, category: e.target.value })}>
-                  <option value="timings">Timings</option>
-                  <option value="fees">Fees</option>
-                  <option value="insurance">Insurance</option>
-                  <option value="cancellation">Cancellation / Refund</option>
-                  <option value="general">General</option>
-                </select>
-              </label>
-              <label className="cv-checkbox-row" style={{ alignSelf: "end" }}>
-                <input type="checkbox" checked={faqDraft.is_public} onChange={(e) => setFaqDraft({ ...faqDraft, is_public: e.target.checked })} />
-                <span>{hi ? "सार्वजनिक दिखाएँ" : "Public on landing"}</span>
-              </label>
+      {!loading && activeTab === "intel_faq" && (
+        <div className="cv-intel-stack">
+          {/* Authoritative Escalation QA KPI Strip (consolidated, zero conflicting numbers) */}
+          <div className="cv-pilot-kpi-grid cv-faq-ops-kpis" role="region" aria-label={hi ? "एस्केलेशन गुणवत्ता व FAQ संचालन KPI" : "Escalation QA and FAQ Ops KPIs"}>
+            <div className="cv-kpi-tile">
+              <small>{hi ? "औसत हैंडऑफ़ प्रतीक्षा" : "Avg Handoff Wait Time"}</small>
+              <strong>
+                {faqGaps?.average_handoff_wait_minutes != null
+                  ? `${faqGaps.average_handoff_wait_minutes}m`
+                  : metrics?.escalations?.avg_resolution_minutes != null
+                    ? `${metrics.escalations.avg_resolution_minutes}m`
+                    : "—"}
+              </strong>
+              <span>
+                {faqGaps?.escalations_breakdown
+                  ? `${faqGaps.escalations_breakdown.open} ${hi ? "खुले" : "open"} · ${faqGaps.escalations_breakdown.in_review} ${hi ? "समीक्षा में" : "in review"}`
+                  : (hi ? "सक्रिय कतार" : "Active queue")}
+              </span>
             </div>
-            <div className="cv-form-row">
-              <label>Question (EN) *<input required minLength={3} value={faqDraft.question_en} onChange={(e) => setFaqDraft({ ...faqDraft, question_en: e.target.value })} placeholder="What are your OPD timings?" /></label>
-              <label>प्रश्न (HI)<input value={faqDraft.question_hi} onChange={(e) => setFaqDraft({ ...faqDraft, question_hi: e.target.value })} placeholder="OPD का समय क्या है?" /></label>
+            <div className="cv-kpi-tile">
+              <small>{hi ? "एस्केलेशन समाधान दर" : "Resolution Rate"}</small>
+              <strong>
+                {faqGaps?.resolution_rate_percent != null
+                  ? `${faqGaps.resolution_rate_percent}%`
+                  : metrics?.escalations?.resolution_rate_percent != null
+                    ? `${metrics.escalations.resolution_rate_percent}%`
+                    : "—"}
+              </strong>
+              <span>
+                {hi
+                  ? `अधूरे (abandoned: ${faqGaps?.abandoned_count ?? metrics?.escalations?.abandoned ?? 0}) बाहर रखे गए`
+                  : `Excludes abandoned (${faqGaps?.abandoned_count ?? metrics?.escalations?.abandoned ?? 0})`}
+              </span>
             </div>
-            <div className="cv-form-row">
-              <label>Answer (EN) *<textarea required minLength={3} rows={2} value={faqDraft.answer_en} onChange={(e) => setFaqDraft({ ...faqDraft, answer_en: e.target.value })} /></label>
-              <label>उत्तर (HI)<textarea rows={2} value={faqDraft.answer_hi} onChange={(e) => setFaqDraft({ ...faqDraft, answer_hi: e.target.value })} /></label>
+            <div className="cv-kpi-tile">
+              <small>{hi ? "संदर्भ पूर्णता स्कोर" : "Context Completeness"}</small>
+              <strong>
+                {faqGaps?.context_completeness_score_percent != null
+                  ? `${faqGaps.context_completeness_score_percent}%`
+                  : "—"}
+              </strong>
+              <span>
+                {hi
+                  ? `${faqGaps?.total_escalations ?? metrics?.escalations?.total ?? 0} कुल एस्केलेशन`
+                  : `${faqGaps?.total_escalations ?? metrics?.escalations?.total ?? 0} total escalations`}
+              </span>
             </div>
-            <div className="cv-inline-actions">
-              <button type="submit" className="cv-button cv-button-primary" disabled={saving}>
-                {saving && <InlineSpinner />}
-                {editingFaqId ? (hi ? "FAQ अपडेट करें" : "Update FAQ") : (hi ? "FAQ जोड़ें" : "Add FAQ")}
-              </button>
-              {editingFaqId && (
-                <button type="button" className="cv-button cv-button-quiet" onClick={() => { setEditingFaqId(null); setFaqDraft(EMPTY_FAQ); }}>
-                  {hi ? "रद्द करें" : "Cancel edit"}
-                </button>
-              )}
+            <div className="cv-kpi-tile">
+              <small>{hi ? "खुले FAQ अंतराल" : "Open FAQ Gaps"}</small>
+              <strong>{faqGaps?.open_gaps_count ?? 0}</strong>
+              <span>
+                {hi
+                  ? `${faqGaps?.active_faqs_count ?? faqs.length} सक्रिय FAQ`
+                  : `${faqGaps?.active_faqs_count ?? faqs.length} active FAQs`}
+              </span>
             </div>
-          </form>
-
-          {faqs.length === 0 ? (
-            <p className="cv-subtle">{hi ? "अभी कोई क्लिनिक FAQ नहीं जोड़ा गया है।" : "No clinic FAQs published yet."}</p>
-          ) : (
-            <div className="cv-public-dir-list">
-              {faqs.map((faq) => (
-                <article key={faq.id} className="cv-public-dir-card">
-                  <div className="cv-public-dir-head">
-                    <div>
-                      <span className="cv-faq-cat">{faq.category}</span>{" "}
-                      <strong>{hi && faq.question_hi ? faq.question_hi : faq.question_en}</strong>
-                    </div>
-                    <span className="cv-badge">{faq.is_public ? (hi ? "सार्वजनिक" : "Public") : (hi ? "आंतरिक" : "Internal")}</span>
-                  </div>
-                  <p style={{ margin: "6px 0" }}>{hi && faq.answer_hi ? faq.answer_hi : faq.answer_en}</p>
-                  <div className="cv-inline-actions">
-                    <button type="button" className="cv-button cv-button-quiet" onClick={() => { setEditingFaqId(faq.id); setFaqDraft({ category: faq.category, question_en: faq.question_en, answer_en: faq.answer_en, question_hi: faq.question_hi, answer_hi: faq.answer_hi, is_active: faq.is_active, is_public: faq.is_public }); }}>
-                      {hi ? "संपादित करें" : "Edit"}
-                    </button>
-                    <button type="button" className="cv-button cv-button-quiet" onClick={() => deleteFaq(faq.id)}>
-                      {hi ? "हटाएँ" : "Delete"}
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {!loading && activeTab === "metrics" && metrics && (
-        <div>
-          <div className="cv-alert cv-alert-warning" style={{ marginBottom: "14px", fontSize: "0.86rem" }}>
-            {hi ? "केवल सिंथेटिक डेटा पायलट: समाधान दर में अधूरे/बंद (abandoned) ड्रॉप-ऑफ़ को 'हल' में नहीं गिना जाता।" : metrics.synthetic_data_notice}
           </div>
-          <div className="cv-pilot-kpi-grid">
-            <div className="cv-kpi-tile"><small>{hi ? "ऑनबोर्डिंग प्रगति" : "Onboarding"}</small><strong>{metrics.onboarding_progress?.completed}/{metrics.onboarding_progress?.total}</strong><span>{metrics.onboarding_progress?.percent}%</span></div>
-            <div className="cv-kpi-tile"><small>{hi ? "कुल बुकिंग" : "Total bookings"}</small><strong>{metrics.appointments?.total}</strong><span>{metrics.appointments?.confirmed} confirmed · {metrics.appointments?.cancelled} cancelled</span></div>
-            <div className="cv-kpi-tile"><small>{hi ? "एस्केलेशन समाधान दर" : "Escalation resolution rate"}</small><strong>{metrics.escalations?.resolution_rate_percent != null ? `${metrics.escalations.resolution_rate_percent}%` : "—"}</strong><span>{metrics.escalations?.resolved} resolved / {metrics.escalations?.total} total ({metrics.escalations?.abandoned} abandoned)</span></div>
-            <div className="cv-kpi-tile"><small>{hi ? "औसत समाधान समय" : "Avg resolution time"}</small><strong>{metrics.escalations?.avg_resolution_minutes != null ? `${metrics.escalations.avg_resolution_minutes}m` : "—"}</strong><span>{metrics.escalations?.open} open · {metrics.escalations?.in_review} in review</span></div>
-            <div className="cv-kpi-tile"><small>{hi ? "बिलिंग चालान" : "Invoices"}</small><strong>{metrics.billing?.invoices_total}</strong><span>{metrics.billing?.invoices_paid} paid · {metrics.billing?.refunds_pending} refunds pending</span></div>
-            <div className="cv-kpi-tile"><small>{hi ? "RAG ज्ञान आधार" : "RAG docs"}</small><strong>{metrics.knowledge_base?.active_documents}</strong><span>{metrics.knowledge_base?.total_chunks} chunks</span></div>
-          </div>
-          <div className="cv-public-dir-card" style={{ marginTop: "14px" }}>
-            <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem" }}>
-              📊 {hi ? "AI वॉइस सत्र उपयोग, कोटा व विलंबता (गैर-PHI)" : "AI Voice Session Usage, Quota & Measured Latency (Zero-PHI)"}
-            </h3>
-            {metrics.ai_usage ? (
-              <>
-                <div className="cv-progress-track" style={{ marginBottom: "8px" }}>
-                  <div className="cv-progress-fill" style={{ width: `${Math.min(100, metrics.ai_usage.quota_used_percent || 0)}%` }} />
-                </div>
-                <div className="cv-pilot-kpi-grid">
-                  <div className="cv-kpi-tile"><small>{hi ? "मासिक उपयोग" : "Monthly sessions"}</small><strong>{metrics.ai_usage.sessions_this_month}/{metrics.ai_usage.monthly_quota}</strong><span>{metrics.ai_usage.saas_plan_tier} ({metrics.ai_usage.quota_used_percent}%)</span></div>
-                  <div className="cv-kpi-tile"><small>{hi ? "औसत ट्राइएज समय" : "Avg triage latency"}</small><strong>{metrics.ai_usage.avg_triage_latency_ms != null ? `${metrics.ai_usage.avg_triage_latency_ms}ms` : "—"}</strong><span>{hi ? "नियम-आधारित गेट" : "Deterministic gate"}</span></div>
-                  <div className="cv-kpi-tile"><small>{hi ? "औसत कुल विलंबता" : "Avg total latency"}</small><strong>{metrics.ai_usage.avg_total_latency_ms != null ? `${metrics.ai_usage.avg_total_latency_ms}ms` : "—"}</strong><span>LLM: {metrics.ai_usage.avg_llm_latency_ms != null ? `${metrics.ai_usage.avg_llm_latency_ms}ms` : "—"}</span></div>
-                  <div className="cv-kpi-tile"><small>{hi ? "आपातकालीन गेट ट्रिगर" : "Emergency gate triggers"}</small><strong>{metrics.ai_usage.emergency_gate_triggers}</strong><span>{metrics.ai_usage.simulation_runs_this_month} sim runs</span></div>
-                </div>
-                <p className="cv-subtle" style={{ marginTop: "8px" }}>{metrics.ai_usage.telemetry_note}</p>
-              </>
+
+          {/* Auto-FAQ Gap Detector */}
+          <section className="cv-intel-section" aria-label={hi ? "दोहराए जाने वाले अनुत्तरित विषय" : "Recurring Unanswered Topics"}>
+            <div className="cv-intel-head">
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1rem" }}>
+                  {hi ? "ऑटो-FAQ अंतराल पहचानकर्ता (गैर-PHI)" : "Auto-FAQ Gap Detector (PII-Scrubbed Topics)"}
+                </h3>
+                <p className="cv-subtle" style={{ margin: "4px 0 0" }}>
+                  {hi
+                    ? "ड्राफ़्ट कभी स्वतः प्रकाशित नहीं होते — प्रकाशित करने से पहले आप दोनों भाषाओं (EN + HI) की समीक्षा व संपादन करेंगे।"
+                    : (faqGaps?.privacy_note || "Topic samples are deterministically scrubbed of PII/PHI; cluster counts below 5 are marked suppressed for privacy.")}
+                </p>
+              </div>
+            </div>
+
+            {!faqGaps?.clusters?.length ? (
+              <p className="cv-subtle">
+                {hi
+                  ? "अभी पर्याप्त एस्केलेशन या अनुत्तरित प्रश्न नहीं मिले हैं।"
+                  : "No recurring unanswered topics or escalation gaps detected yet."}
+              </p>
             ) : (
-              <p className="cv-subtle">{hi ? "अभी कोई AI टेलीमेट्री उपलब्ध नहीं है।" : "No AI telemetry recorded yet."}</p>
+              <div className="cv-gap-list">
+                {faqGaps.clusters.map((cluster) => (
+                  <article key={cluster.topic_key} className={`cv-gap-card ${cluster.covered_by_faq ? "covered" : "open-gap"}`}>
+                    <div className="cv-gap-card-head">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="cv-gap-badges">
+                          <span className="cv-faq-cat">{cluster.category}</span>
+                          <span className={`cv-badge ${cluster.covered_by_faq ? "cv-badge-routine" : "cv-badge-urgent"}`}>
+                            {cluster.covered_by_faq
+                              ? (hi ? "FAQ उपलब्ध" : "Covered")
+                              : (hi ? "FAQ अंतराल" : "Gap Open")}
+                          </span>
+                          <span className="cv-badge" title={cluster.count_suppressed ? (hi ? "गोपनीयता हेतु <5 दमन" : "Privacy suppressed (<5)") : ""}>
+                            {cluster.count_display} {hi ? "संकेत" : "signals"}
+                          </span>
+                        </div>
+                        <strong className="cv-gap-title">{hi ? cluster.title_hi : cluster.title_en}</strong>
+                      </div>
+                      <button
+                        type="button"
+                        className="cv-button cv-button-secondary cv-gap-draft-btn"
+                        disabled={generatingTopicKey !== null}
+                        onClick={() => generateFaqDraftFromCluster(cluster)}
+                      >
+                        {generatingTopicKey === cluster.topic_key ? <InlineSpinner /> : <CareIcon name="clipboard" size={14} />}
+                        <span>{hi ? "द्विभाषी FAQ ड्राफ़्ट बनाएँ" : "Generate Bilingual FAQ Draft"}</span>
+                      </button>
+                    </div>
+                    {cluster.sample_questions?.length > 0 && (
+                      <ul className="cv-gap-samples">
+                        {cluster.sample_questions.map((sample, idx) => (
+                          <li key={idx}>{sample}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </article>
+                ))}
+              </div>
             )}
-          </div>
-          <div className="cv-public-dir-card" style={{ marginTop: "14px" }}>
-            <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem" }}>{hi ? "बेसलाइन बनाम लाइव तुलना" : "Baseline vs. Live Snapshot"}</h3>
-            <ul className="cv-faq-mini-list">
-              <li><strong>{hi ? "बेसलाइन दैनिक कॉल:" : "Baseline daily calls:"}</strong> {metrics.baseline?.daily_calls ?? "—"}</li>
-              <li><strong>{hi ? "बेसलाइन औसत प्रतीक्षा (मिनट):" : "Baseline avg wait (min):"}</strong> {metrics.baseline?.avg_wait_minutes ?? "—"}</li>
-              <li><strong>{hi ? "बेसलाइन छूटी बुकिंग/दिन:" : "Baseline missed bookings/day:"}</strong> {metrics.baseline?.missed_bookings_per_day ?? "—"}</li>
-              <li><strong>{hi ? "बेसलाइन दैनिक एस्केलेशन:" : "Baseline daily escalations:"}</strong> {metrics.baseline?.daily_escalations ?? "—"}</li>
-            </ul>
-          </div>
+          </section>
+
+          {/* Operational & AI Telemetry Snapshot (unified — no separate metrics tab) */}
+          {metrics && (
+            <section className="cv-intel-section" aria-label={hi ? "AI टेलीमेट्री व संचालन मेट्रिक्स" : "AI Telemetry & Operational Metrics"}>
+              <div className="cv-alert cv-alert-warning" style={{ marginBottom: "14px", fontSize: "0.86rem" }}>
+                {hi ? "केवल सिंथेटिक डेटा पायलट: समाधान दर में अधूरे/बंद (abandoned) ड्रॉप-ऑफ़ को 'हल' में नहीं गिना जाता।" : metrics.synthetic_data_notice}
+              </div>
+              <div className="cv-pilot-kpi-grid">
+                <div className="cv-kpi-tile"><small>{hi ? "ऑनबोर्डिंग प्रगति" : "Onboarding"}</small><strong>{metrics.onboarding_progress?.completed}/{metrics.onboarding_progress?.total}</strong><span>{metrics.onboarding_progress?.percent}%</span></div>
+                <div className="cv-kpi-tile"><small>{hi ? "कुल बुकिंग" : "Total bookings"}</small><strong>{metrics.appointments?.total}</strong><span>{metrics.appointments?.confirmed} confirmed · {metrics.appointments?.cancelled} cancelled</span></div>
+                <div className="cv-kpi-tile"><small>{hi ? "बिलिंग चालान" : "Invoices"}</small><strong>{metrics.billing?.invoices_total}</strong><span>{metrics.billing?.invoices_paid} paid · {metrics.billing?.refunds_pending} refunds pending</span></div>
+                <div className="cv-kpi-tile"><small>{hi ? "RAG ज्ञान आधार" : "RAG docs"}</small><strong>{metrics.knowledge_base?.active_documents}</strong><span>{metrics.knowledge_base?.total_chunks} chunks</span></div>
+              </div>
+              <div className="cv-public-dir-card" style={{ marginTop: "14px" }}>
+                <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem" }}>
+                  {hi ? "AI वॉइस सत्र उपयोग, कोटा व विलंबता (गैर-PHI)" : "AI Voice Session Usage, Quota & Measured Latency (Zero-PHI)"}
+                </h3>
+                {metrics.ai_usage ? (
+                  <>
+                    <div className="cv-progress-track" style={{ marginBottom: "8px" }}>
+                      <div className="cv-progress-fill" style={{ width: `${Math.min(100, metrics.ai_usage.quota_used_percent || 0)}%` }} />
+                    </div>
+                    <div className="cv-pilot-kpi-grid">
+                      <div className="cv-kpi-tile"><small>{hi ? "मासिक उपयोग" : "Monthly sessions"}</small><strong>{metrics.ai_usage.sessions_this_month}/{metrics.ai_usage.monthly_quota}</strong><span>{metrics.ai_usage.saas_plan_tier} ({metrics.ai_usage.quota_used_percent}%)</span></div>
+                      <div className="cv-kpi-tile"><small>{hi ? "औसत ट्राइएज समय" : "Avg triage latency"}</small><strong>{metrics.ai_usage.avg_triage_latency_ms != null ? `${metrics.ai_usage.avg_triage_latency_ms}ms` : "—"}</strong><span>{hi ? "नियम-आधारित गेट" : "Deterministic gate"}</span></div>
+                      <div className="cv-kpi-tile"><small>{hi ? "औसत कुल विलंबता" : "Avg total latency"}</small><strong>{metrics.ai_usage.avg_total_latency_ms != null ? `${metrics.ai_usage.avg_total_latency_ms}ms` : "—"}</strong><span>LLM: {metrics.ai_usage.avg_llm_latency_ms != null ? `${metrics.ai_usage.avg_llm_latency_ms}ms` : "—"}</span></div>
+                      <div className="cv-kpi-tile"><small>{hi ? "आपातकालीन गेट ट्रिगर" : "Emergency gate triggers"}</small><strong>{metrics.ai_usage.emergency_gate_triggers}</strong><span>{metrics.ai_usage.simulation_runs_this_month} sim runs</span></div>
+                    </div>
+                    <p className="cv-subtle" style={{ marginTop: "8px" }}>{metrics.ai_usage.telemetry_note}</p>
+                  </>
+                ) : (
+                  <p className="cv-subtle">{hi ? "अभी कोई AI टेलीमेट्री उपलब्ध नहीं है।" : "No AI telemetry recorded yet."}</p>
+                )}
+              </div>
+              <div className="cv-public-dir-card" style={{ marginTop: "14px" }}>
+                <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem" }}>{hi ? "बेसलाइन बनाम लाइव तुलना" : "Baseline vs. Live Snapshot"}</h3>
+                <ul className="cv-faq-mini-list">
+                  <li><strong>{hi ? "बेसलाइन दैनिक कॉल:" : "Baseline daily calls:"}</strong> {metrics.baseline?.daily_calls ?? "—"}</li>
+                  <li><strong>{hi ? "बेसलाइन औसत प्रतीक्षा (मिनट):" : "Baseline avg wait (min):"}</strong> {metrics.baseline?.avg_wait_minutes ?? "—"}</li>
+                  <li><strong>{hi ? "बेसलाइन छूटी बुकिंग/दिन:" : "Baseline missed bookings/day:"}</strong> {metrics.baseline?.missed_bookings_per_day ?? "—"}</li>
+                  <li><strong>{hi ? "बेसलाइन दैनिक एस्केलेशन:" : "Baseline daily escalations:"}</strong> {metrics.baseline?.daily_escalations ?? "—"}</li>
+                </ul>
+              </div>
+            </section>
+          )}
+
+          {/* Published Clinic FAQs CRUD */}
+          <section className="cv-intel-section" aria-label={hi ? "प्रकाशित क्लिनिक FAQ" : "Published Clinic FAQs"}>
+            <h3 style={{ margin: "0 0 6px", fontSize: "1rem" }}>
+              {hi ? `प्रकाशित क्लिनिक FAQ (${faqs.length})` : `Published Clinic FAQs (${faqs.length})`}
+            </h3>
+            <p className="cv-subtle" style={{ marginTop: 0 }}>
+              {hi
+                ? "क्लिनिक FAQ मेडिकल RAG कॉर्पस (WHO/NIH/MoHFW) से पूरी तरह अलग रखे जाते हैं। सार्वजनिक FAQ तुरंत लैंडिंग कार्ड 02 पर दिखते हैं।"
+                : "Structured clinic FAQs stay cleanly separated from the WHO/NIH/MoHFW medical RAG corpus. Active public FAQs appear immediately on Landing Card 02."}
+            </p>
+            <form className="cv-form" onSubmit={saveFaq} style={{ marginBottom: "18px" }}>
+              <div className="cv-form-row">
+                <label>
+                  {hi ? "श्रेणी" : "Category"}
+                  <select value={faqDraft.category} onChange={(e) => setFaqDraft({ ...faqDraft, category: e.target.value })}>
+                    <option value="timings">Timings</option>
+                    <option value="fees">Fees</option>
+                    <option value="billing">Billing</option>
+                    <option value="insurance">Insurance</option>
+                    <option value="cancellation">Cancellation / Refund</option>
+                    <option value="policy">Policy</option>
+                    <option value="appointments">Appointments</option>
+                    <option value="pharmacy">Pharmacy / Refills</option>
+                    <option value="contact">Location / Contact</option>
+                    <option value="general">General</option>
+                  </select>
+                </label>
+                <label className="cv-checkbox-row" style={{ alignSelf: "end" }}>
+                  <input type="checkbox" checked={faqDraft.is_public} onChange={(e) => setFaqDraft({ ...faqDraft, is_public: e.target.checked })} />
+                  <span>{hi ? "सार्वजनिक दिखाएँ" : "Public on landing"}</span>
+                </label>
+              </div>
+              <div className="cv-form-row">
+                <label>Question (EN) *<input required minLength={3} value={faqDraft.question_en} onChange={(e) => setFaqDraft({ ...faqDraft, question_en: e.target.value })} placeholder="What are your OPD timings?" /></label>
+                <label>प्रश्न (HI)<input value={faqDraft.question_hi} onChange={(e) => setFaqDraft({ ...faqDraft, question_hi: e.target.value })} placeholder="OPD का समय क्या है?" /></label>
+              </div>
+              <div className="cv-form-row">
+                <label>Answer (EN) *<textarea required minLength={3} rows={2} value={faqDraft.answer_en} onChange={(e) => setFaqDraft({ ...faqDraft, answer_en: e.target.value })} /></label>
+                <label>उत्तर (HI)<textarea rows={2} value={faqDraft.answer_hi} onChange={(e) => setFaqDraft({ ...faqDraft, answer_hi: e.target.value })} /></label>
+              </div>
+              <div className="cv-inline-actions">
+                <button type="submit" className="cv-button cv-button-primary" disabled={saving}>
+                  {saving && <InlineSpinner />}
+                  {editingFaqId ? (hi ? "FAQ अपडेट करें" : "Update FAQ") : (hi ? "FAQ जोड़ें" : "Add FAQ")}
+                </button>
+                {editingFaqId && (
+                  <button type="button" className="cv-button cv-button-quiet" onClick={() => { setEditingFaqId(null); setFaqDraft(EMPTY_FAQ); }}>
+                    {hi ? "रद्द करें" : "Cancel edit"}
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {faqs.length === 0 ? (
+              <p className="cv-subtle">{hi ? "अभी कोई क्लिनिक FAQ नहीं जोड़ा गया है।" : "No clinic FAQs published yet."}</p>
+            ) : (
+              <div className="cv-public-dir-list">
+                {faqs.map((faq) => (
+                  <article key={faq.id} className="cv-public-dir-card">
+                    <div className="cv-public-dir-head">
+                      <div>
+                        <span className="cv-faq-cat">{faq.category}</span>{" "}
+                        <strong>{hi && faq.question_hi ? faq.question_hi : faq.question_en}</strong>
+                      </div>
+                      <span className="cv-badge">{faq.is_public ? (hi ? "सार्वजनिक" : "Public") : (hi ? "आंतरिक" : "Internal")}</span>
+                    </div>
+                    <p style={{ margin: "6px 0" }}>{hi && faq.answer_hi ? faq.answer_hi : faq.answer_en}</p>
+                    <div className="cv-inline-actions">
+                      <button type="button" className="cv-button cv-button-quiet" onClick={() => { setEditingFaqId(faq.id); setFaqDraft({ category: faq.category, question_en: faq.question_en, answer_en: faq.answer_en, question_hi: faq.question_hi, answer_hi: faq.answer_hi, is_active: faq.is_active, is_public: faq.is_public }); }}>
+                        {hi ? "संपादित करें" : "Edit"}
+                      </button>
+                      <button type="button" className="cv-button cv-button-quiet" onClick={() => deleteFaq(faq.id)}>
+                        {hi ? "हटाएँ" : "Delete"}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -874,6 +1080,113 @@ export default function ClinicPilotHub({ token, user, hospitals = [], language =
           )}
         </div>
       )}
+
+      {/* Centered Review & Publish Modal for Auto-FAQ Bilingual Draft (NEVER auto-published) */}
+      <Modal
+        isOpen={draftModalOpen && Boolean(faqDraftPreview)}
+        onClose={() => { if (!publishingDraft) setDraftModalOpen(false); }}
+        title={hi ? "द्विभाषी FAQ ड्राफ़्ट की समीक्षा व प्रकाशन" : "Review & Publish Bilingual FAQ Draft"}
+        size="large"
+        language={language}
+      >
+        {faqDraftPreview && (
+          <form className="cv-form" onSubmit={publishDraftFaq}>
+            <div className="cv-alert cv-alert-warning" style={{ marginBottom: "10px", fontSize: "0.85rem" }}>
+              {hi
+                ? `स्थिति: केवल ड्राफ़्ट (${faqDraftPreview.generated_by === "llm" ? "AI सहायक" : "निर्धारित टेम्पलेट"})। नीचे "प्रकाशित करें" पर क्लिक करने तक यह सार्वजनिक नहीं होगा।`
+                : `Status: Draft only (${faqDraftPreview.generated_by === "llm" ? "LLM drafted" : "deterministic template"}). Nothing is published to hospital_faqs until you explicitly confirm below.`}
+            </div>
+            <div className="cv-form-row">
+              <label>
+                {hi ? "श्रेणी" : "Category"}
+                <select
+                  value={faqDraftPreview.category}
+                  onChange={(e) => setFaqDraftPreview({ ...faqDraftPreview, category: e.target.value })}
+                >
+                  <option value="timings">Timings</option>
+                  <option value="fees">Fees</option>
+                  <option value="billing">Billing</option>
+                  <option value="insurance">Insurance</option>
+                  <option value="cancellation">Cancellation / Refund</option>
+                  <option value="policy">Policy</option>
+                  <option value="appointments">Appointments</option>
+                  <option value="pharmacy">Pharmacy / Refills</option>
+                  <option value="contact">Location / Contact</option>
+                  <option value="general">General</option>
+                </select>
+              </label>
+              <label className="cv-checkbox-row" style={{ alignSelf: "end" }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(faqDraftPreview.is_public)}
+                  onChange={(e) => setFaqDraftPreview({ ...faqDraftPreview, is_public: e.target.checked })}
+                />
+                <span>{hi ? "सार्वजनिक लैंडिंग पर दिखाएँ" : "Public on landing directory"}</span>
+              </label>
+            </div>
+            <div className="cv-form-row">
+              <label>
+                Question (EN) *
+                <input
+                  required
+                  minLength={3}
+                  maxLength={300}
+                  value={faqDraftPreview.question_en}
+                  onChange={(e) => setFaqDraftPreview({ ...faqDraftPreview, question_en: e.target.value })}
+                />
+              </label>
+              <label>
+                प्रश्न (HI) *
+                <input
+                  required
+                  minLength={3}
+                  maxLength={300}
+                  value={faqDraftPreview.question_hi}
+                  onChange={(e) => setFaqDraftPreview({ ...faqDraftPreview, question_hi: e.target.value })}
+                />
+              </label>
+            </div>
+            <div className="cv-form-row">
+              <label>
+                Answer (EN) *
+                <textarea
+                  required
+                  minLength={3}
+                  maxLength={1500}
+                  rows={4}
+                  value={faqDraftPreview.answer_en}
+                  onChange={(e) => setFaqDraftPreview({ ...faqDraftPreview, answer_en: e.target.value })}
+                />
+              </label>
+              <label>
+                उत्तर (HI) *
+                <textarea
+                  required
+                  minLength={3}
+                  maxLength={1500}
+                  rows={4}
+                  value={faqDraftPreview.answer_hi}
+                  onChange={(e) => setFaqDraftPreview({ ...faqDraftPreview, answer_hi: e.target.value })}
+                />
+              </label>
+            </div>
+            <div className="cv-inline-actions" style={{ justifyContent: "flex-end", marginTop: "8px" }}>
+              <button
+                type="button"
+                className="cv-button cv-button-quiet"
+                disabled={publishingDraft}
+                onClick={() => setDraftModalOpen(false)}
+              >
+                {hi ? "रद्द करें" : "Cancel"}
+              </button>
+              <button type="submit" className="cv-button cv-button-primary" disabled={publishingDraft}>
+                {publishingDraft && <InlineSpinner />}
+                {hi ? "क्लिनिक FAQ में प्रकाशित करें" : "Publish to Clinic FAQs"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </section>
   );
 }
