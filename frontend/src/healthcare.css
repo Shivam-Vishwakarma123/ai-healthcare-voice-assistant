@@ -618,7 +618,7 @@ html[data-theme="dark"] {
 @keyframes cv-toast-enter { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 639px) {
   .cv-toast-region {
-    top: 0.75rem;
+    top: 4.1rem;
     left: 50%;
     right: auto;
     transform: translateX(-50%);
