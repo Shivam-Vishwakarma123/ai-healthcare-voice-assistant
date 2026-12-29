@@ -22,6 +22,34 @@ class PatientService:
         obj = self.repository.get_by_id(db, patient_id, owner_user_id)
         if obj is None: raise ResourceNotFoundError("Patient not found.")
         return obj
+    def get_my_patient(self, db: Session, owner_user_id: int) -> Patient:
+        obj = self.repository.get_by_owner(db, owner_user_id)
+        if obj is None:
+            raise ResourceNotFoundError("Patient profile not found.")
+        return obj
+    def upsert_my_patient(self, db: Session, data: PatientUpdate, owner_user_id: int, default_name: str, default_email: str) -> Patient:
+        existing = self.repository.get_by_owner(db, owner_user_id)
+        if existing is not None:
+            return self.update_patient(db, existing.id, data, owner_user_id)
+        updates = data.model_dump(exclude_unset=True)
+        create_payload = PatientCreate(
+            full_name=updates.get("full_name") or default_name,
+            email=updates.get("email") or default_email,
+            age=updates["age"] if updates.get("age") is not None else 0,
+            gender=updates.get("gender") or "prefer_not_to_say",
+            blood_group=updates.get("blood_group"),
+            height_cm=updates.get("height_cm"),
+            weight_kg=updates.get("weight_kg"),
+            emergency_contact_name=updates.get("emergency_contact_name"),
+            emergency_contact_relation=updates.get("emergency_contact_relation"),
+            emergency_contact_phone=updates.get("emergency_contact_phone"),
+            chronic_conditions=updates.get("chronic_conditions") or [],
+            current_medications=updates.get("current_medications") or [],
+            preferred_language=updates.get("preferred_language") or "en",
+            preferred_consultation_mode=updates.get("preferred_consultation_mode") or "any",
+            abha_id=updates.get("abha_id"),
+        )
+        return self.create_patient(db, create_payload, owner_user_id)
     def update_patient(self, db: Session, patient_id: int, data: PatientUpdate, owner_user_id: int) -> Patient:
         obj = self.get_patient(db, patient_id, owner_user_id)
         updates = data.model_dump(exclude_unset=True)

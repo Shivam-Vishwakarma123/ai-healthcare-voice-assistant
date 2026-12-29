@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { apiRequest } from "../services/api";
+import CareIcon from "./CareIcons";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
@@ -355,10 +356,10 @@ export function AmbientScribe({
               </div>
             )}
             <div className="cv-emergency-hotlines">
-              <span>📞 {isHindi ? "आपातकालीन नंबर:" : "Emergency Helplines:"}</span>
-              <a href="tel:112" className="cv-hotline-btn">🚑 112 (National Emergency)</a>
-              <a href="tel:108" className="cv-hotline-btn">🏥 108 (Ambulance)</a>
-              <a href="tel:14416" className="cv-hotline-btn">🧠 14416 (Tele-MANAS Mental Health)</a>
+              <span className="cv-inline-icon-label"><CareIcon name="phone" size={14} /> {isHindi ? "आपातकालीन नंबर:" : "Emergency Helplines:"}</span>
+              <a href="tel:112" className="cv-hotline-btn"><CareIcon name="phone" size={13} /> 112 (National Emergency)</a>
+              <a href="tel:108" className="cv-hotline-btn"><CareIcon name="phone" size={13} /> 108 (Ambulance)</a>
+              <a href="tel:14416" className="cv-hotline-btn"><CareIcon name="phone" size={13} /> 14416 (Tele-MANAS Mental Health)</a>
             </div>
           </div>
         </div>
@@ -367,7 +368,7 @@ export function AmbientScribe({
       {/* Boundary / Self-Prescribing Warning */}
       {boundaryViolation && (
         <div className="cv-alert cv-alert-warning" role="alert" style={{ marginBottom: "16px" }}>
-          <span style={{ fontSize: "18px" }}>🛑</span>
+          <CareIcon name="shield" size={18} />
           <div>
             <strong>{isHindi ? "क्लिनिकल सीमा उल्लंघन:" : "Clinical Encounter Boundary Alert:"}</strong>
             <p style={{ margin: "4px 0 0" }}>{boundaryViolation}</p>

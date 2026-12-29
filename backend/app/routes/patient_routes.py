@@ -135,6 +135,33 @@ def list_patients(request: Request, skip: int = Query(0, ge=0), limit: int = Que
     return patients
 
 
+# Retrieves the authenticated patient's primary health profile.
+@router.get("/me", response_model=PatientRead)
+def get_my_patient_profile(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(patient_user),
+):
+    patient = patient_controller.get_me(db, user.id)
+    record_audit(db, request, "patient.me.read", actor=user, resource_type="patient", resource_id=patient.id)
+    db.commit()
+    return patient
+
+
+# Updates (or creates) the authenticated patient's primary health profile.
+@router.put("/me", response_model=PatientRead)
+def upsert_my_patient_profile(
+    payload: PatientUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(patient_user),
+):
+    patient = patient_controller.upsert_me(db, payload, user)
+    record_audit(db, request, "patient.me.update", actor=user, resource_type="patient", resource_id=patient.id)
+    db.commit()
+    return patient
+
+
 # Retrieves patient demographic details, emergency contacts, and blood group info.
 @router.get("/{patient_id}", response_model=PatientRead)
 def get_patient(patient_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(patient_user)):

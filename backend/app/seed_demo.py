@@ -255,6 +255,31 @@ def _get_or_create_patients(db: Session) -> tuple[list[User], int, int]:
     users_created = 0
     profiles_created = 0
     genders = ("female", "male", "other", "prefer_not_to_say")
+    blood_groups = ("O+", "A+", "B+", "AB+", "O-", "A-", "B+", "O+")
+    relations = ("Spouse", "Parent", "Sibling", "Adult child", "Caregiver")
+    consultation_modes = ("any", "in_person", "online")
+    emergency_names = (
+        "Kavita Sharma", "Rohan Verma", "Meena Patel", "Suresh Nair",
+        "Anjali Gupta", "Vikram Rao", "Priya Iyer", "Arjun Mehta",
+    )
+    condition_presets = (
+        [],
+        ["Hypertension"],
+        ["Asthma"],
+        ["Type 2 diabetes"],
+        ["Hypothyroidism"],
+        ["Migraine"],
+        ["Hypertension", "Type 2 diabetes"],
+    )
+    medication_presets = (
+        [],
+        ["Telmisartan 40 mg daily (self-reported)"],
+        ["Salbutamol inhaler as needed (self-reported)"],
+        ["Metformin 500 mg daily (self-reported)"],
+        ["Levothyroxine 50 mcg morning (self-reported)"],
+        ["Vitamin D3 weekly supplement (self-reported)"],
+        ["Amlodipine 5 mg daily (self-reported)"],
+    )
     for index, full_name in enumerate(PATIENT_NAMES, start=1):
         email = f"patient{index:02d}@demo.carevoice.test"
         phone = f"+120255501{index + 9:02d}"
@@ -266,6 +291,19 @@ def _get_or_create_patients(db: Session) -> tuple[list[User], int, int]:
             phone_number=phone,
         )
         users_created += int(created)
+        synthetic_health = {
+            "blood_group": blood_groups[(index - 1) % len(blood_groups)],
+            "height_cm": float(152 + (index * 3) % 34),
+            "weight_kg": float(50 + (index * 4) % 42),
+            "emergency_contact_name": emergency_names[(index - 1) % len(emergency_names)],
+            "emergency_contact_relation": relations[(index - 1) % len(relations)],
+            "emergency_contact_phone": f"+91980000{index:04d}",
+            "chronic_conditions": list(condition_presets[(index - 1) % len(condition_presets)]),
+            "current_medications": list(medication_presets[(index - 1) % len(medication_presets)]),
+            "preferred_language": "hi" if index % 4 == 0 else "en",
+            "preferred_consultation_mode": consultation_modes[(index - 1) % len(consultation_modes)],
+            "abha_id": f"91-{(1000 + index):04d}-{(2000 + index * 7):04d}-{(3000 + index * 11):04d}",
+        }
         profile = db.scalar(select(Patient).where(Patient.owner_user_id == user.id))
         if profile is None:
             conflicting_profile = db.scalar(select(Patient.id).where(Patient.email == email))
@@ -278,11 +316,15 @@ def _get_or_create_patients(db: Session) -> tuple[list[User], int, int]:
                     email=email,
                     age=24 + (index * 3) % 47,
                     gender=genders[(index - 1) % len(genders)],
+                    **synthetic_health,
                 )
             )
             profiles_created += 1
         elif profile.email != email:
             raise ValueError(f"Existing patient profile does not match its demo account: {email}")
+        elif profile.blood_group is None:
+            for field_name, field_value in synthetic_health.items():
+                setattr(profile, field_name, field_value)
         patients.append(user)
     db.flush()
     return patients, users_created, profiles_created

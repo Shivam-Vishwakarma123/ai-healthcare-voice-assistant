@@ -2,6 +2,7 @@ import { useState } from "react";
 import { apiRequest } from "../services/api";
 import { useToast } from "./ToastProvider";
 import Modal from "./Modal";
+import CareIcon from "./CareIcons";
 import { InlineSpinner, ThinkingIndicator } from "./Loaders";
 
 // Accessible detailed summary modal displaying deterministic triage guidance, red flags, and next steps.
@@ -429,7 +430,7 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
           {result.recommended_doctors?.length > 0 && (
             <div className="cv-doctor-recommendations">
               <div className="cv-doctor-recommendations-title">
-                <span>🩺</span>
+                <CareIcon name="stethoscope" size={15} />
                 <span>
                   {hi ? "उपलब्ध सत्यापित विशेषज्ञ:" : "Verified Clinicians in Directory:"}
                 </span>
@@ -441,7 +442,10 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                       <h4 className="cv-doctor-card-name">{/^dr\.?\s/i.test(String(doc.doctor_name || "").trim()) ? doc.doctor_name : `Dr. ${doc.doctor_name}`}</h4>
                       <div className="cv-doctor-card-specialty">{doc.specialty}</div>
                       {doc.hospital_name && (
-                        <div className="cv-doctor-card-hospital">🏥 {doc.hospital_name}</div>
+                        <div className="cv-doctor-card-hospital">
+                          <CareIcon name="building" size={12} />
+                          <span>{doc.hospital_name}</span>
+                        </div>
                       )}
                     </div>
                     {doc.match_reasons?.length > 0 && (

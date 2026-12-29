@@ -2255,7 +2255,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate }) {
                         </div>
                         <div style={{ fontSize: "13px", color: "var(--cv-text-secondary)" }}>
                           <strong>Recorded Reaction: </strong>
-                          {al.reaction_details || al.notes || "Hypersensitivity / severe allergic reaction"}
+                          {al.reaction || al.reaction_details || al.notes || "Hypersensitivity / severe allergic reaction"}
                         </div>
                       </div>
                       <button

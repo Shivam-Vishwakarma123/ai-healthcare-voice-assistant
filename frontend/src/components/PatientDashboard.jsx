@@ -6,6 +6,7 @@ import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
 import ModalPortal from "./ModalPortal";
 import { RefreshIcon } from "./NavIcons";
+import CareIcon from "./CareIcons";
 import "../patientDashboard.css";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
@@ -495,15 +496,15 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             </h1>
             <div className="cv-patient-badges">
               <span className="cv-patient-badge">
-                <span>🆔</span>
+                <CareIcon name="shield" size={13} />
                 <span>CV-{user?.id ? String(user.id).padStart(6, "0") : "000003"}</span>
               </span>
               <span className="cv-patient-badge">
-                <span>👤</span>
+                <CareIcon name="user" size={13} />
                 <span>{patient ? `${patient.gender}, ${patient.age}y` : (isHindi ? "प्रोफ़ाइल अपूर्ण" : "Profile setup pending")}</span>
               </span>
               <span className="cv-patient-badge">
-                <span>⏱️</span>
+                <CareIcon name="history" size={13} />
                 <span>{isHindi ? "अंतिम अपडेट" : "Last updated"} {new Intl.DateTimeFormat(isHindi ? "hi-IN" : "en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(lastUpdated)} IST</span>
               </span>
             </div>
@@ -533,7 +534,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               disabled={downloadingId === "passport"}
               title="Download official comprehensive PDF Health Passport with QR verification"
             >
-              <span aria-hidden="true">{downloadingId === "passport" ? <InlineSpinner /> : "📥"}</span>
+              <span aria-hidden="true">{downloadingId === "passport" ? <InlineSpinner /> : <CareIcon name="download" size={15} />}</span>
               <span>{downloadingId === "passport" ? "Downloading…" : (isHindi ? "स्वास्थ्य पासपोर्ट PDF" : "Health Passport PDF")}</span>
             </button>
           </div>
@@ -561,7 +562,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
           aria-label="Clinical status alert summary"
         >
           <div className="cv-status-banner-icon" aria-hidden="true">
-            {counts.allergies > 0 ? "⚠️" : "🩺"}
+            <CareIcon name={counts.allergies > 0 ? "alert" : "stethoscope"} size={18} />
           </div>
           <div className="cv-status-banner-content">
             <span className="cv-status-banner-title">
@@ -581,7 +582,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             className="cv-action-pill"
             onClick={() => onNavigate("Symptom check")}
           >
-            <span className="cv-action-pill-icon" aria-hidden="true">✳️</span>
+            <span className="cv-action-pill-icon" aria-hidden="true"><CareIcon name="activity" size={16} /></span>
             <span>{isHindi ? "लक्षण जाँचें" : "Check Symptoms"}</span>
           </button>
           <button
@@ -589,7 +590,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             className="cv-action-pill"
             onClick={() => setShowLogModal(true)}
           >
-            <span className="cv-action-pill-icon" aria-hidden="true">➕</span>
+            <span className="cv-action-pill-icon" aria-hidden="true"><CareIcon name="plus" size={16} /></span>
             <span>{isHindi ? "वाइटल्स दर्ज करें" : "Log Vitals"}</span>
           </button>
           <button
@@ -597,7 +598,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             className="cv-action-pill"
             onClick={() => onNavigate("Find care")}
           >
-            <span className="cv-action-pill-icon" aria-hidden="true">📅</span>
+            <span className="cv-action-pill-icon" aria-hidden="true"><CareIcon name="calendar" size={16} /></span>
             <span>{isHindi ? "अपॉइंटमेंट बुक करें" : "Book Doctor"}</span>
           </button>
           <button
@@ -605,7 +606,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             className="cv-action-pill"
             onClick={() => onNavigate("Health records")}
           >
-            <span className="cv-action-pill-icon" aria-hidden="true">📁</span>
+            <span className="cv-action-pill-icon" aria-hidden="true"><CareIcon name="folder" size={16} /></span>
             <span>{isHindi ? "सभी रिकॉर्ड्स" : "All Records"}</span>
           </button>
           <button
@@ -613,7 +614,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             className="cv-action-pill"
             onClick={() => onNavigate("Assistant")}
           >
-            <span className="cv-action-pill-icon" aria-hidden="true">🎙️</span>
+            <span className="cv-action-pill-icon" aria-hidden="true"><CareIcon name="mic" size={16} /></span>
             <span>{isHindi ? "AI वॉइस सहायक" : "Voice Assistant"}</span>
           </button>
         </nav>
@@ -635,7 +636,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             aria-label={`Upcoming visits: ${counts.upcoming_appointments || 0}. Click to view appointment schedule.`}
           >
             <div className="cv-metric-top">
-              <span className="cv-metric-icon-box" aria-hidden="true">📅</span>
+              <span className="cv-metric-icon-box" aria-hidden="true"><CareIcon name="calendar" size={16} /></span>
               <span className="cv-metric-badge success">{isHindi ? "शेड्यूल" : "Scheduled"}</span>
             </div>
             <strong className="cv-metric-number">{counts.upcoming_appointments ?? 0}</strong>
@@ -676,7 +677,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             aria-label={`Recorded allergies: ${counts.allergies || 0}. Click to inspect safety profile.`}
           >
             <div className="cv-metric-top">
-              <span className="cv-metric-icon-box" aria-hidden="true">⚠️</span>
+              <span className="cv-metric-icon-box" aria-hidden="true"><CareIcon name="alert" size={16} /></span>
               <span className={`cv-metric-badge ${counts.allergies > 0 ? "alert" : "success"}`}>
                 {counts.allergies > 0 ? (isHindi ? "अलर्ट" : "Active") : (isHindi ? "सुरक्षित" : "Clear")}
               </span>
@@ -700,7 +701,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             aria-label={`Lab & diagnostic reports: ${counts.documents || 0}. Click to view laboratory panels.`}
           >
             <div className="cv-metric-top">
-              <span className="cv-metric-icon-box" aria-hidden="true">🔬</span>
+              <span className="cv-metric-icon-box" aria-hidden="true"><CareIcon name="flask" size={16} /></span>
               <span className="cv-metric-badge neutral">{isHindi ? "सत्यापित" : "Verified"}</span>
             </div>
             <strong className="cv-metric-number">{counts.documents ?? 0}</strong>
@@ -719,7 +720,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             aria-label={`Health observations: ${counts.vitals || 0}. Click to open longitudinal vitals chart.`}
           >
             <div className="cv-metric-top">
-              <span className="cv-metric-icon-box" aria-hidden="true">❤️</span>
+              <span className="cv-metric-icon-box" aria-hidden="true"><CareIcon name="heart" size={16} /></span>
               <span className="cv-metric-badge success">{isHindi ? "ट्रैक किया" : "Tracked"}</span>
             </div>
             <strong className="cv-metric-number">{counts.vitals ?? 0}</strong>
@@ -738,7 +739,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             aria-label={`AI assessments: ${counts.assessments || 0}. Click to view triage evaluations.`}
           >
             <div className="cv-metric-top">
-              <span className="cv-metric-icon-box" aria-hidden="true">📑</span>
+              <span className="cv-metric-icon-box" aria-hidden="true"><CareIcon name="file" size={16} /></span>
               <span className="cv-metric-badge neutral">{isHindi ? "एआई ट्राइएज" : "Synthesized"}</span>
             </div>
             <strong className="cv-metric-number">{counts.assessments ?? 0}</strong>
@@ -760,7 +761,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             aria-label={`Follow-up instructions: ${overview?.follow_up_tasks?.length || 0}. Click to view care plan tasks.`}
           >
             <div className="cv-metric-top">
-              <span className="cv-metric-icon-box" aria-hidden="true">🩺</span>
+              <span className="cv-metric-icon-box" aria-hidden="true"><CareIcon name="stethoscope" size={16} /></span>
               <span className="cv-metric-badge success">{isHindi ? "सक्रिय" : "Active"}</span>
             </div>
             <strong className="cv-metric-number">{overview?.follow_up_tasks?.length ?? (notes.length ? 3 : 0)}</strong>
@@ -779,7 +780,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
             aria-label={`Total health records: ${counts.total_records || 0}. Click to view longitudinal timeline.`}
           >
             <div className="cv-metric-top">
-              <span className="cv-metric-icon-box" aria-hidden="true">⏱️</span>
+              <span className="cv-metric-icon-box" aria-hidden="true"><CareIcon name="history" size={16} /></span>
               <span className="cv-metric-badge neutral">{isHindi ? "ऑडिटेड" : "Audited"}</span>
             </div>
             <strong className="cv-metric-number">{counts.total_records ?? 0}</strong>

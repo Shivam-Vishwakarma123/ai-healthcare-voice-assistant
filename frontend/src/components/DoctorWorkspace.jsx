@@ -5,6 +5,7 @@ import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
 import { AmbientScribe } from "./AmbientScribe";
 import Modal from "./Modal";
+import CareIcon from "./CareIcons";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, SkeletonLoader, TopProgressBar } from "./Loaders";
 
@@ -524,7 +525,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
 
       {activeAllergies.length > 0 && (
         <div className="cv-sticky-allergy-banner" role="alert">
-          <span aria-hidden="true">🚨</span>
+          <CareIcon name="shield" size={16} />
           <div>
             <strong>{isHindi ? "सक्रिय एलर्जी चेतावनी:" : "ACTIVE ALLERGY ALERT:"}</strong>{" "}
             {activeAllergies.map((a) => `${a.allergen_or_condition} (${a.severity})`).join(" · ")}
@@ -533,24 +534,25 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
       )}
 
       {/* Navigation Sub-Tabs */}
-      <div style={{ display: "flex", gap: "0.5rem", borderBottom: "1px solid var(--border-color)", paddingBottom: "0.5rem", marginBottom: "1.5rem", overflowX: "auto" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", borderBottom: "1px solid var(--border-color)", paddingBottom: "0.65rem", marginBottom: "1.5rem" }}>
         {[
-          { id: "overview", label: isHindi ? "सिंहावलोकन" : "Clinician Overview", icon: "📊" },
-          { id: "patients", label: isHindi ? "सौंपे गए मरीज" : "Assigned Patients", icon: "👥", count: workspace?.assigned_patients?.length },
-          { id: "scribe", label: isHindi ? "एम्बिएंट स्क्राइब" : "Ambient Scribe", icon: "🎙️" },
-          { id: "notes", label: isHindi ? "क्लिनिकल नोट्स" : "Clinical Notes", icon: "✍️" },
-          { id: "protocols", label: isHindi ? "प्रोटोकॉल मॉनिटर" : "Protocol Monitor", icon: "⚡" },
-          { id: "prescribe", label: isHindi ? "पर्चा लेखक (Rx)" : "Prescription Builder", icon: "℞" },
-          { id: "inbox", label: isHindi ? "AI आकलन इनबॉक्स" : "AI Assessment Inbox", icon: "📥", count: workspace?.recent_ai_assessments?.length },
-          { id: "history", label: isHindi ? "मरीज इतिहास" : "Patient Longitudinal History", icon: "📋" },
+          { id: "overview", label: isHindi ? "सिंहावलोकन" : "Clinician Overview", icon: "chart" },
+          { id: "patients", label: isHindi ? "सौंपे गए मरीज" : "Assigned Patients", icon: "users", count: workspace?.assigned_patients?.length },
+          { id: "scribe", label: isHindi ? "एम्बिएंट स्क्राइब" : "Ambient Scribe", icon: "mic" },
+          { id: "notes", label: isHindi ? "क्लिनिकल नोट्स" : "Clinical Notes", icon: "pen" },
+          { id: "protocols", label: isHindi ? "प्रोटोकॉल मॉनिटर" : "Protocol Monitor", icon: "zap" },
+          { id: "prescribe", label: isHindi ? "पर्चा लेखक (Rx)" : "Prescription Builder", icon: "pill" },
+          { id: "inbox", label: isHindi ? "AI आकलन इनबॉक्स" : "AI Assessment Inbox", icon: "inbox", count: workspace?.recent_ai_assessments?.length },
+          { id: "history", label: isHindi ? "मरीज इतिहास" : "Patient Longitudinal History", icon: "clipboard" },
         ].map((tab) => (
           <button
             key={tab.id}
             className={`cv-btn ${activeTab === tab.id ? "cv-btn-primary" : "cv-btn-ghost"}`}
-            style={{ borderRadius: "20px", fontSize: "0.9rem", padding: "0.4rem 0.9rem", whiteSpace: "nowrap" }}
+            style={{ display: "inline-flex", alignItems: "center", gap: "6px", borderRadius: "999px", fontSize: "0.86rem", padding: "0.42rem 0.9rem", whiteSpace: "nowrap", flexShrink: 0 }}
             onClick={() => setActiveTab(tab.id)}
           >
-            {tab.icon} {tab.label} {tab.count !== undefined ? `(${tab.count})` : ""}
+            <CareIcon name={tab.icon} size={14} />
+            <span>{tab.label}{tab.count !== undefined ? ` (${tab.count})` : ""}</span>
           </button>
         ))}
       </div>
@@ -1551,7 +1553,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                 {/* Pre-Flight Prescription Safety Validation */}
                 <div style={{ marginTop: "1.2rem", padding: "14px", background: "var(--cv-surface-soft)", borderRadius: "8px", border: "1px solid var(--cv-border)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "8px" }}>
-                    <span style={{ fontSize: "0.9rem", fontWeight: "700" }}>🛡️ Safety & Allergy Contraindication Check</span>
+                    <span className="cv-inline-icon-label" style={{ fontSize: "0.9rem", fontWeight: "700" }}><CareIcon name="shield" size={15} /> Safety & Allergy Contraindication Check</span>
                     <button
                       type="button"
                       className="cv-btn cv-btn-xs cv-btn-secondary"
@@ -1566,7 +1568,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                     <div style={{ marginTop: "8px" }}>
                       {rxValidation.hard_blocks?.length > 0 && (
                         <div className="cv-alert cv-alert-danger" style={{ marginBottom: "8px" }}>
-                          <strong>🚨 HARD CONTRAINDICATION BLOCK:</strong>
+                          <strong className="cv-inline-icon-label"><CareIcon name="shield" size={14} /> HARD CONTRAINDICATION BLOCK:</strong>
                           <ul style={{ margin: "4px 0", paddingLeft: "20px" }}>
                             {rxValidation.hard_blocks.map((b, i) => <li key={i}>{b}</li>)}
                           </ul>
@@ -1574,7 +1576,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                       )}
                       {rxValidation.warnings?.length > 0 && (
                         <div className="cv-alert cv-alert-warning" style={{ marginBottom: "8px" }}>
-                          <strong>⚠️ Cross-Reactivity & Interaction Warnings:</strong>
+                          <strong className="cv-inline-icon-label"><CareIcon name="alert" size={14} /> Cross-Reactivity & Interaction Warnings:</strong>
                           <ul style={{ margin: "4px 0", paddingLeft: "20px" }}>
                             {rxValidation.warnings.map((w, i) => <li key={i}>{w}</li>)}
                           </ul>
@@ -1582,15 +1584,15 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                       )}
                       {rxValidation.duplicate_classes?.length > 0 && (
                         <div className="cv-alert cv-alert-warning" style={{ marginBottom: "8px" }}>
-                          <strong>⚠️ Duplicate Medication Classes:</strong>
+                          <strong className="cv-inline-icon-label"><CareIcon name="alert" size={14} /> Duplicate Medication Classes:</strong>
                           <ul style={{ margin: "4px 0", paddingLeft: "20px" }}>
                             {rxValidation.duplicate_classes.map((d, i) => <li key={i}>{d}</li>)}
                           </ul>
                         </div>
                       )}
                       {rxValidation.is_safe && (
-                        <div className="cv-badge cv-badge-routine" style={{ display: "inline-block", padding: "6px 12px" }}>
-                          ✓ All medications cleared against recorded patient allergies and clinical safety rules.
+                        <div className="cv-badge cv-badge-routine cv-inline-icon-label" style={{ padding: "6px 12px" }}>
+                          <CareIcon name="check" size={14} /> All medications cleared against recorded patient allergies and clinical safety rules.
                         </div>
                       )}
                     </div>
@@ -1602,7 +1604,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                   if (!liveConflicts.length) return null;
                   return (
                     <div className="cv-alert cv-alert-danger" style={{ marginTop: "0.9rem" }} role="alert">
-                      <strong>🚨 {isHindi ? "दवा-एलर्जी टकराव चेतावनी:" : "LIVE DRUG–ALLERGY CONFLICT DETECTED:"}</strong>
+                      <strong className="cv-inline-icon-label"><CareIcon name="shield" size={14} /> {isHindi ? "दवा-एलर्जी टकराव चेतावनी:" : "LIVE DRUG–ALLERGY CONFLICT DETECTED:"}</strong>
                       <ul style={{ margin: "4px 0 0", paddingLeft: "20px" }}>
                         {liveConflicts.map((msg) => <li key={msg}>{msg}</li>)}
                       </ul>
@@ -1612,13 +1614,13 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
 
                 {lastSignedRx && (
                   <div className="cv-alert cv-alert-success" style={{ marginTop: "0.9rem", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                    <span>✅ {isHindi ? `पर्चा ${lastSignedRx.prescription_number} हस्ताक्षरित हो गया है।` : `Signed Rx ${lastSignedRx.prescription_number} is finalized.`}</span>
+                    <span className="cv-inline-icon-label"><CareIcon name="check" size={15} /> {isHindi ? `पर्चा ${lastSignedRx.prescription_number} हस्ताक्षरित हो गया है।` : `Signed Rx ${lastSignedRx.prescription_number} is finalized.`}</span>
                     <button
                       type="button"
                       className="cv-btn cv-btn-xs cv-btn-primary cv-btn-download"
                       onClick={() => downloadBinary(`/records/prescriptions/${lastSignedRx.id}/pdf`, `rx-${lastSignedRx.prescription_number}.pdf`)}
                     >
-                      📄 {isHindi ? "हस्ताक्षरित Rx PDF डाउनलोड करें" : "Download Signed Rx PDF"}
+                      <CareIcon name="file" size={14} /> {isHindi ? "हस्ताक्षरित Rx PDF डाउनलोड करें" : "Download Signed Rx PDF"}
                     </button>
                   </div>
                 )}

@@ -60,7 +60,43 @@ const PublicTriageModal = lazy(() =>
   import("./components/LandingCareModals").then((mod) => ({ default: mod.PublicTriageModal })),
 );
 
-const emptyProfile = { full_name: "", email: "", age: "", gender: "prefer_not_to_say" };
+const emptyProfile = {
+  full_name: "",
+  email: "",
+  age: "",
+  gender: "prefer_not_to_say",
+  blood_group: "",
+  height_cm: "",
+  weight_kg: "",
+  emergency_contact_name: "",
+  emergency_contact_relation: "",
+  emergency_contact_phone: "",
+  chronic_conditions: [],
+  current_medications: [],
+  preferred_language: "en",
+  preferred_consultation_mode: "any",
+  abha_id: "",
+};
+
+function mapPatientToProfile(patient) {
+  return {
+    full_name: patient.full_name || "",
+    email: patient.email || "",
+    age: patient.age != null ? String(patient.age) : "",
+    gender: patient.gender || "prefer_not_to_say",
+    blood_group: patient.blood_group || "",
+    height_cm: patient.height_cm != null ? String(patient.height_cm) : "",
+    weight_kg: patient.weight_kg != null ? String(patient.weight_kg) : "",
+    emergency_contact_name: patient.emergency_contact_name || "",
+    emergency_contact_relation: patient.emergency_contact_relation || "",
+    emergency_contact_phone: patient.emergency_contact_phone || "",
+    chronic_conditions: Array.isArray(patient.chronic_conditions) ? patient.chronic_conditions : [],
+    current_medications: Array.isArray(patient.current_medications) ? patient.current_medications : [],
+    preferred_language: patient.preferred_language || "en",
+    preferred_consultation_mode: patient.preferred_consultation_mode || "any",
+    abha_id: patient.abha_id || "",
+  };
+}
 
 // Safely retrieves a key from localStorage with exception resilience and default fallback.
 function storageGet(key, fallback = "") {
@@ -246,8 +282,7 @@ export default function App() {
           setError("Your browser could not save session details. The current session is still active.");
         }
         if (patientRows[0]) {
-          const patient = patientRows[0];
-          setProfile({ full_name: patient.full_name, email: patient.email, age: String(patient.age), gender: patient.gender });
+          setProfile(mapPatientToProfile(patientRows[0]));
         } else {
           setProfile({ ...emptyProfile, full_name: account.full_name, email: account.email });
         }
@@ -544,30 +579,46 @@ export default function App() {
     }
   }
 
-  // Persists patient demographic profile information to the backend API.
+  // Persists patient demographic & health profile information to the backend API.
   async function saveProfile(event) {
     event.preventDefault();
     setBusy(true);
     setError("");
     setNotice("");
-    const data = { ...profile, age: Number(profile.age) };
+    const data = {
+      full_name: profile.full_name,
+      email: profile.email || user?.email || "",
+      age: Number(profile.age),
+      gender: profile.gender,
+      blood_group: profile.blood_group ? profile.blood_group : null,
+      height_cm: profile.height_cm !== "" && profile.height_cm != null ? Number(profile.height_cm) : null,
+      weight_kg: profile.weight_kg !== "" && profile.weight_kg != null ? Number(profile.weight_kg) : null,
+      emergency_contact_name: profile.emergency_contact_name?.trim() || null,
+      emergency_contact_relation: profile.emergency_contact_relation?.trim() || null,
+      emergency_contact_phone: profile.emergency_contact_phone?.trim() || null,
+      chronic_conditions: Array.isArray(profile.chronic_conditions) ? profile.chronic_conditions : [],
+      current_medications: Array.isArray(profile.current_medications) ? profile.current_medications : [],
+      preferred_language: profile.preferred_language || "en",
+      preferred_consultation_mode: profile.preferred_consultation_mode || "any",
+      abha_id: profile.abha_id?.trim() || null,
+    };
     try {
       const saved = patients[0]
         ? await apiRequest(`/patients/${patients[0].id}`, token, { method: "PATCH", body: JSON.stringify(data) })
         : await apiRequest("/patients/", token, { method: "POST", body: JSON.stringify(data) });
       setPatients([saved]);
-      setProfile({ full_name: saved.full_name, email: saved.email, age: String(saved.age), gender: saved.gender });
-      setNotice("Your health profile was saved.");
+      setProfile(mapPatientToProfile(saved));
+      setNotice(language === "hi" ? "आपकी स्वास्थ्य प्रोफ़ाइल सेव हो गई।" : "Your health profile was saved.");
     } catch (reason) {
-      setError(reason.message || "Your profile could not be saved.");
+      setError(reason.message || (language === "hi" ? "आपकी प्रोफ़ाइल सेव नहीं हो सकी।" : "Your profile could not be saved."));
     } finally {
       setBusy(false);
     }
   }
 
-  // Deletes the active patient demographic profile following explicit user confirmation.
+  // Deletes the active patient health profile (confirmed inside ModalPortal dialog).
   async function deleteProfile() {
-    if (!patients[0] || !window.confirm(language === "hi" ? "क्या आप अपनी स्वास्थ्य प्रोफ़ाइल हटाना चाहते हैं?" : "Delete your patient profile? This cannot be undone.")) return;
+    if (!patients[0]) return;
     setError("");
     setNotice("");
     try {
@@ -576,7 +627,7 @@ export default function App() {
       setProfile({ ...emptyProfile, full_name: user.full_name, email: user.email });
       setNotice(language === "hi" ? "आपकी प्रोफ़ाइल हटा दी गई है।" : "Your patient profile was deleted.");
     } catch (reason) {
-      setError(reason.message || "Your profile could not be deleted.");
+      setError(reason.message || (language === "hi" ? "आपकी प्रोफ़ाइल हटाई नहीं जा सकी।" : "Your profile could not be deleted."));
     }
   }
 
@@ -750,10 +801,10 @@ export default function App() {
             <button className="cv-mobile-signout" onClick={signOut}>{isHindi ? "बाहर जाएँ" : "Sign out"}</button>
           </div>
         </header>
-        <div className="cv-content">
+        <div className={`cv-content ${safePage === "Assistant" ? "cv-content-assistant" : ""}`}>
           {accountLoading ? <PageLoader label={isHindi ? "आपका खाता लोड हो रहा है…" : "Loading your account…"} metricCount={4} rowCount={3} /> : (
             <Suspense fallback={<PageLoader label={isHindi ? "मॉड्यूल लोड हो रहा है…" : "Loading workspace module…"} metricCount={3} rowCount={3} />}>
-              <div key={safePage} className="cv-view-enter">
+              <div key={safePage} className={safePage === "Assistant" ? "cv-view-enter cv-view-assistant" : "cv-view-enter"}>
                 {safePage === "Overview" && isPatient && <DashboardPage user={user} patient={patients[0]} token={token} onNavigate={handleNavClick} language={language} />}
                 {safePage === "Provider dashboard" && isPageAllowedForRole(user?.role, "Provider dashboard") && <ProviderDashboardPage user={user} token={token} onUserUpdated={updateCurrentUser} language={language} onNavigate={handleNavClick} onQueueUpdated={refreshNavBadges} />}
                 {safePage === "Doctor workspace" && isDoctor && <DoctorWorkspace token={token} user={user} language={language} onNavigate={handleNavClick} />}
@@ -763,7 +814,7 @@ export default function App() {
                 {safePage === "Health records" && isPatient && <PatientHealthRecords token={token} user={user} language={language} onNavigate={handleNavClick} />}
                 {safePage === "Symptom check" && isPatient && <TriagePage language={language} onNavigate={handleNavClick} onAskAssistant={handleTriageAskAssistant} onExploreSpecialty={handleTriageExploreSpecialty} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} />}
                 {safePage === "Assistant" && isPatient && <><ScreenTitle title={isHindi ? "CareVoice सहायक" : "CareVoice assistant"} description={isHindi ? "सामान्य स्वास्थ्य जानकारी, लाइव डॉक्टर स्लॉट, क्लिनिक FAQ व स्टाफ हैंडऑफ़ के लिए लिखें या बोलें।" : "Type or speak for multi-turn intake, live IST slots, clinic FAQs, refill-request routing, or warm staff handoff."} /><VoiceAssistant token={token} user={user} language={language} onNavigate={handleNavClick} initialPrompt={assistantPromptPrefill} onInitialPromptConsumed={() => setAssistantPromptPrefill("")} onBookDoctor={(doc) => { setBookingDoctorPrefill(doc); handleNavClick("Find care"); }} /></>}
-                {safePage === "Profile" && isPatient && <ProfilePage profile={profile} setProfile={setProfile} patient={patients[0]} busy={busy} onSave={saveProfile} onDelete={deleteProfile} token={token} user={user} onUserUpdated={updateCurrentUser} language={language} />}
+                {safePage === "Profile" && isPatient && <ProfilePage profile={profile} setProfile={setProfile} patient={patients[0]} busy={busy} onSave={saveProfile} onDelete={deleteProfile} token={token} user={user} onUserUpdated={updateCurrentUser} language={language} onNavigate={handleNavClick} />}
                 {safePage === "Privacy" && isPatient && <DPDPPrivacyCenter token={token} user={user} language={language} onNavigate={handleNavClick} />}
                 {safePage === "Notifications" && isPageAllowedForRole(user?.role, "Notifications") && <NotificationsPage token={token} user={user} onUserUpdated={updateCurrentUser} language={language} onUnreadChange={setUnreadNotifications} />}
                 {safePage === "Billing" && canAccessBilling && <Billing token={token} user={user} language={language} target={billingRequest} onTargetHandled={() => setBillingRequest(null)} />}
@@ -839,17 +890,23 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
   return (
     <main className="cv-public-shell" ref={landingRef}>
       <header className="cv-public-header">
-        <a className="cv-brand" href="#home" onClick={(event) => { event.preventDefault(); setMode("landing"); }}>
-          <span className="cv-brand-mark" aria-hidden="true">✚</span>
-          <span>CareVoice<small>HEALTH</small></span>
-        </a>
+        <div className="cv-public-brand-row">
+          <a className="cv-brand" href="#home" onClick={(event) => { event.preventDefault(); setMode("landing"); }}>
+            <span className="cv-brand-mark" aria-hidden="true">✚</span>
+            <span>CareVoice<small>HEALTH</small></span>
+          </a>
+        </div>
         <nav className="cv-public-nav" aria-label={hi ? "मुख्य मेनू" : "Main menu"}>
           {mode === "landing" && <><a href="#care">{hi ? "देखभाल सेवाएँ" : "Care services"}</a><a href="#clinics">{hi ? "क्लिनिक पायलट" : "For clinics"}</a><a href="#safety">{hi ? "सुरक्षा पहले" : "Safety first"}</a></>}
-          <LanguageToggle language={language} setLanguage={setLanguage} />
-          <ThemeSelector theme={theme} setTheme={setTheme} language={language} />
-          <button className="cv-button cv-button-quiet" onClick={() => setMode("login")}>{hi ? "साइन इन" : "Sign in"}</button>
-          <button className="cv-button cv-button-primary" onClick={() => setMode("register")}>{hi ? "खाता बनाएँ" : "Create account"}</button>
-          {bootstrapStatus.setup_available === true && <button className="cv-button cv-button-quiet" onClick={() => setMode("bootstrap")}>{hi ? "प्रारंभिक व्यवस्थापक सेटअप" : "Initial administrator setup"}</button>}
+          <div className="cv-public-nav-controls">
+            <LanguageToggle language={language} setLanguage={setLanguage} />
+            <ThemeSelector theme={theme} setTheme={setTheme} language={language} />
+          </div>
+          <div className="cv-public-auth-actions">
+            <button className="cv-button cv-button-quiet" onClick={() => setMode("login")}>{hi ? "साइन इन" : "Sign in"}</button>
+            <button className="cv-button cv-button-primary" onClick={() => setMode("register")}>{hi ? "खाता बनाएँ" : "Create account"}</button>
+            {bootstrapStatus.setup_available === true && <button className="cv-button cv-button-quiet cv-public-bootstrap-btn" onClick={() => setMode("bootstrap")}>{hi ? "प्रारंभिक व्यवस्थापक सेटअप" : "Initial administrator setup"}</button>}
+          </div>
         </nav>
       </header>
       {mode === "landing" ? (
@@ -1081,9 +1138,9 @@ function ThemeSelector({ theme, setTheme, language }) {
         value={theme}
         onChange={(event) => setTheme(event.target.value)}
       >
-        <option value="system">{hi ? "🌓 सिस्टम (स्वतः)" : "🌓 System (auto)"}</option>
-        <option value="light">{hi ? "☀️ लाइट मोड" : "☀️ Light mode"}</option>
-        <option value="dark">{hi ? "🌙 डार्क मोड" : "🌙 Dark mode"}</option>
+        <option value="system">{hi ? "🌓 सिस्टम" : "🌓 Auto"}</option>
+        <option value="light">{hi ? "☀️ लाइट" : "☀️ Light"}</option>
+        <option value="dark">{hi ? "🌙 डार्क" : "🌙 Dark"}</option>
       </select>
     </label>
   );

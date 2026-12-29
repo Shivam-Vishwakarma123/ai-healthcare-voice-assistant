@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import Modal from "./Modal";
+import CareIcon from "./CareIcons";
 import PublicTriage from "./PublicTriage";
 import { apiRequest, formatMoney } from "../services/api";
 import { formatAppointmentDateTime, getISTDate } from "../services/appointments";
@@ -277,7 +278,7 @@ export function PublicCareDirectoryModal({
 
       {!loading && !error && hospitals.length === 0 && doctors.length === 0 && (
         <div className="cv-empty" style={{ padding: "24px" }}>
-          <span aria-hidden="true">🏥</span>
+          <CareIcon name="building" size={24} />
           <h3>{hi ? "अभी कोई सत्यापित क्लिनिक/डॉक्टर उपलब्ध नहीं है।" : "No verified clinics or doctors available yet."}</h3>
           <p>
             {hi
@@ -301,7 +302,7 @@ export function PublicCareDirectoryModal({
                       <strong>{hospital.name}</strong>
                       <div className="cv-subtle">{hospital.city}, {hospital.state} · {hospital.departments}</div>
                     </div>
-                    <span className="cv-badge cv-badge-routine">✓ {hi ? "सत्यापित" : "Verified"}</span>
+                    <span className="cv-badge cv-badge-routine cv-inline-icon-label"><CareIcon name="check" size={12} /> {hi ? "सत्यापित" : "Verified"}</span>
                   </div>
                   {hospital.description && <p style={{ margin: "6px 0", fontSize: "0.88rem" }}>{hospital.description}</p>}
                   <div className="cv-inline-actions">

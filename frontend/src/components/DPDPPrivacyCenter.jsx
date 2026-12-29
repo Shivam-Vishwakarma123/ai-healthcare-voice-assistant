@@ -244,7 +244,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
     setExportingFHIR(true);
     try {
       const patientId = user?.patient_id || user?.id;
-      const resp = await fetch(`${API_BASE}/records/patients/${patientId}/fhir-export`, {
+      const resp = await fetch(`${API_BASE}/records/fhir/export`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!resp.ok) throw new Error(`Export failed (${resp.status})`);

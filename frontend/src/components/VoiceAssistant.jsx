@@ -3,54 +3,61 @@ import { apiRequest } from "../services/api";
 import { safeHttpUrl } from "../services/roleAccess";
 import { useToast } from "./ToastProvider";
 import Modal from "./Modal";
+import CareIcon from "./CareIcons";
 import { InlineSpinner, ThinkingIndicator, TopProgressBar } from "./Loaders";
 
 const WORKFLOW_LAUNCHERS = [
   {
     id: "symptom_intake_and_guidance",
-    icon: "🩺",
     en: "Symptom Intake",
     hi: "लक्षण जानकारी",
+    descEn: "Structured check & red-flag screen",
+    descHi: "लक्षण व सुरक्षा जाँच",
     promptEn: "I have mild fever and headache since yesterday. What should I monitor?",
     promptHi: "मुझे कल से हल्का बुखार और सिर दर्द है। मुझे क्या ध्यान रखना चाहिए?",
   },
   {
     id: "appointment_scheduling_assist",
-    icon: "📅",
     en: "Find Doctor & Book Slot",
     hi: "डॉक्टर व लाइव स्लॉट",
+    descEn: "Verified clinicians & live IST slots",
+    descHi: "सत्यापित डॉक्टर व खुले स्लॉट",
     promptEn: "Help me find a verified doctor and check open appointment slots.",
     promptHi: "मुझे एक सत्यापित डॉक्टर खोजने और खुले अपॉइंटमेंट स्लॉट देखने में मदद करें।",
   },
   {
     id: "clinic_faq_and_policy",
-    icon: "🏥",
     en: "Clinic Timings & FAQs",
     hi: "क्लिनिक समय व FAQ",
+    descEn: "OPD hours, departments & refunds",
+    descHi: "OPD समय, विभाग व रिफंड नीति",
     promptEn: "What are the OPD timings, departments, and cancellation refund policy?",
     promptHi: "OPD का समय, विभाग और रद्दीकरण रिफंड नीति क्या है?",
   },
   {
     id: "medication_refill_request",
-    icon: "💊",
     en: "Refill Request Handoff",
     hi: "दवा रिफिल अनुरोध",
+    descEn: "Route refill review to clinic staff",
+    descHi: "क्लिनिक टीम को रिफिल अनुरोध",
     promptEn: "I need to request a prescription refill review from my clinic.",
     promptHi: "मुझे अपने क्लिनिक से दवा रिफिल समीक्षा का अनुरोध भेजना है।",
   },
   {
     id: "post_visit_followup",
-    icon: "🗂️",
     en: "Post-Visit Check",
     hi: "फ़ॉलो-अप जाँच",
+    descEn: "Upcoming visits & signed summaries",
+    descHi: "आगामी विज़िट व हस्ताक्षरित सारांश",
     promptEn: "Show my upcoming appointments and finalized post-visit follow-up summary.",
     promptHi: "मेरे आगामी अपॉइंटमेंट और हस्ताक्षरित फ़ॉलो-अप रिकॉर्ड का सारांश दिखाएँ।",
   },
   {
     id: "human_escalation",
-    icon: "👤",
     en: "Talk to Clinic Staff",
     hi: "क्लिनिक स्टाफ से बात",
+    descEn: "Warm handoff with summary",
+    descHi: "संक्षिप्त सारांश सहित संपर्क",
     promptEn: "Please prepare a summary and connect me with human clinic staff.",
     promptHi: "कृपया सारांश तैयार करें और मुझे क्लिनिक स्टाफ से जोड़ें।",
   },
@@ -96,7 +103,19 @@ function engineModeLabel(mode, hi) {
   }
 }
 
-// Interactive multi-turn AI healthcare voice agent with live verified slot booking, clinic FAQs, refill routing, barge-in, and warm staff handoff.
+function urgencyMeta(urgency, hi) {
+  if (urgency === "emergency") {
+    return { cls: "emergency", icon: "shield", label: hi ? "आपातकाल" : "Emergency" };
+  }
+  if (urgency === "urgent") {
+    return { cls: "urgent", icon: "alert", label: hi ? "तत्काल" : "Urgent" };
+  }
+  return { cls: "routine", icon: "info", label: hi ? "मार्गदर्शन" : "Guidance" };
+}
+
+// Interactive multi-turn AI healthcare voice agent — viewport-fitted, chat-first studio layout
+// with compact controls rail, popover Specialty Care Navigators, barge-in stop, live slot booking,
+// clinic FAQs, refill-request routing, and warm staff handoff.
 export default function VoiceAssistant({
   token,
   user,
@@ -117,6 +136,7 @@ export default function VoiceAssistant({
   const [savingReport, setSavingReport] = useState(false);
   const [bookingSlotKey, setBookingSlotKey] = useState(null);
   const [bookedSlotKeys, setBookedSlotKeys] = useState(() => new Set());
+  const [slotToConfirm, setSlotToConfirm] = useState(null);
   const [sendingHandoffKey, setSendingHandoffKey] = useState(null);
   const [sentHandoffKeys, setSentHandoffKeys] = useState(() => new Set());
   const [listening, setListening] = useState(false);
@@ -129,6 +149,10 @@ export default function VoiceAssistant({
   const [aiHealth, setAiHealth] = useState(null);
   const [transcriptNeedsConfirmation, setTranscriptNeedsConfirmation] = useState(false);
   const [error, setError] = useState("");
+
+  // Layout UI states (compact popover + responsive controls rail drawer)
+  const [navMenuOpen, setNavMenuOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
 
   // Multi-tenant clinic agent selection (public non-PII)
   const [hospitals, setHospitals] = useState([]);
@@ -149,6 +173,8 @@ export default function VoiceAssistant({
   });
   const [conversations, setConversations] = useState([]);
   const [activeConversationId, setActiveConversationId] = useState(null);
+  const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
   const [callbackOpen, setCallbackOpen] = useState(false);
   const [callbackHospitals, setCallbackHospitals] = useState([]);
   const [callbackForm, setCallbackForm] = useState({
@@ -168,6 +194,7 @@ export default function VoiceAssistant({
   const analyserFrameRef = useRef(null);
   const chatEndRef = useRef(null);
   const phaseTimerRef = useRef(null);
+  const navPopoverRef = useRef(null);
 
   const hi = language === "hi";
   const effectiveVoiceHi = voiceLang === "hi";
@@ -196,6 +223,28 @@ export default function VoiceAssistant({
       chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [messages.length, busy]);
+
+  // Close Specialty Care Navigator popover or Controls drawer on Escape / outside click
+  useEffect(() => {
+    if (!navMenuOpen && !controlsOpen) return;
+    const onPointerDown = (e) => {
+      if (navMenuOpen && navPopoverRef.current && !navPopoverRef.current.contains(e.target)) {
+        setNavMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setNavMenuOpen(false);
+        setControlsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [navMenuOpen, controlsOpen]);
 
   function stopSpeaking() {
     try {
@@ -476,6 +525,7 @@ export default function VoiceAssistant({
         }),
       });
       setBookedSlotKeys((prev) => new Set(prev).add(slotKey));
+      setSlotToConfirm(null);
       toast(
         hi
           ? `${displayDoctorName(slot.doctor_name)} के साथ ${slot.display_label} बुक हो गया।`
@@ -515,6 +565,7 @@ export default function VoiceAssistant({
         total_latency_ms: m.structured_data?.total_latency_ms ?? null,
       }));
       setMessages(loadedMessages);
+      setControlsOpen(false);
     } catch (err) {
       setError(err.message || "Could not load consultation transcript.");
     } finally {
@@ -524,23 +575,18 @@ export default function VoiceAssistant({
 
   async function clearAllHistory() {
     if (!token) return;
-    const confirmed = window.confirm(
-      hi
-        ? "क्या आप निश्चित रूप से अपना संपूर्ण बातचीत इतिहास हटाना चाहते हैं?"
-        : "Are you sure you want to permanently clear all consultation history?"
-    );
-    if (!confirmed) return;
-    setBusy(true);
+    setClearingHistory(true);
     try {
       await apiRequest("/assistant/conversations", token, { method: "DELETE" });
       setConversations([]);
       setActiveConversationId(null);
       setMessages([]);
+      setClearHistoryOpen(false);
       toast(hi ? "बातचीत इतिहास हटा दिया गया है।" : "Consultation history cleared successfully.", "success");
     } catch (err) {
       setError(err.message || "Could not clear consultation history.");
     } finally {
-      setBusy(false);
+      setClearingHistory(false);
     }
   }
 
@@ -550,12 +596,14 @@ export default function VoiceAssistant({
     setSelectedIntentHint(null);
     setMessages([]);
     setDraft("");
+    setNavMenuOpen(false);
   }
 
   async function dispatchPrompt(rawContent, intentHintOverride = null) {
     const content = (rawContent || "").trim();
     if (!content || busy || transcriptionBusy) return;
     stopSpeaking(); // Auto barge-in: stop TTS immediately when user sends a turn
+    setNavMenuOpen(false);
 
     const nextMessages = [...messages, { role: "user", content }];
     setMessages(nextMessages);
@@ -638,6 +686,15 @@ export default function VoiceAssistant({
     event?.preventDefault();
     if (transcriptNeedsConfirmation) return;
     void dispatchPrompt(draft, selectedIntentHint);
+  }
+
+  function handleComposerKeyDown(event) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent?.isComposing) {
+      event.preventDefault();
+      if (!busy && !transcriptionBusy && !transcriptNeedsConfirmation && draft.trim()) {
+        void dispatchPrompt(draft, selectedIntentHint);
+      }
+    }
   }
 
   function launchWorkflow(workflow) {
@@ -867,89 +924,809 @@ export default function VoiceAssistant({
     if (agentPhase === "safety_check") return hi ? "सुरक्षा जाँच (112/108)…" : "Safety check (112/108)…";
     if (agentPhase === "lookup") return hi ? "क्लिनिक डेटा / RAG देख रहा है…" : "Looking up clinic data & RAG…";
     if (agentPhase === "thinking" || busy || transcriptionBusy) return hi ? "सहायक सोच रहा है…" : "Thinking…";
-    if (agentPhase === "speaking" || speaking) return hi ? "बोल रहा है… (रोकने हेतु टच करें)" : "Speaking… (tap Stop to interrupt)";
+    if (agentPhase === "speaking" || speaking) return hi ? "बोल रहा है… (रोकें)" : "Speaking… (tap Stop)";
     return hi ? "तैयार · वॉइस या टेक्स्ट" : "Ready · Voice or text";
   })();
 
   const enabledWorkflows = clinicAgentConfig?.enabled_workflows || WORKFLOW_LAUNCHERS.map((w) => w.id);
   const visibleLaunchers = WORKFLOW_LAUNCHERS.filter((w) => enabledWorkflows.includes(w.id));
   const activeSpecialist = specialists.find((s) => s.id === selectedSpecialistId) || specialists[0] || null;
+  const showModifierChips = messages.length > 0 || draft.trim().length > 0;
 
   return (
-    <section className="voice-layout">
+    <section className="cv-studio-layout" aria-label={hi ? "CareVoice सहायक कार्यस्थल" : "CareVoice assistant studio"}>
       <TopProgressBar active={busy || transcriptionBusy} label={phaseText} />
-      <div className="card voice-card">
-        <div className={`voice-orb-stage state-${orbState}`} style={{ "--mic-level": micLevel.toFixed(3) }} aria-hidden="true">
-          <span className="voice-orb-ring voice-orb-ring-outer" />
-          <span className="voice-orb-ring voice-orb-ring-mid" />
-          <div className={`voice-orb state-${orbState}`}>
-            <div className="voice-eq-bars">
-              <span /><span /><span /><span /><span />
-            </div>
-          </div>
-        </div>
 
-        <div className={`voice-state-pill state-${orbState}`} aria-live="polite">
-          <i aria-hidden="true" />
-          {phaseText}
-        </div>
-
-        {(speaking || listening) && (
-          <button
-            type="button"
-            className="cv-barge-in-btn"
-            onClick={interruptAll}
-            aria-label={hi ? "बोलना या सुनना रोकें" : "Stop / interrupt agent"}
-          >
-            ⏹ {hi ? "रोकें (Barge-In)" : "Stop / Interrupt"}
-          </button>
-        )}
-
-        <span className="eyebrow">{hi ? "AI हेल्थकेयर वॉइस एजेंट" : "HEALTHCARE VOICE AGENT"}</span>
-        <h2>{hi ? "मैं आज आपकी क्या सहायता कर सकता हूँ?" : "What healthcare task can I help with?"}</h2>
-        <p>
-          {clinicAgentConfig
-            ? (hi ? clinicAgentConfig.agent_greeting_hi : clinicAgentConfig.agent_greeting_en)
-            : (hi
-              ? "लक्षण जानकारी, लाइव डॉक्टर स्लॉट बुकिंग, क्लिनिक FAQ, दवा रिफिल अनुरोध और स्टाफ हैंडऑफ़ — हर संदेश की आपातकालीन जाँच पहले होती है।"
-              : "Multi-turn intake, live verified doctor & IST slot lookup, clinic FAQs, refill-request routing, and warm staff handoff — with emergency screening first.")}
-        </p>
-
-        {/* Live AI engine status pill (honest runtime telemetry) */}
-        {aiHealth && (
-          <div className="cv-ai-health-pill" role="status">
-            <span className={`cv-dot ${aiHealth.ai_provider?.live_reachable ? "ok" : "warn"}`} aria-hidden="true" />
-            <span>
-              {aiHealth.ai_provider?.live_reachable
-                ? `${aiHealth.ai_provider.provider} · ${aiHealth.ai_provider.model}`
-                : (hi ? "फ़ॉलबैक मोड तैयार (लाइव LLM अनुपलब्ध)" : "Offline / Fallback Ready (Live LLM unreachable)")}
+      {/* MAIN CHAT-FIRST CANVAS (~75% width on desktop, full width on tablet/mobile) */}
+      <div className="card cv-studio-main" aria-label="CareVoice conversation">
+        {/* Compact Studio Header Bar: Specialty Navigator Dropdown + Runtime Status + Actions */}
+        <div className="cv-studio-topbar">
+          <div className="cv-nav-trigger-wrap" ref={navPopoverRef}>
+            {specialists.length > 0 ? (
+              <button
+                type="button"
+                className={`cv-specialist-trigger ${navMenuOpen ? "open" : ""}`}
+                aria-haspopup="listbox"
+                aria-expanded={navMenuOpen}
+                aria-label={hi ? "विशेषता देखभाल मार्गदर्शक चुनें" : "Choose Specialty Care Navigator"}
+                onClick={() => setNavMenuOpen((open) => !open)}
+              >
+                <span className="cv-specialist-trigger-icon">
+                  <CareIcon name={activeSpecialist?.id || "general_health"} size={15} />
+                </span>
+                <span className="cv-specialist-trigger-label">
+                  {activeSpecialist ? (hi ? activeSpecialist.title_hi : activeSpecialist.title_en) : (hi ? "विशेषता देखभाल मार्गदर्शक" : "Specialty Care Navigators")}
+                </span>
+                {activeSpecialist && (
+                  <small className="cv-specialist-count" title={hi ? "सत्यापित डॉक्टर" : "Verified clinicians"}>
+                    {activeSpecialist.verified_doctors_count}
+                  </small>
+                )}
+                <CareIcon name="chevron-down" size={14} className={`cv-chevron ${navMenuOpen ? "rotated" : ""}`} />
+              </button>
+            ) : (
+              <span className="cv-studio-title-fallback">
+                <CareIcon name="general_health" size={16} />
+                {hi ? "CareVoice सहायक" : "CareVoice assistant"}
+              </span>
+            )}
+            <span className="cv-specialist-badge">
+              {hi ? "गैर-निदानात्मक गाइड · डॉक्टर नहीं" : "Non-diagnostic intake guide"}
             </span>
-            <span>· RAG {aiHealth.rag_documents_count ?? 0} docs</span>
+
+            {navMenuOpen && specialists.length > 0 && (
+              <div
+                className="cv-specialist-popover"
+                role="listbox"
+                aria-label={hi ? "विशेषता देखभाल मार्गदर्शक" : "Specialty Care Navigators"}
+              >
+                <div className="cv-specialist-popover-head">
+                  <div>
+                    <strong>{hi ? "विशेषता देखभाल मार्गदर्शक" : "Specialty Care Navigators"}</strong>
+                    <small>{hi ? "गैर-निदानात्मक गाइड · डॉक्टर नहीं" : "Non-diagnostic intake guide · Not a doctor"}</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="cv-icon-btn"
+                    onClick={() => setNavMenuOpen(false)}
+                    aria-label={hi ? "बंद करें" : "Close navigator menu"}
+                  >
+                    <CareIcon name="x" size={15} />
+                  </button>
+                </div>
+                <div className="cv-specialist-popover-grid">
+                  {specialists.map((nav) => {
+                    const active = nav.id === selectedSpecialistId;
+                    return (
+                      <button
+                        key={nav.id}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        className={`cv-specialist-option ${active ? "active" : ""}`}
+                        onClick={() => {
+                          setSelectedSpecialistId(nav.id);
+                          setSelectedIntentHint(nav.id === "clinic_desk" ? "appointment_scheduling_assist" : null);
+                          setNavMenuOpen(false);
+                        }}
+                      >
+                        <span className="cv-specialist-option-icon">
+                          <CareIcon name={nav.id} size={16} />
+                        </span>
+                        <span className="cv-specialist-option-copy">
+                          <strong>{hi ? nav.title_hi : nav.title_en}</strong>
+                          <small>{nav.verified_doctors_count} {hi ? "सत्यापित डॉक्टर" : "verified"}</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="cv-studio-topbar-actions">
+            {aiHealth && (
+              <span className="cv-studio-health-dot" role="status" title={
+                aiHealth.ai_provider?.live_reachable
+                  ? `${aiHealth.ai_provider.provider} · ${aiHealth.ai_provider.model} · RAG ${aiHealth.rag_documents_count ?? 0} docs`
+                  : (hi ? "फ़ॉलबैक मोड तैयार" : "Offline / Fallback Ready")
+              }>
+                <i className={`cv-dot ${aiHealth.ai_provider?.live_reachable ? "ok" : "warn"}`} aria-hidden="true" />
+                <span className="cv-studio-health-text">
+                  {aiHealth.ai_provider?.live_reachable ? aiHealth.ai_provider.model : (hi ? "फ़ॉलबैक" : "Fallback")}
+                </span>
+              </span>
+            )}
+            <button
+              type="button"
+              className="cv-studio-icon-action"
+              onClick={startNewConsultation}
+              title={hi ? "नया परामर्श सत्र" : "New consultation"}
+              aria-label={hi ? "नया परामर्श सत्र" : "New consultation"}
+            >
+              <CareIcon name="plus" size={15} />
+              <span className="cv-action-label-desktop">{hi ? "नया" : "New"}</span>
+            </button>
+            <button
+              type="button"
+              className={`cv-studio-icon-action cv-rail-toggle-btn ${controlsOpen ? "active" : ""}`}
+              onClick={() => setControlsOpen((o) => !o)}
+              aria-expanded={controlsOpen}
+              aria-controls="cv-studio-controls-rail"
+              aria-label={hi ? "सत्र सेटिंग्स और इतिहास" : "Session controls & history"}
+            >
+              <CareIcon name="sliders" size={15} />
+              <span>{hi ? "सेटिंग्स" : "Controls"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Concise 1-line active navigator safety strip (no tall boxed card) */}
+        {activeSpecialist && (
+          <div className="cv-specialist-strip" aria-live="polite">
+            <span className="cv-specialist-strip-text">
+              {activeSpecialist.id === "mental_wellness" ? (
+                <a href="tel:14416" className="cv-helpline-inline">
+                  <CareIcon name="phone" size={13} />
+                  {hi ? "24×7 टेली-मानस 14416" : "24×7 Tele-MANAS 14416"}
+                </a>
+              ) : (
+                <CareIcon name="shield" size={13} />
+              )}{" "}
+              <span>
+                {activeSpecialist.id === "mental_wellness"
+                  ? (hi ? activeSpecialist.description_hi : activeSpecialist.description_en)
+                  : (hi ? activeSpecialist.red_flags_hi : activeSpecialist.red_flags_en)}
+              </span>
+            </span>
           </div>
         )}
 
-        {/* Clinic selector & Voice Language selector */}
-        <div className="cv-agent-selectors">
-          <label>
-            <span>{hi ? "क्लिनिक संदर्भ" : "Clinic scope"}</span>
-            <select value={selectedHospitalId} onChange={(e) => setSelectedHospitalId(e.target.value)}>
-              <option value="">{hi ? "सभी सत्यापित क्लिनिक" : "All verified clinics"}</option>
-              {hospitals.map((h) => (
-                <option key={h.id} value={h.id}>{h.name} ({h.city})</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>{hi ? "वॉइस भाषा" : "Voice language"}</span>
-            <select value={voiceLang} onChange={(e) => setVoiceLang(e.target.value)}>
-              <option value="en">English (en-IN)</option>
-              <option value="hi">हिन्दी / Hinglish (hi-IN)</option>
-            </select>
-          </label>
+        {/* Scrollable Workspace Body: Welcome Canvas OR Active Chat Thread */}
+        <div className="cv-studio-scroll" aria-live="polite">
+          {!messages.length ? (
+            <div className="cv-welcome-canvas">
+              <div className="cv-welcome-orb-row">
+                <div className={`voice-orb-stage cv-orb-compact state-${orbState}`} style={{ "--mic-level": micLevel.toFixed(3) }} aria-hidden="true">
+                  <span className="voice-orb-ring voice-orb-ring-outer" />
+                  <span className="voice-orb-ring voice-orb-ring-mid" />
+                  <div className={`voice-orb state-${orbState}`}>
+                    <div className="voice-eq-bars">
+                      <span /><span /><span /><span /><span />
+                    </div>
+                  </div>
+                </div>
+                <div className="cv-welcome-heading">
+                  <div className={`voice-state-pill state-${orbState}`} aria-live="polite">
+                    <i aria-hidden="true" />
+                    {phaseText}
+                  </div>
+                  <h2>{hi ? "मैं आज आपकी क्या सहायता कर सकता हूँ?" : "What healthcare task can I help with?"}</h2>
+                  <p>
+                    {clinicAgentConfig
+                      ? (hi ? clinicAgentConfig.agent_greeting_hi : clinicAgentConfig.agent_greeting_en)
+                      : (hi
+                        ? "लक्षण इनटेक, लाइव डॉक्टर स्लॉट, क्लिनिक FAQ, रिफिल अनुरोध और स्टाफ हैंडऑफ़ — हर संदेश की आपातकालीन जाँच पहले।"
+                        : "Symptom intake, live verified IST slots, clinic FAQs, refill routing, and warm staff handoff — emergency-screened first.")}
+                  </p>
+                </div>
+              </div>
+
+              {(speaking || listening) && (
+                <button
+                  type="button"
+                  className="cv-barge-in-btn"
+                  onClick={interruptAll}
+                  aria-label={hi ? "बोलना या सुनना रोकें" : "Stop / interrupt agent"}
+                >
+                  <CareIcon name="stop" size={13} />
+                  {hi ? "रोकें (Barge-In)" : "Stop / Interrupt"}
+                </button>
+              )}
+
+              {/* ONE unified clean starter grid (6 workflows, monochrome SVG outline icons) */}
+              <div className="cv-starter-grid" aria-label={hi ? "त्वरित कार्य चुनें" : "Voice agent workflows"}>
+                {visibleLaunchers.map((wf) => (
+                  <button
+                    key={wf.id}
+                    type="button"
+                    className="cv-starter-card"
+                    disabled={busy || transcriptionBusy}
+                    onClick={() => launchWorkflow(wf)}
+                  >
+                    <span className="cv-starter-card-icon">
+                      <CareIcon name={wf.id} size={17} />
+                    </span>
+                    <span className="cv-starter-card-copy">
+                      <strong>{hi ? wf.hi : wf.en}</strong>
+                      <small>{hi ? wf.descHi : wf.descEn}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Show contextual navigator starter prompts only when user switches away from default */}
+              {activeSpecialist && activeSpecialist.id !== "general_health" && (
+                <div className="cv-contextual-prompts" aria-label={hi ? "सुझाए गए प्रश्न" : "Suggested prompts"}>
+                  {(hi ? activeSpecialist.starter_prompts_hi : activeSpecialist.starter_prompts_en).map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className="cv-prompt-ghost-btn"
+                      disabled={busy || transcriptionBusy}
+                      onClick={() => dispatchPrompt(prompt, activeSpecialist.id === "clinic_desk" ? "appointment_scheduling_assist" : null)}
+                    >
+                      <span>{prompt}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="chat-messages cv-studio-messages">
+              {messages.map((message, index) => {
+                const uMeta = urgencyMeta(message.urgency, hi);
+                return (
+                  <article className={`chat-message cv-msg-enter ${message.role}`} style={{ animationDelay: `${Math.min(index, 4) * 35}ms` }} key={`${index}-${message.role}`}>
+                    <div className="cv-msg-meta-row">
+                      <b>{message.role === "user" ? (hi ? "आप" : "You") : "CareVoice"}</b>
+                      <div className="cv-msg-badges">
+                        {message.role === "assistant" && message.specialist_title && (
+                          <span className="cv-engine-badge">{message.specialist_title}</span>
+                        )}
+                        {message.role === "assistant" && message.engine_mode && (
+                          <span className={`cv-engine-badge mode-${message.engine_mode}`}>
+                            {engineModeLabel(message.engine_mode, hi)}
+                          </span>
+                        )}
+                        {message.role === "assistant" && message.urgency && (
+                          <span className={`cv-urgency-badge ${uMeta.cls}`}>
+                            <CareIcon name={uMeta.icon} size={12} />
+                            {uMeta.label}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <p>{message.content}</p>
+
+                    {/* Real measured latency telemetry */}
+                    {message.role === "assistant" && (message.total_latency_ms !== null && message.total_latency_ms !== undefined) && (
+                      <div className="cv-latency-strip" aria-label={hi ? "मापी गई विलंबता" : "Measured turnaround latency"}>
+                        {message.triage_latency_ms != null && <span>{hi ? "ट्राइएज" : "Triage"}: {message.triage_latency_ms}ms</span>}
+                        {message.llm_latency_ms != null && <span>LLM: {message.llm_latency_ms}ms</span>}
+                        <span>{hi ? "कुल" : "Total"}: {message.total_latency_ms}ms</span>
+                        {message.active_model && <span>{message.active_model}</span>}
+                      </div>
+                    )}
+
+                    {message.role === "assistant" && message.offline_notice && (
+                      <div className="cv-alert cv-alert-warning cv-msg-callout">
+                        <CareIcon name="info" size={14} />
+                        <span>{message.offline_notice}</span>
+                      </div>
+                    )}
+
+                    {message.role === "assistant" && message.conflicting_sources && (
+                      <div className="cv-alert cv-alert-warning cv-msg-callout">
+                        <CareIcon name="alert" size={14} />
+                        <div>
+                          <strong>Conflicting Clinical Guidance Detected:</strong>{" "}
+                          Retrieved public-health sources provide differing urgent-care recommendations. Consult a qualified clinician immediately, or call 112/108 if symptoms worsen.
+                        </div>
+                      </div>
+                    )}
+
+                    {message.role === "assistant" && message.insufficient_reference_material && (
+                      <div className="cv-alert cv-alert-warning cv-msg-callout cv-msg-callout-info">
+                        <CareIcon name="info" size={14} />
+                        <div>
+                          <strong>Clinical Reference Gap:</strong>{" "}
+                          No verified public-health source met the clinical evidence threshold for this query. Discuss personal symptoms with a qualified clinician.
+                        </div>
+                      </div>
+                    )}
+
+                    {message.role === "assistant" && message.precautionary_escalation_note && (
+                      <div className="cv-precaution-note">
+                        <strong>Precautionary Escalation:</strong> {message.precautionary_escalation_note}
+                      </div>
+                    )}
+
+                    {/* Live Open IST Slot Action Cards — grouped cleanly by Doctor with wrapping IST slot pills */}
+                    {message.role === "assistant" && message.suggested_slots?.length > 0 && (() => {
+                      const grouped = [];
+                      const byDoc = new Map();
+                      for (const slot of message.suggested_slots) {
+                        const key = String(slot.doctor_id);
+                        if (!byDoc.has(key)) {
+                          const entry = {
+                            doctor_id: slot.doctor_id,
+                            doctor_name: slot.doctor_name,
+                            specialty: slot.specialty,
+                            hospital_name: slot.hospital_name,
+                            consultation_type: slot.consultation_type,
+                            fee_minor: slot.fee_minor,
+                            slots: [],
+                          };
+                          byDoc.set(key, entry);
+                          grouped.push(entry);
+                        }
+                        byDoc.get(key).slots.push(slot);
+                      }
+                      return (
+                        <div className="cv-action-section">
+                          <div className="cv-action-title">
+                            <CareIcon name="calendar" size={14} />
+                            {hi ? "लाइव उपलब्ध IST स्लॉट (30-मिनट)" : "Live Open IST Slots (30-min)"}
+                          </div>
+                          <div className="cv-assistant-slot-groups">
+                            {grouped.map((group) => (
+                              <div key={group.doctor_id} className="cv-assistant-slot-doctor-card">
+                                <div className="cv-assistant-slot-doctor-head">
+                                  <div>
+                                    <strong>{displayDoctorName(group.doctor_name)}</strong>
+                                    <small>
+                                      {group.specialty}
+                                      {group.hospital_name ? ` · ${group.hospital_name}` : ""}
+                                      {group.consultation_type ? ` · ${group.consultation_type.replace("_", " ")}` : ""}
+                                    </small>
+                                  </div>
+                                  <span className="cv-assistant-slot-fee">₹{Math.round((group.fee_minor || 0) / 100)}</span>
+                                </div>
+                                <div className="cv-assistant-slot-pills" role="group" aria-label={`${displayDoctorName(group.doctor_name)} slots`}>
+                                  {group.slots.map((slot) => {
+                                    const slotKey = `${slot.doctor_id}-${slot.scheduled_for}`;
+                                    const isBooked = bookedSlotKeys.has(slotKey);
+                                    const isBooking = bookingSlotKey === slotKey;
+                                    return (
+                                      <button
+                                        key={slotKey}
+                                        type="button"
+                                        className={`cv-assistant-slot-pill ${isBooked ? "is-booked" : ""}`}
+                                        disabled={isBooked || isBooking}
+                                        onClick={() => {
+                                          if (!token || user?.role !== "patient") {
+                                            void bookSlotDirectly(slot);
+                                          } else {
+                                            setSlotToConfirm(slot);
+                                          }
+                                        }}
+                                      >
+                                        {isBooking && <InlineSpinner />}
+                                        {isBooked && <CareIcon name="check" size={13} />}
+                                        <span>{isBooked ? (hi ? `${slot.display_label} · बुक` : `${slot.display_label} · Booked`) : slot.display_label}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Live Clinic FAQ Cards */}
+                    {message.role === "assistant" && message.clinic_faqs?.length > 0 && (
+                      <div className="cv-action-section">
+                        <div className="cv-action-title">
+                          <CareIcon name="building" size={14} />
+                          {hi ? "सत्यापित क्लिनिक जानकारी व नीतियाँ" : "Verified Clinic FAQs & Policies"}
+                        </div>
+                        <div className="cv-faq-card-list">
+                          {message.clinic_faqs.map((faq) => (
+                            <div key={faq.id} className="cv-faq-mini-card">
+                              <div className="cv-faq-mini-head">
+                                <span className="cv-faq-cat">{faq.category}</span>
+                                <strong>{faq.hospital_name}</strong>
+                              </div>
+                              <div className="cv-faq-q">{faq.question}</div>
+                              <div className="cv-faq-a">{faq.answer}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Safe Medication Refill Request Routing Card */}
+                    {message.role === "assistant" && message.refill_request && (
+                      <div className="cv-action-section cv-refill-card">
+                        <div className="cv-action-title">
+                          <CareIcon name="pill" size={14} />
+                          {hi ? "सुरक्षित रिफिल समीक्षा अनुरोध" : "Safe Medication Refill Request"}
+                        </div>
+                        <p className="cv-card-note">{message.refill_request.safety_notice}</p>
+                        {message.refill_request.last_prescription_ref && (
+                          <div className="cv-subtle" style={{ marginBottom: "8px" }}>
+                            {hi ? "अंतिम हस्ताक्षरित Rx संदर्भ:" : "Latest finalized Rx reference:"} <strong>{message.refill_request.last_prescription_ref}</strong>
+                          </div>
+                        )}
+                        <div className="cv-inline-actions">
+                          <button
+                            type="button"
+                            className="cv-doctor-book-btn"
+                            disabled={sentHandoffKeys.has(`refill-${index}`) || sendingHandoffKey === `refill-${index}`}
+                            onClick={() => sendStructuredEscalation(message.refill_request, `refill-${index}`)}
+                          >
+                            {sendingHandoffKey === `refill-${index}` && <InlineSpinner />}
+                            {sentHandoffKeys.has(`refill-${index}`) && <CareIcon name="check" size={13} />}
+                            {sentHandoffKeys.has(`refill-${index}`)
+                              ? (hi ? "क्लिनिक को भेजा गया" : "Routed to Clinic")
+                              : (hi ? "क्लिनिक को रिफिल अनुरोध भेजें →" : "Route Refill Request to Clinic →")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Post-Visit Follow-Up Items */}
+                    {message.role === "assistant" && message.followup_items?.length > 0 && (
+                      <div className="cv-action-section">
+                        <div className="cv-action-title">
+                          <CareIcon name="clipboard" size={14} />
+                          {hi ? "आपके अपॉइंटमेंट व हस्ताक्षरित रिकॉर्ड" : "Your Appointments & Finalized Records"}
+                        </div>
+                        <div className="cv-faq-card-list">
+                          {message.followup_items.map((item, idx) => (
+                            <div key={`${item.type}-${idx}`} className="cv-faq-mini-card">
+                              <strong>{item.title}</strong>
+                              <div className="cv-subtle" style={{ marginTop: "2px" }}>{item.subtitle}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Warm Human Escalation Handoff Card */}
+                    {message.role === "assistant" && message.handoff_summary && (message.intent === "human_escalation" || message.intent === "post_visit_followup") && (
+                      <div className="cv-action-section cv-handoff-card">
+                        <div className="cv-action-title">
+                          <CareIcon name="handshake" size={14} />
+                          {message.handoff_summary.label}
+                        </div>
+                        <p className="cv-card-note">{message.handoff_summary.summary}</p>
+                        <div className="cv-inline-actions">
+                          <button
+                            type="button"
+                            className="cv-doctor-book-btn"
+                            disabled={sentHandoffKeys.has(`handoff-${index}`) || sendingHandoffKey === `handoff-${index}`}
+                            onClick={() => sendStructuredEscalation(message.handoff_summary, `handoff-${index}`)}
+                          >
+                            {sendingHandoffKey === `handoff-${index}` && <InlineSpinner />}
+                            {sentHandoffKeys.has(`handoff-${index}`) && <CareIcon name="check" size={13} />}
+                            {sentHandoffKeys.has(`handoff-${index}`)
+                              ? (hi ? "स्टाफ को भेजा गया" : "Sent to Clinic Desk")
+                              : (hi ? "सारांश सहित एस्केलेट करें →" : "Escalate with Summary →")}
+                          </button>
+                          <button
+                            type="button"
+                            className="cv-button cv-button-quiet"
+                            onClick={() => openCallbackModal(message.handoff_summary)}
+                          >
+                            {hi ? "सारांश संपादित करें" : "Edit & Send"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Verified RAG Citations */}
+                    {message.role === "assistant" && message.citations?.length > 0 && (
+                      <details className="chat-citations" open>
+                        <summary className="cv-citation-summary">
+                          <span className="cv-inline-icon-label">
+                            <CareIcon name="book" size={14} />
+                            {hi ? "सत्यापित स्रोत साक्ष्य व अनिश्चितता" : "Clinical Evidence & Uncertainty"} ({message.citations.length})
+                          </span>
+                          {message.retrieval_confidence !== null && message.retrieval_confidence !== undefined && (
+                            <span className={`cv-badge ${message.retrieval_confidence >= 0.45 ? "cv-badge-routine" : "cv-badge-urgent"}`} style={{ fontSize: "0.75rem" }}>
+                              Confidence: {(message.retrieval_confidence * 100).toFixed(0)}%
+                            </span>
+                          )}
+                        </summary>
+                        <ul>
+                          {message.citations.map((citation) => (
+                            <li key={`${citation.source_url}-${citation.version}`}>
+                              {safeHttpUrl(citation.source_url) ? (
+                                <a href={safeHttpUrl(citation.source_url)} target="_blank" rel="noopener noreferrer">
+                                  {citation.title}
+                                </a>
+                              ) : (
+                                <strong>{citation.title}</strong>
+                              )}
+                              <span className="cv-source-licence"> · {citation.licence}</span>
+                              <br />
+                              <small>
+                                {citation.provenance} · v{citation.version} · retrieved{" "}
+                                {new Date(citation.retrieval_date).toLocaleDateString()}
+                              </small>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+
+                    {/* Verified Doctor Recommendation Cards */}
+                    {message.role === "assistant" && message.recommended_doctors?.length > 0 && (
+                      <div className="cv-doctor-recommendations">
+                        <div className="cv-doctor-recommendations-title">
+                          <CareIcon name="stethoscope" size={14} />
+                          <span>{hi ? "सुझाए गए सत्यापित चिकित्सक:" : "Recommended Verified Clinicians:"}</span>
+                        </div>
+                        <div className="cv-doctor-grid">
+                          {message.recommended_doctors.map((doc) => (
+                            <div key={doc.doctor_id} className="cv-doctor-card">
+                              <div className="cv-doctor-card-header">
+                                <h4 className="cv-doctor-card-name">{displayDoctorName(doc.doctor_name)}</h4>
+                                <div className="cv-doctor-card-specialty">{doc.specialty}</div>
+                                {doc.hospital_name && (
+                                  <div className="cv-doctor-card-hospital">
+                                    <CareIcon name="building" size={12} />
+                                    <span>{doc.hospital_name}</span>
+                                  </div>
+                                )}
+                              </div>
+                              {doc.match_reasons?.length > 0 && (
+                                <ul className="cv-doctor-card-reasons">
+                                  {doc.match_reasons.slice(0, 2).map((reason, idx) => (
+                                    <li key={idx}>{reason}</li>
+                                  ))}
+                                </ul>
+                              )}
+                              <div className="cv-doctor-card-footer">
+                                <span className="cv-doctor-card-fee">₹{Math.round((doc.fee_minor || 0) / 100)}</span>
+                                {(onBookDoctor || onNavigate) && (
+                                  <button
+                                    type="button"
+                                    className="cv-doctor-book-btn"
+                                    onClick={() => (onBookDoctor ? onBookDoctor(doc) : onNavigate("Find care"))}
+                                  >
+                                    {hi ? "बुक विज़िट →" : "Book visit →"}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {message.role === "assistant" && (
+                      <div className="cv-assistant-message-actions">
+                        <button className="text-button cv-msg-action-btn" type="button" onClick={() => (speaking ? stopSpeaking() : speak(message.content))}>
+                          <CareIcon name={speaking ? "stop" : "volume"} size={13} />
+                          <span>{speaking ? (hi ? "सुनना रोकें" : "Stop audio") : (hi ? "ज़ोर से सुनें" : "Read aloud")}</span>
+                        </button>
+                        <button className="text-button cv-copy-btn cv-msg-action-btn" type="button" onClick={() => copyReply(message.content, index)}>
+                          <CareIcon name={copiedIndex === index ? "check" : "copy"} size={13} />
+                          <span>{copiedIndex === index ? (hi ? "कॉपी हुआ" : "Copied") : (hi ? "कॉपी" : "Copy")}</span>
+                        </button>
+                        {message.handoff_summary && message.intent === "symptom_intake_and_guidance" && (
+                          <button
+                            type="button"
+                            className="text-button cv-msg-action-btn"
+                            onClick={() => openCallbackModal(message.handoff_summary)}
+                          >
+                            <CareIcon name="user" size={13} />
+                            <span>{hi ? "सारांश सहित स्टाफ से बात" : "Escalate with summary"}</span>
+                          </button>
+                        )}
+                        {token && index === messages.length - 1 && (
+                          <button
+                            className="cv-button cv-button-quiet cv-save-report-btn"
+                            type="button"
+                            disabled={savingReport}
+                            onClick={saveAssessmentReport}
+                          >
+                            {savingReport ? <InlineSpinner /> : <CareIcon name="file" size={13} />}
+                            <span>{hi ? "स्वास्थ्य रिकॉर्ड में रिपोर्ट सहेजें" : "Save Assessment Report to Health Records"}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+
+              {transcriptionBusy && (
+                <ThinkingIndicator
+                  variant="waveform"
+                  stage={hi ? "आवाज़ को लिखित रूप में बदला जा रहा है…" : "Transcribing your voice input…"}
+                  subtext={hi ? "सुरक्षित स्पीच-टू-टेक्स्ट प्रोसेसिंग" : "Secure speech-to-text processing"}
+                />
+              )}
+              {busy && (
+                <ThinkingIndicator
+                  variant="waveform"
+                  stage={phaseText}
+                  subtext={hi ? "सुरक्षा गेट + लाइव क्लिनिक डेटा + सत्यापित RAG" : "Emergency gate + live clinic data + verified RAG"}
+                />
+              )}
+              <div ref={chatEndRef} aria-hidden="true" />
+            </div>
+          )}
         </div>
 
-        {/* Conversation Consent & Privacy Controls */}
-        <div className="cv-conversation-bar">
+        {/* ALWAYS-PINNED BOTTOM COMPOSER (Strictly visible above the fold on 320px–1440px+) */}
+        <div className="cv-studio-composer">
+          {handoffNotice && (
+            <div className="cv-handoff-banner" role="status">
+              <span className="cv-inline-icon-label">
+                <CareIcon name="check" size={13} />
+                {hi ? "लक्षण जाँच से संदर्भ जोड़ा गया — भेजने से पहले समीक्षा करें।" : "Symptom context pre-filled from Symptom Check — review before sending."}
+              </span>
+              <button type="button" className="cv-toast-dismiss" onClick={() => setHandoffNotice(false)} aria-label={hi ? "बंद करें" : "Dismiss"}>
+                <CareIcon name="x" size={13} />
+              </button>
+            </div>
+          )}
+
+          {/* Progressive disclosure: compact symptom modifier chips appear only during active intake */}
+          {showModifierChips && (
+            <div className="cv-quick-chips-bar cv-quick-chips-compact" aria-label={hi ? "त्वरित लक्षण संदर्भ" : "Quick clinical context chips"}>
+              {(hi
+                ? [
+                    "अवधि: 2-3 दिन से",
+                    "गंभीरता: मध्यम",
+                    "तापमान: 100-101°F",
+                    "सांस लेने में कठिनाई नहीं है",
+                  ]
+                : [
+                    "Duration: 2–3 days",
+                    "Severity: Moderate",
+                    "Temperature: ~101°F",
+                    "No chest pain or shortness of breath",
+                  ]
+              ).map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  className="cv-filter-chip"
+                  onClick={() => applyQuickChip(chip)}
+                >
+                  + {chip}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form className="chat-form cv-composer-form" onSubmit={sendMessage}>
+            {transcriptNeedsConfirmation && (
+              <div className="notice" role="status">
+                {hi
+                  ? "कृपया ट्रांसक्रिप्ट की समीक्षा करें और पुष्टि करें। आप इसे संपादित कर सकते हैं।"
+                  : "Review and confirm the voice transcript. You can edit it before sending."}
+                <button type="button" onClick={() => setTranscriptNeedsConfirmation(false)}>
+                  {hi ? "ट्रांसक्रिप्ट की पुष्टि करें" : "Confirm transcript"}
+                </button>
+              </div>
+            )}
+            {speechConfigError && (
+              <p className="cv-composer-hint">
+                {hi
+                  ? "वॉइस सेटिंग उपलब्ध नहीं हैं; आप लिखकर जारी रख सकते हैं।"
+                  : "Voice settings are unavailable; you can continue by typing."}
+              </p>
+            )}
+            <div className="cv-composer-box">
+              <textarea
+                aria-label={hi ? "संदेश" : "Message"}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={handleComposerKeyDown}
+                placeholder={
+                  hi
+                    ? "लक्षण, डॉक्टर स्लॉट, क्लिनिक FAQ, रिफिल अनुरोध या स्टाफ सहायता लिखें…"
+                    : "Ask about symptoms, live doctor slots, clinic FAQs, refill requests, or staff handoff…"
+                }
+                maxLength={4000}
+                rows={2}
+              />
+              <div className="chat-actions cv-composer-actions">
+                <div className="cv-composer-actions-left">
+                  <button
+                    className={`secondary cv-composer-btn ${listening ? "is-recording" : ""}`}
+                    type="button"
+                    onClick={
+                      listening
+                        ? () => {
+                            if (mediaRecorderRef.current?.state === "recording") mediaRecorderRef.current.stop();
+                            else recognitionRef.current?.stop();
+                          }
+                        : startListening
+                    }
+                    disabled={busy || transcriptionBusy}
+                    aria-label={listening ? (hi ? "सुनना बंद करें" : "Stop listening") : (hi ? "बोलकर पूछें" : "Use voice")}
+                  >
+                    <CareIcon name={listening ? "stop" : "mic"} size={15} />
+                    <span>{listening ? (hi ? "सुनना बंद" : "Stop listening") : (hi ? "बोलें" : "Use voice")}</span>
+                  </button>
+                  {speaking && (
+                    <button className="secondary cv-composer-btn is-speaking" type="button" onClick={stopSpeaking}>
+                      <CareIcon name="stop" size={14} />
+                      <span>{hi ? "रोकें" : "Stop / Interrupt"}</span>
+                    </button>
+                  )}
+                  <button
+                    className="secondary cv-composer-btn cv-composer-staff-btn"
+                    type="button"
+                    onClick={() => openCallbackModal(messages.slice().reverse().find((m) => m.handoff_summary)?.handoff_summary || null)}
+                  >
+                    <CareIcon name="headset" size={15} />
+                    <span>{hi ? "क्लिनिक स्टाफ" : "Clinic staff"}</span>
+                  </button>
+                </div>
+                <button
+                  className="primary cv-composer-send"
+                  type="submit"
+                  disabled={busy || transcriptionBusy || transcriptNeedsConfirmation || !draft.trim()}
+                >
+                  {busy ? <InlineSpinner /> : <CareIcon name="send" size={15} />}
+                  <span>
+                    {busy
+                      ? (hi ? "भेज रहे हैं…" : "Sending…")
+                      : (hi ? "भेजें" : "Send")}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      {/* COMPACT CONTROLS RAIL (max 284px on >= 1200px, collapsible panel on < 1200px) */}
+      <aside
+        id="cv-studio-controls-rail"
+        className={`card cv-studio-rail ${controlsOpen ? "open" : ""}`}
+        aria-label={hi ? "सहायक नियंत्रण व इतिहास" : "Assistant controls and history"}
+      >
+        <div className="cv-rail-section">
+          <div className="cv-rail-head">
+            <span className="eyebrow">{hi ? "सत्र नियंत्रण" : "SESSION CONTROLS"}</span>
+            <button
+              type="button"
+              className="cv-icon-btn cv-rail-close-btn"
+              onClick={() => setControlsOpen(false)}
+              aria-label={hi ? "सेटिंग्स बंद करें" : "Close controls"}
+            >
+              <CareIcon name="x" size={15} />
+            </button>
+          </div>
+
+          {aiHealth && (
+            <div className="cv-ai-health-pill cv-rail-health" role="status">
+              <span className={`cv-dot ${aiHealth.ai_provider?.live_reachable ? "ok" : "warn"}`} aria-hidden="true" />
+              <span className="cv-rail-health-label">
+                {aiHealth.ai_provider?.live_reachable
+                  ? `${aiHealth.ai_provider.provider} · ${aiHealth.ai_provider.model}`
+                  : (hi ? "फ़ॉलबैक मोड तैयार" : "Offline / Fallback Ready")}
+              </span>
+              <span className="cv-rail-rag-count">RAG {aiHealth.rag_documents_count ?? 0}</span>
+            </div>
+          )}
+
+          <div className="cv-rail-selectors">
+            <label>
+              <span>{hi ? "क्लिनिक संदर्भ" : "Clinic scope"}</span>
+              <select value={selectedHospitalId} onChange={(e) => setSelectedHospitalId(e.target.value)}>
+                <option value="">{hi ? "सभी सत्यापित क्लिनिक" : "All verified clinics"}</option>
+                {hospitals.map((h) => (
+                  <option key={h.id} value={h.id}>{h.name} ({h.city})</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>{hi ? "वॉइस भाषा" : "Voice language"}</span>
+              <select value={voiceLang} onChange={(e) => setVoiceLang(e.target.value)}>
+                <option value="en">English (en-IN)</option>
+                <option value="hi">हिन्दी / Hinglish (hi-IN)</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div className="cv-rail-section cv-rail-history">
+          <span className="eyebrow">{hi ? "इतिहास व सहमति" : "HISTORY & CONSENT"}</span>
           <label className="cv-consent-box">
             <input
               type="checkbox"
@@ -965,645 +1742,266 @@ export default function VoiceAssistant({
           </label>
 
           {consentToStore && token && (
-            <div className="cv-conversation-actions">
-              {conversations.length > 0 && (
-                <select
-                  className="cv-history-select"
-                  value={activeConversationId || ""}
-                  onChange={(e) => loadConversation(Number(e.target.value) || null)}
-                >
-                  <option value="">{hi ? "-- नया सत्र --" : "-- New consultation --"}</option>
-                  {conversations.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title} ({new Date(c.updated_at).toLocaleDateString()})
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                className="cv-clear-history-btn"
-                onClick={startNewConsultation}
-                title="Start a new chat session"
-              >
-                + {hi ? "नया" : "New"}
-              </button>
-              {conversations.length > 0 && (
+            <div className="cv-rail-history-controls">
+              <div className="cv-history-header-row">
                 <button
                   type="button"
-                  className="cv-clear-history-btn"
-                  onClick={clearAllHistory}
-                  title="Clear all saved consultations"
+                  className="cv-history-new-btn"
+                  onClick={startNewConsultation}
+                  title={hi ? "नया परामर्श सत्र शुरू करें" : "Start a new consultation"}
                 >
-                  🗑️ {hi ? "इतिहास मिटाएँ" : "Clear history"}
+                  <CareIcon name="plus" size={14} />
+                  <span>{hi ? "नया परामर्श" : "New consultation"}</span>
                 </button>
+                <button
+                  type="button"
+                  className="cv-history-clear-btn"
+                  onClick={() => setClearHistoryOpen(true)}
+                  disabled={!conversations.length || busy}
+                  title={hi ? "सभी सहेजे गए सत्र मिटाएँ" : "Clear all saved consultations"}
+                  aria-label={hi ? "इतिहास मिटाएँ" : "Clear consultation history"}
+                >
+                  <CareIcon name="trash" size={13} />
+                  <span>{hi ? "मिटाएँ" : "Clear"}</span>
+                </button>
+              </div>
+
+              {conversations.length > 0 ? (
+                <ul
+                  className="cv-history-list"
+                  role="list"
+                  aria-label={hi ? "हाल के परामर्श" : "Recent consultations"}
+                >
+                  {conversations.map((c) => {
+                    const isActive = activeConversationId === c.id;
+                    const dateLabel = (() => {
+                      try {
+                        return new Date(c.updated_at).toLocaleDateString(hi ? "hi-IN" : "en-IN", {
+                          day: "numeric",
+                          month: "short",
+                        });
+                      } catch {
+                        return "";
+                      }
+                    })();
+                    return (
+                      <li key={c.id} className="cv-history-list-item">
+                        <button
+                          type="button"
+                          className={`cv-history-item ${isActive ? "active" : ""}`}
+                          aria-current={isActive ? "true" : undefined}
+                          title={c.title}
+                          onClick={() => loadConversation(c.id)}
+                          disabled={busy}
+                        >
+                          <span className="cv-history-item-title">{c.title}</span>
+                          <span className="cv-history-item-meta">
+                            {(c.urgency_level === "urgent" || c.urgency_level === "emergency") && (
+                              <i
+                                className={`cv-history-urgency-dot ${c.urgency_level}`}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{dateLabel}</span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="cv-history-empty">
+                  {hi
+                    ? "कोई सहेजा गया परामर्श नहीं है। शुरू करने के लिए संदेश भेजें।"
+                    : "No saved consultations yet. Send a message to begin."}
+                </p>
               )}
             </div>
           )}
+
+          {!consentToStore && (
+            <p className="cv-rail-note">
+              <CareIcon name="lock" size={13} />
+              <span>
+                {hi
+                  ? "गोपनीयता मोड सक्रिय: यह बातचीत सर्वर पर सहेजी नहीं जाएगी।"
+                  : "Privacy mode active: conversation is ephemeral and not saved on the server."}
+              </span>
+            </p>
+          )}
         </div>
 
-        {!consentToStore && (
-          <div className="disclaimer">
-            🔒 {hi ? "गोपनीयता मोड सक्रिय: यह बातचीत CareVoice सर्वर पर सहेजी नहीं जाएगी।" : "Privacy mode active: Conversation is ephemeral and not stored on the server."}
+        <div className="cv-rail-footer">
+          <div className="cv-rail-safety">
+            <CareIcon name="shield" size={14} />
+            <span>
+              {hi
+                ? "व्यक्तिगत पहचान विवरण साझा न करें। आपात स्थिति में 112, 108 या टेली-मानस 14416 पर कॉल करें।"
+                : "Avoid sharing personal IDs. CareVoice never diagnoses or prescribes. Emergencies: 112, 108, or Tele-MANAS 14416."}
+            </span>
           </div>
-        )}
-
-        <div className="disclaimer">
-          {hi
-            ? "नाम, फ़ोन नंबर, आधार या व्यक्तिगत पहचान विवरण साझा न करें। आपात स्थिति में 112 या 108 डायल करें।"
-            : "Do not share personal identifying details. CareVoice never diagnoses or prescribes. For emergencies, call 112, 108, or Tele-MANAS 14416 immediately."}
         </div>
-      </div>
+      </aside>
 
-      <section className="card chat-card" aria-label="CareVoice conversation">
-        {/* Specialty Care Navigator Selector (single local model, non-diagnostic intake guides) */}
-        {specialists.length > 0 && (
-          <div className="cv-specialist-section" aria-label={hi ? "विशेषता देखभाल मार्गदर्शक" : "Specialty Care Navigators"}>
-            <div className="cv-specialist-header">
-              <strong>{hi ? "विशेषता देखभाल मार्गदर्शक" : "Specialty Care Navigators"}</strong>
-              <span className="cv-specialist-badge">
-                {hi ? "गैर-निदानात्मक गाइड · डॉक्टर नहीं" : "Non-diagnostic intake guide · Not a doctor"}
+      <Modal
+        isOpen={Boolean(slotToConfirm)}
+        onClose={() => !bookingSlotKey && setSlotToConfirm(null)}
+        title={hi ? "अपॉइंटमेंट बुक करें" : "Book a visit"}
+        size="small"
+        language={language}
+        footer={
+          slotToConfirm ? (
+            <div className="cv-inline-actions" style={{ justifyContent: "flex-end", width: "100%" }}>
+              <button
+                type="button"
+                className="cv-button cv-button-secondary"
+                disabled={Boolean(bookingSlotKey)}
+                onClick={() => setSlotToConfirm(null)}
+              >
+                {hi ? "रद्द करें" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                className="cv-button cv-button-primary"
+                disabled={Boolean(bookingSlotKey)}
+                onClick={() => bookSlotDirectly(slotToConfirm)}
+              >
+                {bookingSlotKey && <InlineSpinner />}
+                {hi ? "स्लॉट की पुष्टि करें" : "Confirm booking"}
+              </button>
+            </div>
+          ) : null
+        }
+      >
+        {slotToConfirm && (
+          <div style={{ display: "grid", gap: "10px" }}>
+            <div style={{ fontSize: "15px", fontWeight: 700, color: "var(--cv-text-primary)" }}>
+              {displayDoctorName(slotToConfirm.doctor_name)}
+            </div>
+            <div className="cv-subtle" style={{ fontSize: "13px" }}>
+              {slotToConfirm.specialty}
+              {slotToConfirm.hospital_name ? ` · ${slotToConfirm.hospital_name}` : ""}
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+              <span className="cv-hp-pill cv-hp-pill-bmi">{slotToConfirm.display_label}</span>
+              <span className="cv-hp-pill cv-hp-pill-muted">
+                {(slotToConfirm.consultation_type || "in_person").replace("_", " ")}
+              </span>
+              <span className="cv-hp-pill cv-hp-pill-muted">
+                ₹{Math.round((slotToConfirm.fee_minor || 0) / 100)}
               </span>
             </div>
-            <div className="cv-specialist-bar" role="tablist">
-              {specialists.map((nav) => {
-                const active = nav.id === selectedSpecialistId;
-                return (
-                  <button
-                    key={nav.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`cv-specialist-pill ${active ? "active" : ""}`}
-                    onClick={() => {
-                      setSelectedSpecialistId(nav.id);
-                      setSelectedIntentHint(nav.id === "clinic_desk" ? "appointment_scheduling_assist" : null);
-                    }}
-                  >
-                    <span aria-hidden="true">{nav.icon}</span>
-                    <span>{hi ? nav.title_hi : nav.title_en}</span>
-                    <small className="cv-specialist-count">{nav.verified_doctors_count}</small>
-                  </button>
-                );
-              })}
-            </div>
-            {activeSpecialist && (
-              <div className="cv-specialist-info">
-                <div>
-                  <div className="cv-specialist-desc">
-                    {hi ? activeSpecialist.description_hi : activeSpecialist.description_en}
-                    {" · "}
-                    <strong>
-                      {activeSpecialist.verified_doctors_count}{" "}
-                      {hi ? "सत्यापित डॉक्टर उपलब्ध" : "verified CareVoice clinician(s)"}
-                    </strong>
-                  </div>
-                  <div className="cv-specialist-helpline">
-                    {activeSpecialist.id === "mental_wellness" ? (
-                      <a href="tel:14416" className="cv-helpline-link">
-                        ☎️ {hi ? "24×7 टेली-मानस 14416" : "24×7 Tele-MANAS 14416"}
-                      </a>
-                    ) : (
-                      <span>{hi ? activeSpecialist.red_flags_hi : activeSpecialist.red_flags_en}</span>
-                    )}
-                  </div>
-                </div>
-                <div className="cv-specialist-prompts">
-                  {(hi ? activeSpecialist.starter_prompts_hi : activeSpecialist.starter_prompts_en).map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      className="cv-filter-chip"
-                      disabled={busy || transcriptionBusy}
-                      onClick={() => dispatchPrompt(prompt, activeSpecialist.id === "clinic_desk" ? "appointment_scheduling_assist" : null)}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            <p className="cv-subtle" style={{ margin: 0, fontSize: "12px" }}>
+              {hi
+                ? "पुष्टि पर यह अपॉइंटमेंट तुरंत क्लिनिक API में बुक किया जाएगा (Idempotency सुरक्षित)।"
+                : "No advance payment is required now; confirming books this live IST slot directly via the clinic API."}
+            </p>
           </div>
         )}
+      </Modal>
 
-        {/* 6 Workflow Quick-Launchers */}
-        <div className="cv-workflow-launchers" aria-label={hi ? "वॉइस वर्कफ़्लो शॉर्टकट" : "Voice agent workflows"}>
-          {visibleLaunchers.map((wf) => (
+      <Modal
+        isOpen={clearHistoryOpen}
+        onClose={() => !clearingHistory && setClearHistoryOpen(false)}
+        title={hi ? "परामर्श इतिहास मिटाएँ" : "Clear consultation history"}
+        size="small"
+        language={language}
+        footer={
+          <div className="cv-inline-actions" style={{ justifyContent: "flex-end", width: "100%" }}>
             <button
-              key={wf.id}
               type="button"
-              className="cv-workflow-chip"
-              disabled={busy || transcriptionBusy}
-              onClick={() => launchWorkflow(wf)}
+              className="cv-button cv-button-secondary"
+              disabled={clearingHistory}
+              onClick={() => setClearHistoryOpen(false)}
             >
-              <span aria-hidden="true">{wf.icon}</span>
-              <span>{hi ? wf.hi : wf.en}</span>
+              {hi ? "रद्द करें" : "Cancel"}
             </button>
-          ))}
-        </div>
-
-        <div className="chat-messages" aria-live="polite">
-          {!messages.length && (
-            <p className="chat-empty">
-              {hi
-                ? "ऊपर कोई वर्कफ़्लो चुनें या लिखकर / बोलकर शुरू करें। लाइव डॉक्टर स्लॉट, क्लिनिक FAQ और रिफिल अनुरोध सीधे काम करते हैं।"
-                : "Pick a workflow above, type, or speak to begin. Live IST doctor slots, clinic FAQs, refill-request routing, and warm staff handoffs work directly in chat."}
-            </p>
-          )}
-          {messages.map((message, index) => (
-            <article className={`chat-message cv-msg-enter ${message.role}`} style={{ animationDelay: `${Math.min(index, 4) * 35}ms` }} key={`${index}-${message.role}`}>
-              <div className="cv-msg-meta-row">
-                <b>{message.role === "user" ? (hi ? "आप" : "You") : "CareVoice"}</b>
-                <div className="cv-msg-badges">
-                  {message.role === "assistant" && message.specialist_title && (
-                    <span className="cv-engine-badge">{message.specialist_title}</span>
-                  )}
-                  {message.role === "assistant" && message.engine_mode && (
-                    <span className={`cv-engine-badge mode-${message.engine_mode}`}>
-                      {engineModeLabel(message.engine_mode, hi)}
-                    </span>
-                  )}
-                  {message.role === "assistant" && message.urgency && (
-                    <span
-                      className={`cv-urgency-badge ${
-                        message.urgency === "emergency"
-                          ? "emergency"
-                          : message.urgency === "urgent"
-                          ? "urgent"
-                          : "routine"
-                      }`}
-                    >
-                      {message.urgency === "emergency" ? "🚨 Emergency" : message.urgency === "urgent" ? "⚠️ Urgent" : "ℹ️ Guidance"}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <p>{message.content}</p>
-
-              {/* Real measured latency telemetry */}
-              {message.role === "assistant" && (message.total_latency_ms !== null && message.total_latency_ms !== undefined) && (
-                <div className="cv-latency-strip" aria-label={hi ? "मापी गई विलंबता" : "Measured turnaround latency"}>
-                  {message.triage_latency_ms != null && <span>{hi ? "ट्राइएज" : "Triage"}: {message.triage_latency_ms}ms</span>}
-                  {message.llm_latency_ms != null && <span>LLM: {message.llm_latency_ms}ms</span>}
-                  <span>{hi ? "कुल" : "Total"}: {message.total_latency_ms}ms</span>
-                  {message.active_model && <span>{message.active_model}</span>}
-                </div>
-              )}
-
-              {message.role === "assistant" && message.offline_notice && (
-                <div className="cv-alert cv-alert-warning" style={{ margin: "8px 0", fontSize: "0.84rem" }}>
-                  ℹ️ {message.offline_notice}
-                </div>
-              )}
-
-              {message.role === "assistant" && message.conflicting_sources && (
-                <div className="cv-alert cv-alert-warning" style={{ margin: "8px 0" }}>
-                  <div style={{ fontWeight: "700" }}>⚠️ Conflicting Clinical Guidance Detected:</div>
-                  <div style={{ fontSize: "0.88rem", marginTop: "2px" }}>
-                    Retrieved public-health sources provide differing urgent-care recommendations. Consult a qualified clinician immediately, or call 112/108 if symptoms worsen.
-                  </div>
-                </div>
-              )}
-
-              {message.role === "assistant" && message.insufficient_reference_material && (
-                <div className="cv-alert cv-alert-warning" style={{ margin: "8px 0", background: "var(--cv-surface-tint)", borderColor: "var(--cv-accent-soft)" }}>
-                  <div style={{ fontWeight: "700" }}>ℹ️ Clinical Reference Gap:</div>
-                  <div style={{ fontSize: "0.88rem", marginTop: "2px" }}>
-                    No verified public-health source met the clinical evidence threshold for this query. Discuss personal symptoms with a qualified clinician.
-                  </div>
-                </div>
-              )}
-
-              {message.role === "assistant" && message.precautionary_escalation_note && (
-                <div style={{ padding: "8px 12px", background: "var(--cv-surface-soft)", borderRadius: "6px", margin: "8px 0", fontSize: "0.85rem", borderLeft: "3px solid var(--cv-accent)" }}>
-                  <strong>Precautionary Escalation:</strong> {message.precautionary_escalation_note}
-                </div>
-              )}
-
-              {/* Live Open IST Slot Action Cards */}
-              {message.role === "assistant" && message.suggested_slots?.length > 0 && (
-                <div className="cv-action-section">
-                  <div className="cv-action-title">📅 {hi ? "लाइव उपलब्ध IST स्लॉट (30-मिनट)" : "Live Open IST Slots (30-min)"}</div>
-                  <div className="cv-slot-grid">
-                    {message.suggested_slots.map((slot) => {
-                      const slotKey = `${slot.doctor_id}-${slot.scheduled_for}`;
-                      const isBooked = bookedSlotKeys.has(slotKey);
-                      const isBooking = bookingSlotKey === slotKey;
-                      return (
-                        <div key={slotKey} className="cv-slot-card">
-                          <div>
-                            <strong>{displayDoctorName(slot.doctor_name)}</strong>
-                            <small>{slot.specialty} · {slot.consultation_type.replace("_", " ")} · ₹{Math.round((slot.fee_minor || 0) / 100)}</small>
-                            <small className="cv-slot-time">{slot.display_label}{slot.hospital_name ? ` · ${slot.hospital_name}` : ""}</small>
-                          </div>
-                          <button
-                            type="button"
-                            className="cv-doctor-book-btn"
-                            disabled={isBooked || isBooking}
-                            onClick={() => bookSlotDirectly(slot)}
-                          >
-                            {isBooking && <InlineSpinner />}
-                            {isBooked ? (hi ? "✓ बुक हुआ" : "✓ Booked") : (hi ? "1-क्लिक बुक" : "Book Slot")}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Live Clinic FAQ Cards */}
-              {message.role === "assistant" && message.clinic_faqs?.length > 0 && (
-                <div className="cv-action-section">
-                  <div className="cv-action-title">🏥 {hi ? "सत्यापित क्लिनिक जानकारी व नीतियाँ" : "Verified Clinic FAQs & Policies"}</div>
-                  <div className="cv-faq-card-list">
-                    {message.clinic_faqs.map((faq) => (
-                      <div key={faq.id} className="cv-faq-mini-card">
-                        <div className="cv-faq-mini-head">
-                          <span className="cv-faq-cat">{faq.category}</span>
-                          <strong>{faq.hospital_name}</strong>
-                        </div>
-                        <div style={{ fontWeight: 600, fontSize: "0.86rem", marginTop: "4px" }}>{faq.question}</div>
-                        <div style={{ fontSize: "0.84rem", marginTop: "2px", color: "var(--cv-text-secondary)" }}>{faq.answer}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Safe Medication Refill Request Routing Card */}
-              {message.role === "assistant" && message.refill_request && (
-                <div className="cv-action-section cv-refill-card">
-                  <div className="cv-action-title">💊 {hi ? "सुरक्षित रिफिल समीक्षा अनुरोध" : "Safe Medication Refill Request"}</div>
-                  <p style={{ margin: "4px 0 8px", fontSize: "0.84rem" }}>{message.refill_request.safety_notice}</p>
-                  {message.refill_request.last_prescription_ref && (
-                    <div className="cv-subtle" style={{ marginBottom: "8px" }}>
-                      {hi ? "अंतिम हस्ताक्षरित Rx संदर्भ:" : "Latest finalized Rx reference:"} <strong>{message.refill_request.last_prescription_ref}</strong>
-                    </div>
-                  )}
-                  <div className="cv-inline-actions">
-                    <button
-                      type="button"
-                      className="cv-doctor-book-btn"
-                      disabled={sentHandoffKeys.has(`refill-${index}`) || sendingHandoffKey === `refill-${index}`}
-                      onClick={() => sendStructuredEscalation(message.refill_request, `refill-${index}`)}
-                    >
-                      {sendingHandoffKey === `refill-${index}` && <InlineSpinner />}
-                      {sentHandoffKeys.has(`refill-${index}`)
-                        ? (hi ? "✓ क्लिनिक को भेजा गया" : "✓ Routed to Clinic")
-                        : (hi ? "क्लिनिक को रिफिल अनुरोध भेजें →" : "Route Refill Request to Clinic →")}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Post-Visit Follow-Up Items */}
-              {message.role === "assistant" && message.followup_items?.length > 0 && (
-                <div className="cv-action-section">
-                  <div className="cv-action-title">🗂️ {hi ? "आपके अपॉइंटमेंट व हस्ताक्षरित रिकॉर्ड" : "Your Appointments & Finalized Records"}</div>
-                  <div className="cv-faq-card-list">
-                    {message.followup_items.map((item, idx) => (
-                      <div key={`${item.type}-${idx}`} className="cv-faq-mini-card">
-                        <strong>{item.title}</strong>
-                        <div className="cv-subtle" style={{ marginTop: "2px" }}>{item.subtitle}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Warm Human Escalation Handoff Card */}
-              {message.role === "assistant" && message.handoff_summary && (message.intent === "human_escalation" || message.intent === "post_visit_followup") && (
-                <div className="cv-action-section cv-handoff-card">
-                  <div className="cv-action-title">🤝 {message.handoff_summary.label}</div>
-                  <p style={{ margin: "4px 0 8px", fontSize: "0.82rem", color: "var(--cv-text-secondary)" }}>
-                    {message.handoff_summary.summary}
-                  </p>
-                  <div className="cv-inline-actions">
-                    <button
-                      type="button"
-                      className="cv-doctor-book-btn"
-                      disabled={sentHandoffKeys.has(`handoff-${index}`) || sendingHandoffKey === `handoff-${index}`}
-                      onClick={() => sendStructuredEscalation(message.handoff_summary, `handoff-${index}`)}
-                    >
-                      {sendingHandoffKey === `handoff-${index}` && <InlineSpinner />}
-                      {sentHandoffKeys.has(`handoff-${index}`)
-                        ? (hi ? "✓ स्टाफ को भेजा गया" : "✓ Sent to Clinic Desk")
-                        : (hi ? "सारांश सहित एस्केलेट करें →" : "Escalate with Summary →")}
-                    </button>
-                    <button
-                      type="button"
-                      className="cv-button cv-button-quiet"
-                      onClick={() => openCallbackModal(message.handoff_summary)}
-                    >
-                      {hi ? "सारांश संपादित करें" : "Edit & Send"}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Verified RAG Citations */}
-              {message.role === "assistant" && message.citations?.length > 0 && (
-                <details className="chat-citations" open>
-                  <summary style={{ cursor: "pointer", fontWeight: "600", color: "var(--cv-accent-text)", marginBottom: "0.5rem", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
-                    <span>📚 {hi ? "सत्यापित स्रोत साक्ष्य व अनिश्चितता" : "Clinical Evidence & Uncertainty"} ({message.citations.length})</span>
-                    {message.retrieval_confidence !== null && message.retrieval_confidence !== undefined && (
-                      <span className={`cv-badge ${message.retrieval_confidence >= 0.45 ? "cv-badge-routine" : "cv-badge-urgent"}`} style={{ fontSize: "0.75rem" }}>
-                        Confidence: {(message.retrieval_confidence * 100).toFixed(0)}%
-                      </span>
-                    )}
-                  </summary>
-                  <ul>
-                    {message.citations.map((citation) => (
-                      <li key={`${citation.source_url}-${citation.version}`}>
-                        {safeHttpUrl(citation.source_url) ? (
-                          <a href={safeHttpUrl(citation.source_url)} target="_blank" rel="noopener noreferrer">
-                            {citation.title}
-                          </a>
-                        ) : (
-                          <strong>{citation.title}</strong>
-                        )}
-                        <span className="cv-source-licence"> · {citation.licence}</span>
-                        <br />
-                        <small>
-                          {citation.provenance} · v{citation.version} · retrieved{" "}
-                          {new Date(citation.retrieval_date).toLocaleDateString()}
-                        </small>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-
-              {/* Verified Doctor Recommendation Cards */}
-              {message.role === "assistant" && message.recommended_doctors?.length > 0 && (
-                <div className="cv-doctor-recommendations">
-                  <div className="cv-doctor-recommendations-title">
-                    <span>🩺</span>
-                    <span>{hi ? "सुझाए गए सत्यापित चिकित्सक:" : "Recommended Verified Clinicians:"}</span>
-                  </div>
-                  <div className="cv-doctor-grid">
-                    {message.recommended_doctors.map((doc) => (
-                      <div key={doc.doctor_id} className="cv-doctor-card">
-                        <div className="cv-doctor-card-header">
-                          <h4 className="cv-doctor-card-name">{displayDoctorName(doc.doctor_name)}</h4>
-                          <div className="cv-doctor-card-specialty">{doc.specialty}</div>
-                          {doc.hospital_name && (
-                            <div className="cv-doctor-card-hospital">🏥 {doc.hospital_name}</div>
-                          )}
-                        </div>
-                        {doc.match_reasons?.length > 0 && (
-                          <ul className="cv-doctor-card-reasons">
-                            {doc.match_reasons.slice(0, 2).map((reason, idx) => (
-                              <li key={idx}>{reason}</li>
-                            ))}
-                          </ul>
-                        )}
-                        <div className="cv-doctor-card-footer">
-                          <span className="cv-doctor-card-fee">₹{Math.round((doc.fee_minor || 0) / 100)}</span>
-                          {(onBookDoctor || onNavigate) && (
-                            <button
-                              type="button"
-                              className="cv-doctor-book-btn"
-                              onClick={() => (onBookDoctor ? onBookDoctor(doc) : onNavigate("Find care"))}
-                            >
-                              {hi ? "बुक विज़िट →" : "Book visit →"}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {message.role === "assistant" && (
-                <div className="cv-assistant-message-actions">
-                  <button className="text-button" type="button" onClick={() => (speaking ? stopSpeaking() : speak(message.content))}>
-                    {speaking ? (hi ? "⏹ सुनना रोकें" : "⏹ Stop audio") : (hi ? "🔊 ज़ोर से सुनें" : "🔊 Read aloud")}
-                  </button>
-                  <button className="text-button cv-copy-btn" type="button" onClick={() => copyReply(message.content, index)}>
-                    {copiedIndex === index ? (hi ? "✓ कॉपी हुआ" : "✓ Copied") : (hi ? "📋 कॉपी" : "📋 Copy")}
-                  </button>
-                  {message.handoff_summary && message.intent === "symptom_intake_and_guidance" && (
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => openCallbackModal(message.handoff_summary)}
-                    >
-                      👤 {hi ? "सारांश सहित स्टाफ से बात" : "Escalate with summary"}
-                    </button>
-                  )}
-                  {token && index === messages.length - 1 && (
-                    <button
-                      className="cv-button cv-button-quiet"
-                      type="button"
-                      disabled={savingReport}
-                      onClick={saveAssessmentReport}
-                    >
-                      {savingReport && <InlineSpinner />}
-                      📄 {hi ? "स्वास्थ्य रिकॉर्ड में रिपोर्ट सहेजें" : "Save Assessment Report to Health Records"}
-                    </button>
-                  )}
-                </div>
-              )}
-            </article>
-          ))}
-
-          {transcriptionBusy && (
-            <ThinkingIndicator
-              variant="waveform"
-              stage={hi ? "आवाज़ को लिखित रूप में बदला जा रहा है…" : "Transcribing your voice input…"}
-              subtext={hi ? "सुरक्षित स्पीच-टू-टेक्स्ट प्रोसेसिंग" : "Secure speech-to-text processing"}
-            />
-          )}
-          {busy && (
-            <ThinkingIndicator
-              variant="waveform"
-              stage={phaseText}
-              subtext={hi ? "सुरक्षा गेट + लाइव क्लिनिक डेटा + सत्यापित RAG" : "Emergency gate + live clinic data + verified RAG"}
-            />
-          )}
-          <div ref={chatEndRef} aria-hidden="true" />
-        </div>
-
-        {handoffNotice && (
-          <div className="cv-handoff-banner" role="status">
-            <span>
-              ✓ {hi ? "लक्षण जाँच से संदर्भ जोड़ा गया — भेजने से पहले समीक्षा करें।" : "Symptom context pre-filled from Symptom Check — review before sending."}
-            </span>
-            <button type="button" className="cv-toast-dismiss" onClick={() => setHandoffNotice(false)} aria-label={hi ? "बंद करें" : "Dismiss"}>✕</button>
+            <button
+              type="button"
+              className="cv-button cv-button-danger"
+              disabled={clearingHistory}
+              onClick={clearAllHistory}
+            >
+              {clearingHistory && <InlineSpinner />}
+              {hi ? "हाँ, इतिहास मिटाएँ" : "Yes, clear history"}
+            </button>
           </div>
-        )}
+        }
+      >
+        <p style={{ margin: 0, lineHeight: 1.6 }}>
+          {hi
+            ? "क्या आप निश्चित रूप से अपना संपूर्ण सहेजा गया परामर्श इतिहास स्थायी रूप से हटाना चाहते हैं?"
+            : "Are you sure you want to permanently clear all saved consultations? This cannot be undone."}
+        </p>
+      </Modal>
 
-        <div className="cv-quick-chips-bar" aria-label={hi ? "त्वरित लक्षण संदर्भ" : "Quick clinical context chips"}>
-          {(hi
-            ? [
-                "अवधि: 2-3 दिन से",
-                "गंभीरता: मध्यम",
-                "तापमान: 100-101°F",
-                "सांस लेने में कठिनाई नहीं है",
-              ]
-            : [
-                "Duration: 2–3 days",
-                "Severity: Moderate",
-                "Temperature: ~101°F",
-                "No chest pain or shortness of breath",
-              ]
-          ).map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              className="cv-filter-chip"
-              onClick={() => applyQuickChip(chip)}
+      <Modal
+        isOpen={callbackOpen}
+        onClose={() => setCallbackOpen(false)}
+        title={hi ? "क्लिनिक स्टाफ से कॉलबैक अनुरोध" : "Request Human Staff Callback"}
+        language={language}
+      >
+        <form className="cv-form" onSubmit={submitCallbackRequest}>
+          <p className="cv-subtle">
+            {hi
+              ? "गैर-निदानात्मक संदेश और संक्षिप्त सारांश क्लिनिक डेस्क को भेजा जाएगा। आपातकाल में 112 या 108 पर कॉल करें।"
+              : "Send a sanitized handoff summary to a verified clinic desk so you never repeat yourself. For emergencies, call 112 or 108."}
+          </p>
+          <label>
+            {hi ? "क्लिनिक / अस्पताल" : "Clinic / hospital"}
+            <select
+              value={callbackForm.hospital_id}
+              onChange={(e) => setCallbackForm({ ...callbackForm, hospital_id: e.target.value })}
             >
-              + {chip}
+              <option value="">{hi ? "कोई भी उपलब्ध टीम" : "Any available clinic desk"}</option>
+              {callbackHospitals.map((h) => (
+                <option key={h.id} value={h.id}>{h.name} ({h.city})</option>
+              ))}
+            </select>
+          </label>
+          <div className="cv-form-row">
+            <label>
+              {hi ? "कारण" : "Reason"}
+              <select value={callbackForm.reason} onChange={(e) => setCallbackForm({ ...callbackForm, reason: e.target.value })}>
+                <option value="human_requested">{hi ? "मानव सहायता चाहिए" : "Speak with a human"}</option>
+                <option value="refill_request">{hi ? "दवा रिफिल समीक्षा अनुरोध" : "Medication refill request"}</option>
+                <option value="post_visit_followup">{hi ? "फ़ॉलो-अप प्रश्न" : "Post-visit follow-up"}</option>
+                <option value="low_confidence">{hi ? "AI उत्तर स्पष्ट नहीं था" : "AI reply unclear / low confidence"}</option>
+                <option value="complex_query">{hi ? "जटिल प्रश्न" : "Complex clinic question"}</option>
+                <option value="payment_help">{hi ? "भुगतान सहायता" : "Billing / payment help"}</option>
+              </select>
+            </label>
+            <label>
+              {hi ? "प्राथमिकता" : "Urgency"}
+              <select value={callbackForm.urgency} onChange={(e) => setCallbackForm({ ...callbackForm, urgency: e.target.value })}>
+                <option value="routine">{hi ? "सामान्य" : "Routine"}</option>
+                <option value="urgent">{hi ? "तत्काल (गैर-आपातकाल)" : "Urgent (non-emergency)"}</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            {hi ? "संक्षिप्त विवरण *" : "Handoff summary *"}
+            <textarea
+              required
+              minLength={5}
+              maxLength={1000}
+              rows={4}
+              value={callbackForm.summary}
+              onChange={(e) => setCallbackForm({ ...callbackForm, summary: e.target.value })}
+              placeholder={hi ? "उदा. मुझे अपॉइंटमेंट समय व OPD शुल्क के बारे में जानकारी चाहिए।" : "e.g., Need help confirming OPD hours and booking a follow-up visit."}
+            />
+          </label>
+          <div className="cv-inline-actions" style={{ justifyContent: "flex-end" }}>
+            <button type="button" className="cv-button cv-button-quiet" onClick={() => setCallbackOpen(false)}>
+              {hi ? "रद्द करें" : "Cancel"}
             </button>
-          ))}
-        </div>
-
-        <form className="chat-form" onSubmit={sendMessage}>
-          {transcriptNeedsConfirmation && (
-            <div className="notice" role="status">
-              {hi
-                ? "कृपया ट्रांसक्रिप्ट की समीक्षा करें और पुष्टि करें। आप इसे संपादित कर सकते हैं।"
-                : "Review and confirm the voice transcript. You can edit it before sending."}
-              <button type="button" onClick={() => setTranscriptNeedsConfirmation(false)}>
-                {hi ? "ट्रांसक्रिप्ट की पुष्टि करें" : "Confirm transcript"}
-              </button>
-            </div>
-          )}
-          {speechConfigError && (
-            <p className="chat-empty">
-              {hi
-                ? "वॉइस सेटिंग उपलब्ध नहीं हैं; आप लिखकर जारी रख सकते हैं।"
-                : "Voice settings are unavailable; you can continue by typing."}
-            </p>
-          )}
-          <textarea
-            aria-label={hi ? "संदेश" : "Message"}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder={
-              hi
-                ? "लक्षण, डॉक्टर स्लॉट, क्लिनिक FAQ, रिफिल अनुरोध या स्टाफ सहायता लिखें…"
-                : "Ask about symptoms, live doctor slots, clinic FAQs, refill requests, or staff handoff…"
-            }
-            maxLength={4000}
-            rows={2}
-          />
-          <div className="chat-actions">
-            <button
-              className="secondary"
-              type="button"
-              onClick={
-                listening
-                  ? () => {
-                      if (mediaRecorderRef.current?.state === "recording") mediaRecorderRef.current.stop();
-                      else recognitionRef.current?.stop();
-                    }
-                  : startListening
-              }
-              disabled={busy || transcriptionBusy}
-            >
-              {listening
-                ? (hi ? "⏹ सुनना बंद करें" : "⏹ Stop listening")
-                : (hi ? "🎙 बोलकर पूछें" : "🎙 Use voice")}
-            </button>
-            {speaking && (
-              <button className="secondary" type="button" onClick={stopSpeaking}>
-                ⏹ {hi ? "रोकें" : "Stop speaking"}
-              </button>
-            )}
-            <button
-              className="secondary"
-              type="button"
-              onClick={() => openCallbackModal(messages.slice().reverse().find((m) => m.handoff_summary)?.handoff_summary || null)}
-            >
-              {hi ? "👤 क्लिनिक स्टाफ" : "👤 Request human callback"}
-            </button>
-            <button
-              className="primary"
-              type="submit"
-              disabled={busy || transcriptionBusy || transcriptNeedsConfirmation || !draft.trim()}
-            >
-              {busy && <InlineSpinner />}
-              {busy
-                ? (hi ? "भेज रहे हैं…" : "Sending…")
-                : (hi ? "संदेश भेजें →" : "Send message →")}
+            <button type="submit" className="cv-button cv-button-primary" disabled={callbackBusy}>
+              {callbackBusy && <InlineSpinner />}
+              {hi ? "अनुरोध भेजें →" : "Send callback request →"}
             </button>
           </div>
         </form>
-
-        <Modal
-          isOpen={callbackOpen}
-          onClose={() => setCallbackOpen(false)}
-          title={hi ? "क्लिनिक स्टाफ से कॉलबैक अनुरोध" : "Request Human Staff Callback"}
-          language={language}
-        >
-          <form className="cv-form" onSubmit={submitCallbackRequest}>
-            <p className="cv-subtle">
-              {hi
-                ? "गैर-निदानात्मक संदेश और संक्षिप्त सारांश क्लिनिक डेस्क को भेजा जाएगा। आपातकाल में 112 या 108 पर कॉल करें।"
-                : "Send a sanitized handoff summary to a verified clinic desk so you never repeat yourself. For emergencies, call 112 or 108."}
-            </p>
-            <label>
-              {hi ? "क्लिनिक / अस्पताल" : "Clinic / hospital"}
-              <select
-                value={callbackForm.hospital_id}
-                onChange={(e) => setCallbackForm({ ...callbackForm, hospital_id: e.target.value })}
-              >
-                <option value="">{hi ? "कोई भी उपलब्ध टीम" : "Any available clinic desk"}</option>
-                {callbackHospitals.map((h) => (
-                  <option key={h.id} value={h.id}>{h.name} ({h.city})</option>
-                ))}
-              </select>
-            </label>
-            <div className="cv-form-row">
-              <label>
-                {hi ? "कारण" : "Reason"}
-                <select value={callbackForm.reason} onChange={(e) => setCallbackForm({ ...callbackForm, reason: e.target.value })}>
-                  <option value="human_requested">{hi ? "मानव सहायता चाहिए" : "Speak with a human"}</option>
-                  <option value="refill_request">{hi ? "दवा रिफिल समीक्षा अनुरोध" : "Medication refill request"}</option>
-                  <option value="post_visit_followup">{hi ? "फ़ॉलो-अप प्रश्न" : "Post-visit follow-up"}</option>
-                  <option value="low_confidence">{hi ? "AI उत्तर स्पष्ट नहीं था" : "AI reply unclear / low confidence"}</option>
-                  <option value="complex_query">{hi ? "जटिल प्रश्न" : "Complex clinic question"}</option>
-                  <option value="payment_help">{hi ? "भुगतान सहायता" : "Billing / payment help"}</option>
-                </select>
-              </label>
-              <label>
-                {hi ? "प्राथमिकता" : "Urgency"}
-                <select value={callbackForm.urgency} onChange={(e) => setCallbackForm({ ...callbackForm, urgency: e.target.value })}>
-                  <option value="routine">{hi ? "सामान्य" : "Routine"}</option>
-                  <option value="urgent">{hi ? "तत्काल (गैर-आपातकाल)" : "Urgent (non-emergency)"}</option>
-                </select>
-              </label>
-            </div>
-            <label>
-              {hi ? "संक्षिप्त विवरण *" : "Handoff summary *"}
-              <textarea
-                required
-                minLength={5}
-                maxLength={1000}
-                rows={4}
-                value={callbackForm.summary}
-                onChange={(e) => setCallbackForm({ ...callbackForm, summary: e.target.value })}
-                placeholder={hi ? "उदा. मुझे अपॉइंटमेंट समय व OPD शुल्क के बारे में जानकारी चाहिए।" : "e.g., Need help confirming OPD hours and booking a follow-up visit."}
-              />
-            </label>
-            <div className="cv-inline-actions" style={{ justifyContent: "flex-end" }}>
-              <button type="button" className="cv-button cv-button-quiet" onClick={() => setCallbackOpen(false)}>
-                {hi ? "रद्द करें" : "Cancel"}
-              </button>
-              <button type="submit" className="cv-button cv-button-primary" disabled={callbackBusy}>
-                {callbackBusy && <InlineSpinner />}
-                {hi ? "अनुरोध भेजें →" : "Send callback request →"}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      </section>
+      </Modal>
     </section>
   );
 }

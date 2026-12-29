@@ -15,6 +15,7 @@ import { createIdempotencyKey, formatAppointmentDatePart, formatAppointmentDateT
 import { getAppointmentPaymentAction, getAppointmentPaymentState } from "../services/appointmentPayments";
 import NotificationContactForm from "./NotificationContactForm";
 import { PatientDashboard } from "./PatientDashboard";
+import PatientHealthProfile from "./PatientHealthProfile";
 import { useToast } from "./ToastProvider";
 import {
   InlineSpinner,
@@ -2479,36 +2480,22 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
   );
 }
 
-// Patient demographic profile editor for managing personal identity, contact details, and account deletion.
-export function ProfilePage({ profile, setProfile, patient, busy, onSave, onDelete, language = "en", token, user, onUserUpdated }) {
-  const hi = language === "hi";
-  const update = (key, value) => setProfile({ ...profile, [key]: value });
+// Patient demographic & health profile dashboard wrapper (kept exported as ProfilePage for compatibility).
+export function ProfilePage({ profile, setProfile, patient, busy, onSave, onDelete, language = "en", token, user, onUserUpdated, onNavigate }) {
   return (
-    <>
-      <ScreenTitle title={hi ? "स्वास्थ्य प्रोफ़ाइल" : "Health profile"} description={hi ? "अपने रोगी खाते में सेव की गई जानकारी की समीक्षा करें।" : "Review the patient information saved to your account."} />
-      <div className="cv-profile-layout">
-        <form className="cv-card cv-form" onSubmit={onSave}>
-          <h2>{hi ? "व्यक्तिगत जानकारी" : "Personal details"}</h2>
-          <p className="cv-subtle">{hi ? "यह जानकारी आपके साइन-इन खाते से जुड़ी है।" : "This information is linked to your signed-in account."}</p>
-          <label>{hi ? "पूरा नाम" : "Full name"}<input required minLength={2} maxLength={120} autoComplete="name" value={profile.full_name} onChange={(event) => update("full_name", event.target.value)} /></label>
-          <label>{hi ? "ईमेल पता" : "Email address"}<input type="email" required autoComplete="email" value={profile.email} onChange={(event) => update("email", event.target.value)} /></label>
-          <div className="cv-form-row">
-            <label>{hi ? "आयु" : "Age"}<input type="number" required min="0" max="120" value={profile.age} onChange={(event) => update("age", event.target.value)} /></label>
-            <label>{hi ? "लिंग" : "Gender"}<select value={profile.gender} onChange={(event) => update("gender", event.target.value)}><option value="prefer_not_to_say">{hi ? "बताना नहीं चाहते" : "Prefer not to say"}</option><option value="female">{hi ? "महिला" : "Female"}</option><option value="male">{hi ? "पुरुष" : "Male"}</option><option value="other">{hi ? "अन्य" : "Other"}</option></select></label>
-          </div>
-          <button className="cv-button cv-button-primary cv-full" disabled={busy}>{busy && <InlineSpinner />}{busy ? (hi ? "सेव हो रहा है…" : "Saving…") : patient ? (hi ? "बदलाव सेव करें" : "Save changes") : (hi ? "प्रोफ़ाइल बनाएँ" : "Create patient profile")}</button>
-          {patient && <button className="cv-button cv-button-danger cv-full" type="button" onClick={onDelete}>{hi ? "प्रोफ़ाइल हटाएँ" : "Delete profile"}</button>}
-        </form>
-        <div className="cv-form">
-          <NotificationContactForm token={token} user={user} onUpdated={onUserUpdated} language={language} />
-          <aside className="cv-card cv-privacy">
-            <span className="cv-icon-tile" aria-hidden="true">♡</span><h2>{hi ? "आपकी जानकारी, आपकी पसंद" : "Your information, your choice"}</h2>
-            <p>{hi ? "केवल वही जानकारी सेव करें जिसे आप अपने पोर्टल खाते में रखना चाहते हैं।" : "Only save information you intend to keep in this portal account."}</p>
-            <div className="cv-privacy-banner"><strong>{hi ? "विकास परिवेश" : "Development environment"}</strong><span>{hi ? "वास्तविक रोगी जानकारी न डालें।" : "Do not enter real patient information."}</span></div>
-          </aside>
-        </div>
-      </div>
-    </>
+    <PatientHealthProfile
+      profile={profile}
+      setProfile={setProfile}
+      patient={patient}
+      busy={busy}
+      onSave={onSave}
+      onDelete={onDelete}
+      language={language}
+      token={token}
+      user={user}
+      onUserUpdated={onUserUpdated}
+      onNavigate={onNavigate}
+    />
   );
 }
 
