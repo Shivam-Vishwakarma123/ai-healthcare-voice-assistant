@@ -79,18 +79,6 @@ MODEL_CATALOG: dict[str, ModelCapability] = {
         input_cost_per_million=0.0,
         output_cost_per_million=0.0,
         is_local=True,
-        recommended_tasks=["triage_synthesis", "educational_qa", "multilingual_hi_en", "structured_json"],
-    ),
-    "qwen2.5:3b": ModelCapability(
-        model_id="qwen2.5:3b",
-        provider="ollama",
-        context_window=8192,
-        max_output_tokens=1024,
-        supports_structured_outputs=True,
-        supports_streaming=True,
-        input_cost_per_million=0.0,
-        output_cost_per_million=0.0,
-        is_local=True,
         recommended_tasks=["triage_synthesis", "educational_qa", "multilingual_hi_en", "structured_json", "soap_notes"],
     ),
     "qwen2.5-coder:1.5b": ModelCapability(
@@ -164,6 +152,30 @@ MODEL_CATALOG: dict[str, ModelCapability] = {
         output_cost_per_million=10.00,
         is_local=False,
         recommended_tasks=["complex_clinical_synthesis", "soap_notes", "differential_diagnosis"],
+    ),
+    "openai/gpt-oss-120b": ModelCapability(
+        model_id="openai/gpt-oss-120b",
+        provider="openai_compatible",
+        context_window=131072,
+        max_output_tokens=4096,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.15,
+        output_cost_per_million=0.60,
+        is_local=False,
+        recommended_tasks=["triage_synthesis", "educational_qa", "multilingual_hi_en", "soap_notes"],
+    ),
+    "openai/gpt-oss-20b": ModelCapability(
+        model_id="openai/gpt-oss-20b",
+        provider="openai_compatible",
+        context_window=131072,
+        max_output_tokens=4096,
+        supports_structured_outputs=True,
+        supports_streaming=True,
+        input_cost_per_million=0.08,
+        output_cost_per_million=0.30,
+        is_local=False,
+        recommended_tasks=["triage_synthesis", "educational_qa", "multilingual_hi_en"],
     ),
     "gpt-6-astra": ModelCapability(
         model_id="gpt-6-astra",
@@ -468,16 +480,25 @@ class BaseLLMProvider:
             settings.llm_fallback_model,
             settings.llm_alternative_model,
         ]
+        if self.name != "ollama" and "api.groq.com" in self.base_url.lower():
+            if self.model == "openai/gpt-oss-120b":
+                candidates.insert(1, "openai/gpt-oss-20b")
+            elif self.model == "openai/gpt-oss-20b":
+                candidates.insert(1, "openai/gpt-oss-120b")
         chain: list[str] = []
         for m in candidates:
             if not m or m in chain:
                 continue
+            cap = MODEL_CATALOG.get(m)
             if self.name == "ollama":
                 low = m.lower()
-                if low.startswith(("gpt-", "claude-", "gemini-", "o1-", "o3-", "o4-")):
+                if low.startswith(("gpt-", "claude-", "gemini-", "o1-", "o3-", "o4-", "openai/")):
                     continue
-                cap = MODEL_CATALOG.get(m)
                 if cap is not None and not cap.is_local:
+                    continue
+            else:
+                # Never send local Ollama tags (e.g. qwen2.5:1.5b) to hosted OpenAI-compatible endpoints.
+                if m != self.model and (":" in m or (cap is not None and cap.is_local)):
                     continue
             chain.append(m)
         return chain
@@ -599,7 +620,7 @@ class BaseLLMProvider:
 
                 if response.status_code not in {408, 429, 500, 502, 503, 504} or attempt == self.retry_limit:
                     if response.is_error:
-                        if (response.status_code >= 500 or response.status_code == 404) and model_idx < len(models_to_try) - 1:
+                        if (response.status_code >= 500 or response.status_code in {404, 429}) and model_idx < len(models_to_try) - 1:
                             logger.warning(
                                 "Model %s returned HTTP %d. Falling back to %s.",
                                 target_model,

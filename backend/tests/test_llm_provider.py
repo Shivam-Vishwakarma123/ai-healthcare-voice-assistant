@@ -269,6 +269,39 @@ def test_ollama_fallback_chain_excludes_cloud_only_models(monkeypatch):
     assert "gpt-6-astra" not in chain
 
 
+def test_groq_openai_compatible_fallback_chain_and_429_failover(monkeypatch):
+    monkeypatch.setattr(settings, "llm_provider", "openai_compatible")
+    monkeypatch.setattr(settings, "llm_base_url", "https://api.groq.com/openai/v1")
+    monkeypatch.setattr(settings, "llm_model", "openai/gpt-oss-120b")
+    monkeypatch.setattr(settings, "llm_primary_model", "qwen2.5:1.5b")
+    monkeypatch.setattr(settings, "llm_fallback_model", "qwen2.5:1.5b")
+    monkeypatch.setattr(settings, "llm_alternative_model", "llama3.2:1b-instruct-q4_K_M")
+    monkeypatch.setattr(settings, "llm_max_retries", 0)
+
+    provider = OpenAICompatibleProvider()
+    provider.circuit_breaker.reset()
+    chain = provider.get_fallback_models()
+    assert chain == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+
+    seen_models = []
+
+    def handler(request):
+        import json as _json
+        model = _json.loads(request.content)["model"]
+        seen_models.append(model)
+        if model == "openai/gpt-oss-120b":
+            return httpx.Response(429, json={"error": {"message": "rate limited"}}, request=request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"reply":"OK"}'}}]}, request=request)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await provider.complete(client, [{"role": "user", "content": "hi"}])
+
+    res = asyncio.run(run())
+    assert seen_models == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert res["choices"][0]["message"]["content"] == '{"reply":"OK"}'
+
+
 def test_complete_structured_handles_prose_aliases_and_extra_fields():
     from app.services.llm_provider import parse_model_json_content
 

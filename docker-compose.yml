@@ -59,6 +59,7 @@ services:
   ollama:
     image: ollama/ollama:latest
     container_name: healthcare-ollama
+    profiles: ["local-ollama"]
     restart: unless-stopped
     environment:
       OLLAMA_CONTEXT_LENGTH: 1024

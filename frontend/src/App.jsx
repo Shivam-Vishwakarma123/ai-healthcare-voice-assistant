@@ -544,12 +544,15 @@ export default function App() {
               bootstrap_token: auth.bootstrap_token,
             }
           : authMode === "login"
-            ? {
-                ...(auth.email.includes("@")
-                  ? { email: auth.email, password: auth.password }
-                  : { username: auth.email, password: auth.password }),
-                ...(auth.totp_code?.trim() ? { totp_code: auth.totp_code.trim() } : {}),
-              }
+            ? (() => {
+                const trimmedId = auth.email.trim();
+                return {
+                  ...(trimmedId.includes("@")
+                    ? { email: trimmedId, password: auth.password }
+                    : { username: trimmedId, password: auth.password }),
+                  ...(auth.totp_code?.trim() ? { totp_code: auth.totp_code.trim() } : {}),
+                };
+              })()
             : { email: auth.email, password: auth.password };
       const result = await apiRequest(path, "", {
         method: "POST",
