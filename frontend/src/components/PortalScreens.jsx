@@ -9,8 +9,10 @@ import AppointmentReceiptModal from "./AppointmentReceiptModal";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useAnimatedNumber } from "../hooks/useAnimatedNumber";
 import { AlertIcon, PhoneIcon, RefreshIcon, SparklesIcon } from "./NavIcons";
+import { CareIcon } from "./CareIcons";
 import { apiDownloadBlob, apiRequest, formatMoney } from "../services/api";
 import { formatDoctorName } from "../utils/formatters";
+import { formatHospitalPostal, resolveDirectionsUrl } from "../utils/directions";
 import { safeDownloadName, safeHttpUrl } from "../services/roleAccess";
 import { createIdempotencyKey, formatAppointmentDatePart, formatAppointmentDateTime, getISTDate } from "../services/appointments";
 import { getAppointmentPaymentAction, getAppointmentPaymentState } from "../services/appointmentPayments";
@@ -2350,89 +2352,115 @@ export function CareDirectoryPage({
       {recommendationsLoaded && recommendations.length === 0 && <EmptyState title={hi ? "कोई मेल नहीं मिला" : "No matching providers"} description={hi ? "प्रकाशित सत्यापित प्रोफ़ाइल आपके दिए मानदंडों से मेल नहीं खातीं। मानदंड बदलकर फिर प्रयास करें।" : "No verified published profiles match those criteria. Adjust the filters and try again."} />}
       {recommendations.length > 0 && <section className="cv-section" aria-label={hi ? "मेल खाते प्रदाता" : "Matching providers"}>
         <div className="cv-section-heading"><h2>{hi ? "मेल खाते विकल्प" : "Matching options"}</h2><span className="cv-count">{recommendations.length}</span></div>
-        <div className="cv-doctor-grid">{recommendations.map((item, idx) => <article className="cv-doctor-card cv-stagger-item" style={{ "--stagger-index": Math.min(idx, 6) }} key={item.doctor_id}>
-          <h3>{item.doctor_name}</h3><p className="cv-specialty">{item.specialty}</p><p className="cv-location">{item.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")}</p>
+        <div className="cv-doctor-grid">{recommendations.map((item, idx) => {
+          const itemDirectionsUrl = resolveDirectionsUrl(item);
+          const itemPin = formatHospitalPostal(item);
+          return <article className="cv-doctor-card cv-stagger-item" style={{ "--stagger-index": Math.min(idx, 6) }} key={item.doctor_id}>
+          <h3>{item.doctor_name}</h3><p className="cv-specialty">{item.specialty}</p><p className="cv-location">{item.hospital_name ? `${item.hospital_name}${item.city ? ` · ${item.city}` : ""}${itemPin ? ` · ${itemPin}` : ""}` : (hi ? "स्वतंत्र प्रदाता" : "Independent provider")}</p>
           <p><strong>{hi ? "मानदंड मिलान" : "Criteria match"}: {Math.round(item.score * 100)}%</strong></p>
           <ul>{item.match_reasons.map((reason) => <li key={reason}>{localizeMatchReason(reason, language)}</li>)}</ul>
           <p className="cv-subtle">{item.availability_note}</p>
-          <button
-            className="cv-button cv-button-quiet"
-            type="button"
-            onClick={() => setActiveModalProfile({ type: "doctors", id: item.doctor_id })}
-          >{hi ? "प्रोफ़ाइल देखें" : "View profile"}</button>
-        </article>)}</div>
+          <div className="cv-card-actions-hospital">
+            <button
+              className={`cv-button cv-button-quiet cv-card-action-btn${itemDirectionsUrl ? "" : " cv-card-action-span"}`}
+              type="button"
+              onClick={() => setActiveModalProfile({ type: "doctors", id: item.doctor_id })}
+            ><CareIcon name="user" size={14} /><span>{hi ? "प्रोफ़ाइल देखें" : "View profile"}</span></button>
+            {itemDirectionsUrl && (
+              <a
+                className="cv-button cv-button-quiet cv-card-action-btn"
+                href={itemDirectionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              ><CareIcon name="navigation" size={14} /><span>{hi ? "दिशा-निर्देश" : "Directions"}</span></a>
+            )}
+          </div>
+        </article>;
+        })}</div>
       </section>}
       {loading ? <div className="cv-section"><SkeletonDirectoryGrid count={4} /></div> : (
         <>
           {directoryError ? null : <section className="cv-section">
             <div className="cv-section-heading"><div><span className="eyebrow">{hi ? "चिकित्सक" : "CLINICIANS"}</span><h2>{hi ? "डॉक्टर" : "Doctors"}</h2></div><span className="cv-count">{directoryTotals.doctors}</span></div>
-            {doctors.length ? <div className="cv-doctor-grid">{doctors.map((doctor, idx) => (
+            {doctors.length ? <div className="cv-doctor-grid">{doctors.map((doctor, idx) => {
+              const docDirectionsUrl = resolveDirectionsUrl(doctor);
+              const docPin = formatHospitalPostal(doctor);
+              const docLocation = doctor.hospital_name
+                ? `${doctor.hospital_name}${doctor.city ? ` · ${doctor.city}` : ""}${docPin ? ` · ${docPin}` : ""}`
+                : (hi ? "स्वतंत्र प्रदाता" : "Independent provider");
+              return (
               <article className="cv-doctor-card cv-stagger-item" style={{ "--stagger-index": Math.min(idx, 6) }} key={doctor.id}>
                 <div className="cv-doctor-avatar" aria-hidden="true">{doctor.full_name?.trim().charAt(0)?.toUpperCase() || "D"}</div>
                 <div className="cv-doctor-name"><h3>{doctor.full_name}</h3><span className={`cv-verification ${doctor.verified ? "" : "unverified"}`}>{doctor.verified ? (hi ? "सत्यापित" : "Verified") : (hi ? "असत्यापित" : "Not verified")}</span></div>
                 <p className="cv-specialty">{(doctor.specialties || [doctor.specialty]).join(" · ")}</p>
-                <p className="cv-location">{doctor.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")}</p>
+                <p className="cv-location">{docLocation}</p>
                 <div className="cv-doctor-meta">
                   <span>{doctor.languages?.join(", ") || (hi ? "भाषाएँ सूचीबद्ध नहीं" : "Languages not listed")}</span>
                   <strong>{doctor.fee_formatted || formatMoney(doctor.fee_minor, doctor.currency_code || "INR")}</strong>
                 </div>
                 {(doctor.distance_km != null || doctor.postal_match_level) && (
                   <p className="cv-subtle" style={{ margin: "2px 0", fontSize: "0.78rem" }}>
-                    {doctor.distance_km != null ? `~${doctor.distance_km} km (straight-line)` : `Postal match: ${doctor.postal_code}`}
+                    {doctor.distance_km != null ? `~${doctor.distance_km} km (straight-line)` : `Postal match: ${docPin}`}
                   </p>
                 )}
                 <p className="cv-subtle">{doctor.consultation_types?.map((item) => item.replaceAll("_", " ")).join(" · ")}</p>
-                <div className="cv-card-actions">
-                  {doctor.google_maps_directions_url && (
-                    <a
-                      className="cv-button cv-button-quiet"
-                      href={doctor.google_maps_directions_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >{hi ? "मैप" : "Directions"}</a>
-                  )}
+                <div className="cv-card-actions-doctor">
                   <button
-                    className="cv-button cv-button-quiet"
+                    className={`cv-button cv-button-quiet cv-card-action-btn${docDirectionsUrl ? "" : " cv-card-action-span"}`}
                     type="button"
                     onClick={() => setActiveModalProfile({ type: "doctors", id: doctor.id })}
-                  >{hi ? "प्रोफ़ाइल देखें" : "View profile"}</button>
-                  {canBook && <button ref={bookingTriggerRef} className="cv-button cv-button-primary" disabled={!doctor.is_active || !doctor.schedules?.some((item) => item.is_active)} onClick={() => { bookingTriggerRef.current = document.activeElement; setSelectedDoctor(doctor); setScheduledFor(""); setConsultationType(doctor.consultation_types?.[0] || "in_person"); setBookingError(""); setNotice(""); }}>
-                    {!doctor.is_active ? (hi ? "अनुपलब्ध" : "Unavailable") : !doctor.schedules?.some((item) => item.is_active) ? (hi ? "समय-सारणी नहीं" : "No schedule") : (hi ? "बुक करें" : "Book visit")}
+                  ><CareIcon name="user" size={14} /><span>{hi ? "प्रोफ़ाइल देखें" : "View profile"}</span></button>
+                  {docDirectionsUrl && (
+                    <a
+                      className="cv-button cv-button-quiet cv-card-action-btn"
+                      href={docDirectionsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    ><CareIcon name="navigation" size={14} /><span>{hi ? "दिशा-निर्देश" : "Directions"}</span></a>
+                  )}
+                  {canBook && <button ref={bookingTriggerRef} className="cv-button cv-button-primary cv-card-action-btn cv-card-action-primary" disabled={!doctor.is_active || !doctor.schedules?.some((item) => item.is_active)} onClick={() => { bookingTriggerRef.current = document.activeElement; setSelectedDoctor(doctor); setScheduledFor(""); setConsultationType(doctor.consultation_types?.[0] || "in_person"); setBookingError(""); setNotice(""); }}>
+                    <CareIcon name="calendar" size={14} />
+                    <span>{!doctor.is_active ? (hi ? "अनुपलब्ध" : "Unavailable") : !doctor.schedules?.some((item) => item.is_active) ? (hi ? "समय-सारणी नहीं" : "No schedule") : (hi ? "बुक करें" : "Book visit")}</span>
                   </button>}
                 </div>
               </article>
-            ))}</div> : <EmptyState title={hi ? "कोई डॉक्टर नहीं मिला" : "No doctors found"} description={hi ? "दूसरा नाम या विशेषज्ञता खोजें।" : "No verified providers match this search."} />}
+              );
+            })}</div> : <EmptyState title={hi ? "कोई डॉक्टर नहीं मिला" : "No doctors found"} description={hi ? "दूसरा नाम या विशेषज्ञता खोजें।" : "No verified providers match this search."} />}
           </section>}
           {directoryError ? null : <section className="cv-section">
             <div className="cv-section-heading"><div><span className="eyebrow">{hi ? "देखभाल केंद्र" : "CARE LOCATIONS"}</span><h2>{hi ? "अस्पताल" : "Hospitals"}</h2></div><span className="cv-count">{directoryTotals.hospitals}</span></div>
-            {hospitals.length ? <div className="cv-hospital-grid">{hospitals.map((hospital) => (
+            {hospitals.length ? <div className="cv-hospital-grid">{hospitals.map((hospital) => {
+              const hospDirectionsUrl = resolveDirectionsUrl(hospital);
+              const hospPin = formatHospitalPostal(hospital);
+              return (
               <article className="cv-hospital-card" key={hospital.id}>
                 <span className="cv-hospital-icon" aria-hidden="true">⌂</span>
-                <div><div className="cv-doctor-name"><h3>{hospital.name}</h3><span className={`cv-verification ${hospital.verified ? "" : "unverified"}`}>{hospital.verified ? (hi ? "सत्यापित" : "Verified") : (hi ? "असत्यापित" : "Not verified")}</span></div>
+                <div className="cv-hospital-card-body"><div className="cv-doctor-name"><h3>{hospital.name}</h3><span className={`cv-verification ${hospital.verified ? "" : "unverified"}`}>{hospital.verified ? (hi ? "सत्यापित" : "Verified") : (hi ? "असत्यापित" : "Not verified")}</span></div>
                   <p className="cv-location">
-                    {hospital.city}, {hospital.state}{hospital.postal_code ? ` · ${hospital.postal_code}` : ""}
+                    {hospital.city}, {hospital.state}{hospPin ? ` · ${hospPin}` : ""}
                     {hospital.distance_km != null ? ` · ~${hospital.distance_km} km` : ""}
                   </p>
                   <p className="cv-specialty">{hospital.departments}</p>
                   {hospital.description && <p className="cv-subtle">{hospital.description}</p>}
-                  <div className="cv-card-actions">
-                    {hospital.google_maps_directions_url && (
+                  <div className="cv-card-actions-hospital">
+                    {hospDirectionsUrl && (
                       <a
-                        className="cv-button cv-button-quiet"
-                        href={hospital.google_maps_directions_url}
+                        className="cv-button cv-button-quiet cv-card-action-btn"
+                        href={hospDirectionsUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                      >{hi ? "दिशा-निर्देश" : "Directions"}</a>
+                      ><CareIcon name="navigation" size={14} /><span>{hi ? "दिशा-निर्देश" : "Directions"}</span></a>
                     )}
                     <button
-                      className="cv-button cv-button-quiet"
+                      className={`cv-button cv-button-quiet cv-card-action-btn${hospDirectionsUrl ? "" : " cv-card-action-span"}`}
                       type="button"
                       onClick={() => setActiveModalProfile({ type: "hospitals", id: hospital.id })}
-                    >{hi ? "अस्पताल विवरण" : "View hospital"}</button>
+                    ><CareIcon name="building" size={14} /><span>{hi ? "अस्पताल विवरण" : "View hospital"}</span></button>
                   </div>
                 </div>
               </article>
-            ))}</div> : <EmptyState title={hi ? "अभी कोई अस्पताल सूचीबद्ध नहीं" : "No hospitals listed"} description={hi ? "क्लिनिक ने अभी कोई अस्पताल रिकॉर्ड उपलब्ध नहीं कराया है।" : "The clinic has not provided any hospital records yet."} />}
+              );
+            })}</div> : <EmptyState title={hi ? "अभी कोई अस्पताल सूचीबद्ध नहीं" : "No hospitals listed"} description={hi ? "क्लिनिक ने अभी कोई अस्पताल रिकॉर्ड उपलब्ध नहीं कराया है।" : "The clinic has not provided any hospital records yet."} />}
           </section>}
           {!directoryError && directoryTotals.doctors > pageSize && <nav className="cv-directory-pagination" aria-label={hi ? "डॉक्टर डायरेक्टरी पृष्ठ" : "Doctor directory pages"}>
             <button className="cv-button cv-button-quiet" disabled={doctorOffset === 0} onClick={() => setDoctorOffset(Math.max(0, doctorOffset - pageSize))}>{hi ? "पिछला डॉक्टर" : "Previous doctors"}</button>
@@ -2744,11 +2772,14 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
           {paymentState === "paid" ? <span className="cv-status cv-status-paid">{appointment.payment_is_demo ? (hi ? "डेमो भुगतान · वास्तविक भुगतान नहीं" : "DEMO paid · not a real payment") : (hi ? "भुगतान हुआ" : "Paid")}</span> : ["refunded", "partially_refunded"].includes(paymentState) ? <span className="cv-status">{paymentState === "refunded" ? (hi ? "रिफंड हुआ" : "Refunded") : (hi ? "आंशिक रिफंड" : "Partially refunded")}</span> : paymentState === "invoice_cancelled" ? <span className="cv-subtle">{hi ? "इनवॉइस रद्द" : "Invoice cancelled"}</span> : paymentAction ? <><span className="cv-subtle">{paymentState === "pending" ? (hi ? "भुगतान लंबित" : "Payment pending") : paymentState === "failed" ? (hi ? "भुगतान विफल" : "Payment failed") : paymentState === "cancelled" ? (hi ? "भुगतान रद्द" : "Payment cancelled") : (hi ? "भुगतान बाकी" : "Payment due")}</span><button className={`cv-button ${paymentAction === "pay" ? "cv-button-primary" : "cv-button-quiet"}`} type="button" disabled={paymentAction === "check_status" ? loading : paymentStartId !== null} onClick={() => paymentAction === "check_status" ? loadAppointments() : startAppointmentPayment(appointment)}>{paymentAction === "check_status" ? (loading ? (hi ? "जाँच रहे हैं…" : "Checking…") : (hi ? "भुगतान स्थिति जाँचें" : "Check payment status")) : paymentStartId === appointment.id ? (hi ? "तैयार हो रहा है…" : "Preparing…") : paymentAction === "retry" ? (hi ? "फिर भुगतान करें" : "Retry payment") : (hi ? "अभी भुगतान करें" : "Pay now")}</button></> : <span className="cv-subtle">{paymentState === "not_due" ? (appointment.payment_block_reason === "past" ? (hi ? "बीते हुए अपॉइंटमेंट के लिए भुगतान उपलब्ध नहीं है" : "Payment unavailable for a past appointment") : appointment.payment_block_reason === "cancelled" ? (hi ? "रद्द अपॉइंटमेंट के लिए भुगतान उपलब्ध नहीं है" : "Payment unavailable for a cancelled appointment") : (hi ? "इस अपॉइंटमेंट के लिए नया भुगतान उपलब्ध नहीं है" : "New payment is unavailable for this appointment")) : (hi ? "क्लिनिक का इनवॉइस अभी जारी नहीं हुआ" : "Clinic invoice not issued yet")}</span>}
         </div>}
         <div className="cv-appointment-actions">
-          {appointment.google_maps_directions_url && (
-            <a className="cv-button cv-button-quiet" href={appointment.google_maps_directions_url} target="_blank" rel="noopener noreferrer">
-              {hi ? "मैप" : "Directions"}
-            </a>
-          )}
+          {(() => {
+            const apptDirectionsUrl = resolveDirectionsUrl(appointment);
+            return apptDirectionsUrl ? (
+              <a className="cv-button cv-button-quiet cv-card-action-btn" href={apptDirectionsUrl} target="_blank" rel="noopener noreferrer">
+                <CareIcon name="navigation" size={14} /><span>{hi ? "दिशा-निर्देश" : "Directions"}</span>
+              </a>
+            ) : null;
+          })()}
           <button className="cv-button cv-button-quiet cv-button-download" type="button" onClick={() => downloadAppointmentSlip(appointment.id)} title="Download appointment confirmation slip PDF">
             📄 {hi ? "स्लिप (PDF)" : "Slip (PDF)"}
           </button>

@@ -177,16 +177,23 @@ def build_directions_urls(
     *,
     dest_lat: float | None,
     dest_lng: float | None,
-    dest_name: str,
+    dest_name: str | None = None,
     dest_address: str | None = None,
+    dest_city: str | None = None,
+    dest_state: str | None = None,
+    dest_postal_code: str | None = None,
     origin_lat: float | None = None,
     origin_lng: float | None = None,
-) -> dict[str, str]:
-    """Builds zero-API-key Google Maps (always with api=1) and OpenStreetMap directions URLs."""
+) -> dict[str, str | None]:
+    """Builds zero-API-key Google Maps (always with api=1) and OpenStreetMap directions URLs.
+
+    Returns None values when neither coordinates nor hospital/address location fields exist
+    (for example, an independent clinician with no clinic address).
+    """
     if dest_lat is not None and dest_lng is not None:
         gmaps_url = (
             f"https://www.google.com/maps/dir/?api=1"
-            f"&destination={dest_lat:.6f}%2C{dest_lng:.6f}&travelmode=driving"
+            f"&destination={dest_lat:.6f},{dest_lng:.6f}"
         )
         if origin_lat is not None and origin_lng is not None:
             osm_url = (
@@ -195,12 +202,35 @@ def build_directions_urls(
             )
         else:
             osm_url = f"https://www.openstreetmap.org/?mlat={dest_lat:.6f}&mlon={dest_lng:.6f}#map=16/{dest_lat:.6f}/{dest_lng:.6f}"
-    else:
-        query_parts = ", ".join(p.strip() for p in (dest_name, dest_address or "") if p and p.strip())
-        encoded = quote_plus(query_parts or "Hospital")
-        gmaps_url = f"https://www.google.com/maps/dir/?api=1&destination={encoded}&travelmode=driving"
-        osm_url = f"https://www.openstreetmap.org/search?query={encoded}"
+        return {
+            "directions_url": gmaps_url,
+            "google_maps_directions_url": gmaps_url,
+            "osm_directions_url": osm_url,
+        }
+
+    parts: list[str] = []
+    seen: set[str] = set()
+    for raw in (dest_name, dest_address, dest_city, dest_state, dest_postal_code):
+        cleaned = (raw or "").strip()
+        if not cleaned:
+            continue
+        key = cleaned.casefold()
+        if key not in seen:
+            seen.add(key)
+            parts.append(cleaned)
+
+    if not parts:
+        return {
+            "directions_url": None,
+            "google_maps_directions_url": None,
+            "osm_directions_url": None,
+        }
+
+    encoded = quote_plus(", ".join(parts))
+    gmaps_url = f"https://www.google.com/maps/search/?api=1&query={encoded}"
+    osm_url = f"https://www.openstreetmap.org/search?query={encoded}"
     return {
+        "directions_url": gmaps_url,
         "google_maps_directions_url": gmaps_url,
         "osm_directions_url": osm_url,
     }
@@ -282,7 +312,10 @@ def search_nearest_verified_hospitals(
             dest_lat=h.latitude,
             dest_lng=h.longitude,
             dest_name=h.name,
-            dest_address=", ".join(x for x in (h.address, h.city, h.state, h.postal_code) if x),
+            dest_address=h.address,
+            dest_city=h.city,
+            dest_state=h.state,
+            dest_postal_code=h.postal_code,
             origin_lat=None if resolved_from_centroid else lat,
             origin_lng=None if resolved_from_centroid else lng,
         )

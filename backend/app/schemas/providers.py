@@ -29,6 +29,33 @@ def _valid_tz(value: str | None) -> str | None:
     return cleaned
 
 
+class DoctorHospitalGeoRead(BaseModel):
+    id: int
+    name: str
+    address: str | None = None
+    city: str | None = None
+    state: str | None = None
+    country_code: str = DEFAULT_COUNTRY_CODE
+    postal_code: str | None = None
+    pin_code: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    is_emergency_capable: bool = False
+    directions_url: str | None = None
+    google_maps_directions_url: str | None = None
+    osm_directions_url: str | None = None
+
+    @model_validator(mode="after")
+    def sync_aliases(self):
+        if self.pin_code is None and self.postal_code is not None:
+            self.pin_code = self.postal_code
+        if self.directions_url is None and self.google_maps_directions_url is not None:
+            self.directions_url = self.google_maps_directions_url
+        if self.google_maps_directions_url is None and self.directions_url is not None:
+            self.google_maps_directions_url = self.directions_url
+        return self
+
+
 class HospitalRead(BaseModel):
     id: int
     name: str
@@ -58,6 +85,7 @@ class HospitalRead(BaseModel):
     distance_km: float | None = None
     distance_note: str | None = None
     postal_match_level: str | None = None
+    directions_url: str | None = None
     google_maps_directions_url: str | None = None
     osm_directions_url: str | None = None
     model_config = ConfigDict(from_attributes=True)
@@ -66,6 +94,10 @@ class HospitalRead(BaseModel):
     def populate_pin_alias(self):
         if self.pin_code is None and self.postal_code is not None:
             self.pin_code = self.postal_code
+        if self.directions_url is None and self.google_maps_directions_url is not None:
+            self.directions_url = self.google_maps_directions_url
+        if self.google_maps_directions_url is None and self.directions_url is not None:
+            self.google_maps_directions_url = self.directions_url
         return self
 
 
@@ -204,6 +236,11 @@ class DoctorRead(BaseModel):
     experience_years: int
     consultation_mode: str
     hospital_name: str | None = None
+    address: str | None = None
+    city: str | None = None
+    state: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
     country_code: str = DEFAULT_COUNTRY_CODE
     postal_code: str | None = None
     pin_code: str | None = None
@@ -214,14 +251,20 @@ class DoctorRead(BaseModel):
     distance_km: float | None = None
     distance_note: str | None = None
     postal_match_level: str | None = None
+    directions_url: str | None = None
     google_maps_directions_url: str | None = None
     osm_directions_url: str | None = None
+    hospital: DoctorHospitalGeoRead | None = None
     model_config = ConfigDict(from_attributes=True)
 
     @model_validator(mode="after")
     def populate_doctor_computed(self):
         if self.pin_code is None and self.postal_code is not None:
             self.pin_code = self.postal_code
+        if self.directions_url is None and self.google_maps_directions_url is not None:
+            self.directions_url = self.google_maps_directions_url
+        if self.google_maps_directions_url is None and self.directions_url is not None:
+            self.google_maps_directions_url = self.directions_url
         if self.fee_formatted is None:
             self.fee_formatted = format_minor_units(self.fee_minor, self.currency_code)
         return self
@@ -233,6 +276,11 @@ class DoctorRecommendation(BaseModel):
     specialty: str
     hospital_id: int | None = None
     hospital_name: str | None = None
+    address: str | None = None
+    city: str | None = None
+    state: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
     score: float
     match_reasons: list[str]
     fee_minor: int
@@ -248,8 +296,10 @@ class DoctorRecommendation(BaseModel):
     postal_match_level: str | None = None
     next_available_slot_iso: str | None = None
     next_available_slot_local: str | None = None
+    directions_url: str | None = None
     google_maps_directions_url: str | None = None
     osm_directions_url: str | None = None
+    hospital: DoctorHospitalGeoRead | None = None
     available_slots: list[str] = Field(default_factory=list)
     schedules: list[ScheduleRead] = Field(default_factory=list)
     availability_note: str = "Published recurring hours are not real-time appointment availability."
@@ -258,6 +308,10 @@ class DoctorRecommendation(BaseModel):
     def populate_rec_computed(self):
         if self.pin_code is None and self.postal_code is not None:
             self.pin_code = self.postal_code
+        if self.directions_url is None and self.google_maps_directions_url is not None:
+            self.directions_url = self.google_maps_directions_url
+        if self.google_maps_directions_url is None and self.directions_url is not None:
+            self.google_maps_directions_url = self.directions_url
         if self.fee_formatted is None:
             self.fee_formatted = format_minor_units(self.fee_minor, self.currency_code)
         return self
@@ -465,6 +519,7 @@ class AppointmentRead(BaseModel):
     currency_code: str = "INR"
     fee_formatted: str | None = None
     timezone: str = "Asia/Kolkata"
+    directions_url: str | None = None
     google_maps_directions_url: str | None = None
     osm_directions_url: str | None = None
     notification_summary: dict[str, str] | None = None
@@ -472,6 +527,10 @@ class AppointmentRead(BaseModel):
 
     @model_validator(mode="after")
     def populate_appt_fee_formatted(self):
+        if self.directions_url is None and self.google_maps_directions_url is not None:
+            self.directions_url = self.google_maps_directions_url
+        if self.google_maps_directions_url is None and self.directions_url is not None:
+            self.google_maps_directions_url = self.directions_url
         if self.fee_formatted is None:
             self.fee_formatted = format_minor_units(self.fee_minor, self.currency_code)
         return self

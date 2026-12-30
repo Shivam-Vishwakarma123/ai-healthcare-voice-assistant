@@ -48,6 +48,7 @@ from app.schemas.providers import (
     AppointmentReject,
     AppointmentReschedule,
     AppointmentSlotRead,
+    DoctorHospitalGeoRead,
     DoctorRead,
     DoctorRecommendation,
     DoctorCreate,
@@ -125,10 +126,31 @@ def _doctor_read(
     urls = build_directions_urls(
         dest_lat=hospital.latitude if hospital else None,
         dest_lng=hospital.longitude if hospital else None,
-        dest_name=hospital.name if hospital else doctor.full_name,
-        dest_address=", ".join(x for x in (hospital.address, hospital.city, hospital.state, hospital.postal_code) if x) if hospital else None,
+        dest_name=hospital.name if hospital else None,
+        dest_address=hospital.address if hospital else None,
+        dest_city=hospital.city if hospital else None,
+        dest_state=hospital.state if hospital else None,
+        dest_postal_code=hospital.postal_code if hospital else None,
         origin_lat=origin_lat,
         origin_lng=origin_lng,
+    )
+    hospital_geo = (
+        DoctorHospitalGeoRead(
+            id=hospital.id,
+            name=hospital.name,
+            address=hospital.address,
+            city=hospital.city,
+            state=hospital.state,
+            country_code=hosp_cc,
+            postal_code=hospital.postal_code,
+            pin_code=hospital.postal_code,
+            latitude=hospital.latitude,
+            longitude=hospital.longitude,
+            is_emergency_capable=bool(hospital.is_emergency_capable),
+            **urls,
+        )
+        if hospital is not None
+        else None
     )
     return DoctorRead(
         id=doctor.id,
@@ -148,6 +170,11 @@ def _doctor_read(
         experience_years=doctor.experience_years,
         consultation_mode=doctor.consultation_mode,
         hospital_name=hospital.name if hospital else None,
+        address=hospital.address if hospital else None,
+        city=hospital.city if hospital else None,
+        state=hospital.state if hospital else None,
+        latitude=hospital.latitude if hospital else None,
+        longitude=hospital.longitude if hospital else None,
         country_code=hosp_cc,
         postal_code=hospital.postal_code if hospital else None,
         pin_code=hospital.postal_code if hospital else None,
@@ -158,6 +185,7 @@ def _doctor_read(
         distance_km=distance_km,
         distance_note="Straight-line distance" if distance_km is not None else None,
         postal_match_level=postal_match,
+        hospital=hospital_geo,
         **urls,
     )
 
@@ -176,7 +204,10 @@ def _hospital_read(
         dest_lat=hospital.latitude,
         dest_lng=hospital.longitude,
         dest_name=hospital.name,
-        dest_address=", ".join(x for x in (hospital.address, hospital.city, hospital.state, hospital.postal_code) if x),
+        dest_address=hospital.address,
+        dest_city=hospital.city,
+        dest_state=hospital.state,
+        dest_postal_code=hospital.postal_code,
         origin_lat=origin_lat,
         origin_lng=origin_lng,
     )
@@ -307,7 +338,7 @@ def list_hospitals(
             namespace="providers",
             language=cc,
             intent_class="hospitals_list",
-            policy_version=f"v{get_namespace_version('providers')}",
+            policy_version=f"v2-{get_namespace_version('providers')}",
             query_text=f"{city or ''}|{state or ''}|{emergency_only}|{limit}|{offset}",
         )
         cached_page = cache_get_json(hosp_cache_key)
@@ -534,7 +565,7 @@ def list_doctors(
             namespace="providers",
             language=cc,
             intent_class="doctors_list",
-            policy_version=f"v{get_namespace_version('providers')}",
+            policy_version=f"v2-{get_namespace_version('providers')}",
             query_text=f"{specialty or ''}|{city or ''}|{language or ''}|{consultation_type or ''}|{emergency_only}|{limit}|{offset}",
         )
         cached_doc_page = cache_get_json(doc_cache_key)
@@ -1240,8 +1271,11 @@ def _appointment_read(
     urls = build_directions_urls(
         dest_lat=hospital.latitude if hospital else None,
         dest_lng=hospital.longitude if hospital else None,
-        dest_name=hospital.name if hospital else (doctor.full_name if doctor else "Clinic"),
-        dest_address=", ".join(x for x in (hospital.address, hospital.city, hospital.state, hospital.postal_code) if x) if hospital else None,
+        dest_name=hospital.name if hospital else None,
+        dest_address=hospital.address if hospital else None,
+        dest_city=hospital.city if hospital else None,
+        dest_state=hospital.state if hospital else None,
+        dest_postal_code=hospital.postal_code if hospital else None,
     )
     return AppointmentRead(
         id=appointment.id,
@@ -1433,8 +1467,11 @@ def list_appointments(
         urls = build_directions_urls(
             dest_lat=hospital.latitude if hospital else None,
             dest_lng=hospital.longitude if hospital else None,
-            dest_name=hospital.name if hospital else doctor.full_name,
-            dest_address=", ".join(x for x in (hospital.address, hospital.city, hospital.state, hospital.postal_code) if x) if hospital else None,
+            dest_name=hospital.name if hospital else None,
+            dest_address=hospital.address if hospital else None,
+            dest_city=hospital.city if hospital else None,
+            dest_state=hospital.state if hospital else None,
+            dest_postal_code=hospital.postal_code if hospital else None,
         )
         result_items.append(
             AppointmentRead(

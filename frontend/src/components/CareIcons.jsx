@@ -479,6 +479,19 @@ export function CareIcon({ name, size = 16, className = "" }) {
           <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
         </svg>
       );
+    case "navigation":
+      return (
+        <svg {...props}>
+          <polygon points="3 11 22 2 13 21 11 13 3 11" />
+        </svg>
+      );
+    case "map-pin":
+      return (
+        <svg {...props}>
+          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+          <circle cx="12" cy="10" r="3" />
+        </svg>
+      );
     case "smartphone":
       return (
         <svg {...props}>

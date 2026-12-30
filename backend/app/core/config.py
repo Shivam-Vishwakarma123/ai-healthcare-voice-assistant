@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     ai_embedding_provider: str | None = None
     ai_embedding_model: str | None = None
     valkey_url: str = ""
+    redis_url: str = ""
+    api_public_url: str = ""
+    render_external_url: str = ""
     semantic_cache_ttl_seconds: int = 300
     csrf_cookie_enabled: bool = True
     auth_lockout_threshold: int = 5

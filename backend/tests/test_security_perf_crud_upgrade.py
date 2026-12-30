@@ -9,11 +9,14 @@ import uuid
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.auth.rate_limit import check_account_lockout, clear_failed_logins, record_failed_login
 from app.auth.security import hash_password
 from app.core.cache import reset_local_cache
-from app.core.database import SessionLocal
+from app.core.database import Base, get_db
 from app.core.formatters import format_doctor_name, strip_chain_of_thought, wrap_untrusted_content
 from app.core.security_headers import is_safe_outbound_url
 from app.main import app
@@ -98,7 +101,20 @@ def test_sse_emergency_stream_cookies_lockout_and_crud_governance():
     reset_local_cache()
     suffix = uuid.uuid4().hex[:8]
     pw = "StrongTest!2026"
-    with SessionLocal() as db:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    def _override_db():
+        with TestingSessionLocal() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = _override_db
+    with TestingSessionLocal() as db:
         hosp = Hospital(
             name=f"Upgrade Hosp {suffix}",
             city="Raipur",
@@ -309,20 +325,5 @@ def test_sse_emergency_stream_cookies_lockout_and_crud_governance():
             assert exc.status_code == 423
         clear_failed_logins(lock_email)
     finally:
-        with SessionLocal() as db:
-            for model, pk in [
-                (Prescription, rxf_id),
-                (ClinicalNote, nf_id),
-                (Invoice, inv_paid_id),
-                (Invoice, inv_unpaid_id),
-                (DoctorQualification, qv_id),
-                (User, pat_id),
-                (User, doc_uid),
-                (User, ha_uid),
-                (Doctor, doc_id),
-                (Hospital, hosp_id),
-            ]:
-                obj = db.get(model, pk)
-                if obj is not None:
-                    db.delete(obj)
-            db.commit()
+        app.dependency_overrides.clear()
+        engine.dispose()

@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import Modal from "./Modal";
 import { apiRequest, formatMoney } from "../services/api";
 import { safeHttpUrl } from "../services/roleAccess";
+import { formatHospitalPostal, resolveDirectionsUrl } from "../utils/directions";
+import { CareIcon } from "./CareIcons";
 
 // Accessible loading placeholder with spinning indicator for modal dialogues.
 function LoadingState({ label = "Loading…" }) {
@@ -90,13 +92,30 @@ function ProviderDetailContent({ type, detail, language }) {
   }
 
   // Hospital details
+  const pin = formatHospitalPostal(detail);
+  const directionsUrl = resolveDirectionsUrl(detail);
   return (
     <div className="cv-modal-provider-content">
       {detail.description && <p className="cv-modal-bio">{detail.description}</p>}
 
       <div className="cv-modal-section">
         <h3>{hi ? "पता" : "Address"}</h3>
-        <p>{detail.address || "—"}</p>
+        <p>
+          {[detail.address, detail.city, detail.state, pin].filter(Boolean).join(", ") || "—"}
+        </p>
+        {directionsUrl && (
+          <div style={{ marginTop: "0.5rem" }}>
+            <a
+              className="cv-button cv-button-secondary cv-card-action-btn"
+              href={directionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <CareIcon name="navigation" size={14} />
+              <span>{hi ? "Google Maps दिशा-निर्देश" : "Open Directions"}</span>
+            </a>
+          </div>
+        )}
       </div>
 
       <div className="cv-modal-grid">

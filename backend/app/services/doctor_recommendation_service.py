@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.country_registry import DEFAULT_COUNTRY_CODE, get_country_profile
 from app.core.currency import format_minor_units
 from app.models.providers import AppointmentSlotLock, Doctor, Hospital
-from app.schemas.providers import DoctorRecommendation, ScheduleRead
+from app.schemas.providers import DoctorHospitalGeoRead, DoctorRecommendation, ScheduleRead
 from app.services.geolocation_service import (
     build_directions_urls,
     haversine_km,
@@ -301,14 +301,31 @@ def get_verified_doctor_recommendations(
         urls = build_directions_urls(
             dest_lat=hospital.latitude if hospital else None,
             dest_lng=hospital.longitude if hospital else None,
-            dest_name=hospital.name if hospital else doctor.full_name,
-            dest_address=(
-                ", ".join(x for x in (hospital.address, hospital.city, hospital.state, hospital.postal_code) if x)
-                if hospital
-                else None
-            ),
+            dest_name=hospital.name if hospital else None,
+            dest_address=hospital.address if hospital else None,
+            dest_city=hospital.city if hospital else None,
+            dest_state=hospital.state if hospital else None,
+            dest_postal_code=hospital.postal_code if hospital else None,
             origin_lat=None if resolved_from_centroid else lat,
             origin_lng=None if resolved_from_centroid else lng,
+        )
+        hospital_geo = (
+            DoctorHospitalGeoRead(
+                id=hospital.id,
+                name=hospital.name,
+                address=hospital.address,
+                city=hospital.city,
+                state=hospital.state,
+                country_code=hosp_cc,
+                postal_code=hospital.postal_code,
+                pin_code=hospital.postal_code,
+                latitude=hospital.latitude,
+                longitude=hospital.longitude,
+                is_emergency_capable=bool(hospital.is_emergency_capable),
+                **urls,
+            )
+            if hospital is not None
+            else None
         )
         schedules_read = [
             ScheduleRead(
@@ -330,6 +347,11 @@ def get_verified_doctor_recommendations(
                 specialty=doctor.specialty,
                 hospital_id=hospital.id if hospital else None,
                 hospital_name=hospital.name if hospital else None,
+                address=hospital.address if hospital else None,
+                city=hospital.city if hospital else None,
+                state=hospital.state if hospital else None,
+                latitude=hospital.latitude if hospital else None,
+                longitude=hospital.longitude if hospital else None,
                 score=score,
                 match_reasons=reasons,
                 fee_minor=doctor.fee_minor,
@@ -348,6 +370,7 @@ def get_verified_doctor_recommendations(
                 available_slots=[],
                 schedules=schedules_read,
                 availability_note="Published recurring hours are not real-time appointment availability; select to confirm live slots.",
+                hospital=hospital_geo,
                 **urls,
             )
         )

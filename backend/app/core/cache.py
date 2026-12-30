@@ -32,7 +32,7 @@ _CIRCUIT_COOLDOWN_SECONDS = 30.0
 
 def _get_valkey_client():
     global _sync_client, _client_failed_until
-    url = (getattr(settings, "valkey_url", "") or "").strip()
+    url = (getattr(settings, "valkey_url", "") or getattr(settings, "redis_url", "") or "").strip()
     if not url:
         return None
     now = time.monotonic()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 from urllib.parse import urlsplit
 
@@ -27,10 +28,32 @@ _SENSITIVE_PATH_PREFIXES = (
 )
 
 
+def _extract_origin(raw_url: str | None) -> str | None:
+    value = (raw_url or "").strip()
+    if not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return None
+
+
 def build_csp_header() -> str:
     connect_sources = ["'self'", "https://api.razorpay.com", "https://checkout.razorpay.com", "https://lumberjack.razorpay.com"]
     for origin in settings.cors_origins:
         if origin not in connect_sources:
+            connect_sources.append(origin)
+    for extra in (
+        getattr(settings, "api_public_url", ""),
+        getattr(settings, "render_external_url", ""),
+        os.getenv("VITE_API_BASE_URL", ""),
+        os.getenv("RENDER_EXTERNAL_URL", ""),
+    ):
+        origin = _extract_origin(extra)
+        if origin and origin not in connect_sources:
             connect_sources.append(origin)
     if not _IS_PRODUCTION:
         connect_sources.extend(["ws://localhost:*", "ws://127.0.0.1:*", "http://localhost:*", "http://127.0.0.1:*"])

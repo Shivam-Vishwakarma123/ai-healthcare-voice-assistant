@@ -6,6 +6,7 @@ import CareIcon from "./CareIcons";
 import LocationSearchBar from "./LocationSearchBar";
 import { formatMinorUnits } from "../utils/currency";
 import { formatDoctorName } from "../utils/formatters";
+import { resolveDirectionsUrl } from "../utils/directions";
 import { InlineSpinner, ThinkingIndicator } from "./Loaders";
 
 // Accessible detailed summary modal displaying deterministic triage guidance, red flags, and next steps.
@@ -352,11 +353,15 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                       <div style={{ fontSize: "0.82rem" }}>
                         <strong>{h.name}</strong> — {h.city}{h.distance_km != null ? ` (~${h.distance_km} km straight-line)` : ""}
                       </div>
-                      {h.google_maps_directions_url && (
-                        <a href={h.google_maps_directions_url} target="_blank" rel="noopener noreferrer" className="cv-button cv-button-secondary" style={{ fontSize: "0.76rem", padding: "0.25rem 0.6rem" }}>
-                          {hi ? "दिशा-निर्देश →" : "Directions →"}
-                        </a>
-                      )}
+                      {(() => {
+                        const hDir = resolveDirectionsUrl(h);
+                        return hDir ? (
+                          <a href={hDir} target="_blank" rel="noopener noreferrer" className="cv-button cv-button-secondary cv-card-action-btn" style={{ fontSize: "0.76rem", padding: "0 0.65rem" }}>
+                            <CareIcon name="navigation" size={13} />
+                            <span>{hi ? "दिशा-निर्देश" : "Directions"}</span>
+                          </a>
+                        ) : null;
+                      })()}
                     </div>
                   ))}
                 </div>
@@ -491,11 +496,15 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                         {doc.distance_km != null ? ` · ~${doc.distance_km} km` : ""}
                       </span>
                       <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                        {doc.google_maps_directions_url && (
-                          <a href={doc.google_maps_directions_url} target="_blank" rel="noopener noreferrer" className="cv-button cv-button-quiet" style={{ fontSize: "0.76rem", padding: "0.25rem 0.5rem" }}>
-                            {hi ? "मैप" : "Directions"}
-                          </a>
-                        )}
+                        {(() => {
+                          const docDir = resolveDirectionsUrl(doc);
+                          return docDir ? (
+                            <a href={docDir} target="_blank" rel="noopener noreferrer" className="cv-button cv-button-quiet cv-card-action-btn" style={{ fontSize: "0.76rem", padding: "0 0.6rem" }}>
+                              <CareIcon name="navigation" size={13} />
+                              <span>{hi ? "दिशा-निर्देश" : "Directions"}</span>
+                            </a>
+                          ) : null;
+                        })()}
                         {(onBookDoctor || onNavigate) && (
                           <button
                             type="button"

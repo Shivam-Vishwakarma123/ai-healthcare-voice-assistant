@@ -113,8 +113,8 @@ HOSPITALS = (
         "admin_area_1": "Kerala",
         "admin_area_2": "Ernakulam",
         "locality": "Kochi",
-        "latitude": 9.9658,
-        "longitude": 76.2421,
+        "latitude": 9.9312,
+        "longitude": 76.2673,
         "geocode_source": "postal_centroid",
         "geocode_precision": "postal_centroid",
         "timezone": "Asia/Kolkata",
@@ -201,14 +201,20 @@ def _get_or_create_hospitals(db: Session) -> tuple[list[Hospital], int]:
         elif hospital.description != marker:
             raise ValueError(f"Demo hospital name conflicts with an existing record: {details['name']}")
         else:
-            # Idempotently enrich existing demo hospitals with India PIN/coords if missing
+            # Idempotently enrich existing demo hospitals with India PIN/coords if missing or blank
             for geo_key in (
                 "country_code", "postal_code", "postal_code_normalized",
                 "admin_area_1", "admin_area_2", "locality",
                 "latitude", "longitude", "geocode_source", "geocode_precision",
                 "timezone", "currency_code", "is_emergency_capable",
             ):
-                if getattr(hospital, geo_key, None) is None or (geo_key == "is_emergency_capable" and not hospital.is_emergency_capable):
+                current_val = getattr(hospital, geo_key, None)
+                is_missing = (
+                    current_val is None
+                    or (isinstance(current_val, str) and not current_val.strip())
+                    or (geo_key == "is_emergency_capable" and not current_val)
+                )
+                if is_missing:
                     setattr(hospital, geo_key, details[geo_key])
         hospitals.append(hospital)
     return hospitals, created

@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from urllib.parse import urlsplit
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from app.core.config import settings
@@ -9,7 +10,10 @@ class Base(DeclarativeBase):
 
 _connect_args: dict = {}
 if settings.database_url.startswith("postgresql"):
-    _connect_args = {"options": "-c statement_timeout=15000"}
+    _db_host = (urlsplit(settings.database_url).hostname or "").lower()
+    # Neon PgBouncer (-pooler) rejects startup `options` parameters; apply directly only on unpooled hosts.
+    if "-pooler" not in _db_host and "pgbouncer" not in _db_host:
+        _connect_args = {"options": "-c statement_timeout=15000"}
 
 engine = create_engine(
     settings.database_url,
