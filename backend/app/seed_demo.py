@@ -24,8 +24,10 @@ from sqlalchemy.orm import Session
 from app.auth.security import hash_password
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models.billing import Invoice, Payment
+from app.models.billing import Invoice, Payment, Refund
+from app.models.clinic import CareEscalation, HospitalFAQ
 from app.models.clinical import (
+    CareReminder,
     ClinicalNote,
     MedicalDocument,
     MedicalReport,
@@ -34,6 +36,7 @@ from app.models.clinical import (
     Prescription,
     PrescriptionItem,
 )
+from app.models.security import NotificationDelivery
 from app.models.conversation import AssistantConversation, AssistantMessage
 from app.models.patient import Patient
 from app.models.providers import (
@@ -2801,6 +2804,400 @@ def clean_demo_data(db: Session) -> dict[str, int]:
     return cleaned_counts
 
 
+def _ensure_extended_user(
+    db: Session,
+    *,
+    email: str,
+    full_name: str,
+    role: str,
+    hospital_id: int | None = None,
+    doctor_id: int | None = None,
+) -> tuple[User, bool]:
+    existing = db.scalar(select(User).where(User.email == email))
+    if existing is not None:
+        return existing, False
+    user = User(
+        full_name=full_name,
+        email=email,
+        password_hash=hash_password(DEMO_PASSWORD),
+        role=role,
+        hospital_id=hospital_id,
+        doctor_id=doctor_id,
+        is_active=True,
+        is_test_account=True,
+    )
+    db.add(user)
+    db.flush()
+    return user, True
+
+
+def seed_extended_demo_data(db: Session) -> dict[str, int]:
+    """Idempotently populate rich 5-role demo accounts, wearables, upcoming visits, reminders, refunds, FAQs, escalations, and notifications."""
+    if settings.app_env.strip().lower() not in {"development", "test"}:
+        raise RuntimeError("Demo seeding is disabled unless APP_ENV is development or test.")
+
+    counts: dict[str, int] = {
+        "role_aliases_created": 0,
+        "profiles_enriched": 0,
+        "wearable_vitals_created": 0,
+        "upcoming_appointments_created": 0,
+        "care_reminders_created": 0,
+        "billing_invoices_created": 0,
+        "billing_refunds_created": 0,
+        "faqs_created": 0,
+        "escalations_created": 0,
+        "notifications_created": 0,
+    }
+
+    hospital1 = db.scalar(select(Hospital).where(Hospital.name == "DEMO - Cedar Valley Care Hospital"))
+    hospital2 = db.scalar(select(Hospital).where(Hospital.name == "DEMO - Bluebird Community Clinic"))
+    patient1 = db.scalar(select(User).where(User.email == "patient01@demo.carevoice.test"))
+    doctor1_user = db.scalar(select(User).where(User.email == "doctor01@demo.carevoice.test"))
+    doctor2_user = db.scalar(select(User).where(User.email == "doctor02@demo.carevoice.test"))
+    if not (hospital1 and patient1 and doctor1_user and doctor1_user.doctor_id):
+        return counts
+
+    # 1. Ensure requested 5-role demo login aliases (all password: CareVoiceDemo2026!)
+    staff_user, staff_created = _ensure_extended_user(
+        db,
+        email="staff01@demo.carevoice.test",
+        full_name="DEMO - Reception Staff 01",
+        role="hospital_staff",
+        hospital_id=hospital1.id,
+    )
+    hadmin_user, hadmin_created = _ensure_extended_user(
+        db,
+        email="hadmin01@demo.carevoice.test",
+        full_name="DEMO - Hospital Admin 01",
+        role="hospital_admin",
+        hospital_id=hospital1.id,
+    )
+    _, admin_created = _ensure_extended_user(
+        db,
+        email="admin@demo.carevoice.test",
+        full_name="DEMO - Platform Admin",
+        role="platform_admin",
+        hospital_id=None,
+    )
+    counts["role_aliases_created"] = int(staff_created) + int(hadmin_created) + int(admin_created)
+
+    # 2. Enrich patient01 Health Profile (only fill blank values so edits persist)
+    p1_profile = db.scalar(select(Patient).where(Patient.owner_user_id == patient1.id))
+    if p1_profile is not None:
+        changed = False
+        defaults = {
+            "blood_group": "O+",
+            "height_cm": 174.0,
+            "weight_kg": 71.5,
+            "emergency_contact_name": "Ananya Demo",
+            "emergency_contact_relation": "Spouse",
+            "emergency_contact_phone": "+919820012345",
+            "preferred_language": "en",
+            "preferred_consultation_mode": "in_person",
+        }
+        for attr, val in defaults.items():
+            if not getattr(p1_profile, attr):
+                setattr(p1_profile, attr, val)
+                changed = True
+        if not p1_profile.chronic_conditions:
+            p1_profile.chronic_conditions = ["Mild Hypertension"]
+            changed = True
+        if not p1_profile.current_medications:
+            p1_profile.current_medications = ["Amlodipine 5mg once daily (self-reported)"]
+            changed = True
+        if changed:
+            counts["profiles_enriched"] += 1
+
+    # 3. Wearable & manual vitals readings across past 7 days (including 1 flagged anomaly)
+    now_utc = datetime.now(timezone.utc)
+    wearable_rows = [
+        ("manual", "demo-ext-manual-d7", 7, 122, 78, 72, 98, 98.4, 98.0, "normal", False, None, "Home Omron Cuff", f"{SEED_MARKER}: Baseline manual BP reading"),
+        ("apple_health", "demo-ext-ah-d6", 6, 124, 80, 74, 98, None, None, "normal", False, None, "Apple Watch Series 9 (Demo)", f"{SEED_MARKER}: Synced morning vitals"),
+        ("google_health_connect", "demo-ext-hc-d5", 5, 118, 76, 69, 99, None, 102.0, "normal", False, None, "Pixel Watch / Health Connect (Demo)", f"{SEED_MARKER}: Synced overnight summary"),
+        ("apple_health", "demo-ext-ah-d4", 4, 126, 82, 76, 97, None, None, "normal", False, None, "Apple Watch Series 9 (Demo)", f"{SEED_MARKER}: Evening walk recovery reading"),
+        ("google_health_connect", "demo-ext-hc-d3", 3, 120, 78, 71, 98, None, 96.0, "normal", False, None, "Pixel Watch / Health Connect (Demo)", f"{SEED_MARKER}: Morning fasting reading"),
+        ("apple_health", "demo-ext-ah-d2", 2, 128, 84, 79, 97, None, None, "elevated", False, None, "Apple Watch Series 9 (Demo)", f"{SEED_MARKER}: Slightly elevated after travel"),
+        ("apple_health", "demo-ext-ah-anomaly-d1", 1, 182, 110, 136, 89, 99.6, 305.0, "critical_alert", True, "SpO2 89% (<92%); Heart rate 136 bpm (>130); BP 182/110 mmHg (>=180/120); Glucose 305 mg/dL (>=300)", "Apple Watch Series 9 (Demo)", f"{SEED_MARKER}: Simulated flagged anomaly reading"),
+    ]
+    for source, ext_id, days_ago, sys_bp, dia_bp, hr, spo2, temp_f, glucose, v_status, flagged, reason, device, note in wearable_rows:
+        exists = db.scalar(
+            select(PatientVital.id).where(
+                PatientVital.patient_user_id == patient1.id,
+                PatientVital.source == source,
+                PatientVital.external_reading_id == ext_id,
+            )
+        )
+        if exists is None:
+            db.add(
+                PatientVital(
+                    patient_user_id=patient1.id,
+                    recorded_at=now_utc - timedelta(days=days_ago, hours=2),
+                    bp_systolic=sys_bp,
+                    bp_diastolic=dia_bp,
+                    heart_rate=hr,
+                    spo2=spo2,
+                    temperature_f=temp_f,
+                    blood_glucose=glucose,
+                    status=v_status,
+                    notes=note,
+                    source=source,
+                    device_name=device,
+                    external_reading_id=ext_id,
+                    anomaly_flagged=flagged,
+                    anomaly_reason=reason,
+                )
+            )
+            counts["wearable_vitals_created"] += 1
+
+    # 4. Upcoming confirmed & scheduled appointments for patient01 (IST, with slot lock)
+    ist_today = now_utc.astimezone(LOCAL_TZ).date()
+
+    def _next_weekday(base_date: date, offset_days: int) -> date:
+        d = base_date + timedelta(days=offset_days)
+        while d.weekday() >= 5:  # Mon-Fri schedules
+            d += timedelta(days=1)
+        return d
+
+    upcoming_specs = [
+        ("DEMO-EXT-P1-CONFIRMED", doctor1_user.doctor_id, hospital1.id, _next_weekday(ist_today, 2), time(10, 30), "in_person", "confirmed"),
+        ("DEMO-EXT-P1-SCHEDULED", doctor2_user.doctor_id if (doctor2_user and doctor2_user.doctor_id) else doctor1_user.doctor_id, doctor2_user.hospital_id if (doctor2_user and doctor2_user.hospital_id) else hospital1.id, _next_weekday(ist_today, 5), time(11, 30), "online", "scheduled"),
+    ]
+    confirmed_appt = None
+    for marker, doc_id, hosp_id, appt_day, appt_time, ctype, st in upcoming_specs:
+        existing_appt = db.scalar(select(Appointment).where(Appointment.notes == marker))
+        if existing_appt is not None:
+            if st == "confirmed":
+                confirmed_appt = existing_appt
+            continue
+        slot_utc = datetime.combine(appt_day, appt_time, tzinfo=LOCAL_TZ).astimezone(timezone.utc)
+        lock_taken = db.scalar(
+            select(AppointmentSlotLock.id).where(
+                AppointmentSlotLock.doctor_id == doc_id,
+                AppointmentSlotLock.slot_start == slot_utc,
+            )
+        )
+        if lock_taken is not None:
+            continue
+        appt = Appointment(
+            patient_user_id=patient1.id,
+            doctor_id=doc_id,
+            hospital_id=hosp_id,
+            scheduled_for=slot_utc,
+            duration_minutes=30,
+            consultation_type=ctype,
+            status=st,
+            notes=marker,
+        )
+        db.add(appt)
+        db.flush()
+        db.add(AppointmentSlotLock(appointment_id=appt.id, doctor_id=doc_id, slot_start=slot_utc))
+        db.add(
+            AppointmentEvent(
+                appointment_id=appt.id,
+                actor_user_id=patient1.id,
+                event_type="booked",
+                from_status=None,
+                to_status="scheduled",
+                scheduled_for=slot_utc,
+                reason="Synthetic demo booking",
+            )
+        )
+        if st == "confirmed":
+            db.add(
+                AppointmentEvent(
+                    appointment_id=appt.id,
+                    actor_user_id=staff_user.id,
+                    event_type="confirmed",
+                    from_status="scheduled",
+                    to_status="confirmed",
+                    scheduled_for=slot_utc,
+                    reason="Front-desk confirmed synthetic demo visit",
+                )
+            )
+            confirmed_appt = appt
+        counts["upcoming_appointments_created"] += 1
+
+    # 5. Care Reminders for patient01 (1 due post-visit check-in + 1 upcoming medication reminder)
+    reminder_specs = [
+        (
+            "post_visit_checkin",
+            now_utc - timedelta(hours=2),
+            "sent",
+            "DEMO: Post-visit check-in — how are your fever and blood pressure symptoms today?",
+            "डेमो: परामर्श के बाद फ़ॉलो-अप जाँच — आज आपके बुखार और रक्तचाप के लक्षण कैसे हैं?",
+        ),
+        (
+            "medication_adherence",
+            now_utc + timedelta(hours=18),
+            "pending",
+            "DEMO: Evening reminder — review your clinician-signed medication schedule.",
+            "डेमो: शाम का अनुस्मारक — डॉक्टर द्वारा हस्ताक्षरित दवा समय-सारणी की जाँच करें।",
+        ),
+    ]
+    for rtype, sched, rstatus, msg_en, msg_hi in reminder_specs:
+        exists = db.scalar(
+            select(CareReminder.id).where(
+                CareReminder.patient_user_id == patient1.id,
+                CareReminder.reminder_type == rtype,
+                CareReminder.message_en == msg_en,
+            )
+        )
+        if exists is None:
+            db.add(
+                CareReminder(
+                    patient_user_id=patient1.id,
+                    appointment_id=confirmed_appt.id if confirmed_appt else None,
+                    hospital_id=hospital1.id,
+                    reminder_type=rtype,
+                    scheduled_for=sched,
+                    channel="in_app",
+                    status=rstatus,
+                    message_en=msg_en,
+                    message_hi=msg_hi,
+                )
+            )
+            counts["care_reminders_created"] += 1
+
+    # 6. Billing Invoices (unpaid, paid, and refunded with Refund row for admin refund queue)
+    inv_specs = [
+        ("DEMO-EXT-INV-UNPAID", "DEMO: Follow-up Consultation Fee (Test Mode Checkout)", 50000, "unpaid", None),
+        ("DEMO-EXT-INV-PAID", "DEMO: Diagnostic Panel & Consultation Receipt", 70000, "paid", "paid"),
+        ("DEMO-EXT-INV-REFUNDED", "DEMO: Cancelled Online Consultation (Refunded)", 60000, "refunded", "refunded"),
+    ]
+    for inv_no, desc, amt, inv_st, pay_st in inv_specs:
+        inv = db.scalar(select(Invoice).where(Invoice.invoice_number == inv_no))
+        if inv is None:
+            inv = Invoice(
+                owner_user_id=patient1.id,
+                hospital_id=hospital1.id,
+                invoice_number=inv_no,
+                description=desc,
+                amount_minor=amt,
+                currency="INR",
+                status=inv_st,
+                paid_at=(now_utc - timedelta(days=2)) if pay_st else None,
+            )
+            db.add(inv)
+            db.flush()
+            counts["billing_invoices_created"] += 1
+        if pay_st:
+            order_id = f"demo_ext_order_{inv_no.lower()}"
+            pay = db.scalar(select(Payment).where(Payment.provider_order_id == order_id))
+            if pay is None:
+                pay = Payment(
+                    invoice_id=inv.id,
+                    provider_order_id=order_id,
+                    provider_payment_id=f"demo_ext_pay_{inv_no.lower()}",
+                    status=pay_st,
+                )
+                db.add(pay)
+                db.flush()
+            if inv_st == "refunded":
+                ref_key = "demo-ext-refund-key-001"
+                existing_ref = db.scalar(select(Refund).where(Refund.idempotency_key == ref_key))
+                if existing_ref is None:
+                    db.add(
+                        Refund(
+                            payment_id=pay.id,
+                            requested_by_user_id=hadmin_user.id,
+                            idempotency_key=ref_key,
+                            provider_refund_id="demo_ext_rfnd_001",
+                            amount_minor=amt,
+                            currency="INR",
+                            status="processed",
+                            reason="DEMO: Patient rescheduled cancelled online visit.",
+                        )
+                    )
+                    counts["billing_refunds_created"] += 1
+
+    # 7. Bilingual Clinic FAQs across 2 verified hospitals
+    faq_entries = [
+        ("timings", "What are your OPD consultation hours?", "OPD runs Monday to Saturday, 9:00 AM – 6:00 PM IST. Emergency services operate 24×7 (call 112/108).", "आपके OPD परामर्श का समय क्या है?", "OPD सोमवार से शनिवार, सुबह 9:00 बजे से शाम 6:00 बजे IST तक चलता है। आपातकालीन सेवाएँ 24×7 उपलब्ध हैं (112/108 कॉल करें)।"),
+        ("facility", "Is parking available at the clinic?", "Yes, complimentary patient parking and wheelchair ramp access are available at the main gate.", "क्या क्लिनिक में पार्किंग उपलब्ध है?", "हाँ, मुख्य द्वार पर रोगी पार्किंग और व्हीलचेयर रैंप की सुविधा उपलब्ध है।"),
+        ("teleconsult", "Do you offer online video teleconsultations?", "Yes, verified doctors offer 30-minute online and phone slots booked directly in CareVoice.", "क्या ऑनलाइन वीडियो परामर्श उपलब्ध है?", "हाँ, सत्यापित डॉक्टर CareVoice के माध्यम से 30-मिनट के ऑनलाइन और फ़ोन स्लॉट प्रदान करते हैं।"),
+        ("billing", "What is your cancellation and refund policy?", "Cancellations made before consultation are reviewed manually by hospital admin; approved refunds return to the original payment method.", "रद्दीकरण और रिफंड नीति क्या है?", "परामर्श से पहले रद्द की गई बुकिंग की समीक्षा अस्पताल एडमिन द्वारा की जाती है; स्वीकृत रिफंड मूल भुगतान माध्यम में लौटता है।"),
+    ]
+    target_hospitals = [h for h in (hospital1, hospital2) if h is not None]
+    for hosp in target_hospitals:
+        for cat, q_en, a_en, q_hi, a_hi in faq_entries:
+            exists = db.scalar(
+                select(HospitalFAQ.id).where(
+                    HospitalFAQ.hospital_id == hosp.id,
+                    HospitalFAQ.question_en == q_en,
+                )
+            )
+            if exists is None:
+                db.add(
+                    HospitalFAQ(
+                        hospital_id=hosp.id,
+                        category=cat,
+                        question_en=q_en,
+                        answer_en=a_en,
+                        question_hi=q_hi,
+                        answer_hi=a_hi,
+                        is_active=True,
+                        is_public=True,
+                        updated_by_user_id=hadmin_user.id if hosp.id == hospital1.id else None,
+                    )
+                )
+                counts["faqs_created"] += 1
+
+    # 8. Care Escalations (1 open + 1 resolved for Hospital 1)
+    esc_specs = [
+        ("wearable_vitals", "vitals_anomaly", "urgent", "open", "[DEMO-EXT-ESC-OPEN] Flagged wearable vital alert (SpO2 89%, BP 182/110) awaiting reception callback.", None, None),
+        ("voice_assistant", "human_requested", "routine", "resolved", "[DEMO-EXT-ESC-RESOLVED] Patient requested OPD parking and lab prep clarification.", staff_user.id, "Called patient and shared fasting lipid instructions."),
+    ]
+    for src, reason, urg, est, summary, assignee, note in esc_specs:
+        exists = db.scalar(select(CareEscalation.id).where(CareEscalation.summary == summary))
+        if exists is None:
+            db.add(
+                CareEscalation(
+                    hospital_id=hospital1.id,
+                    patient_user_id=patient1.id,
+                    appointment_id=confirmed_appt.id if confirmed_appt else None,
+                    source=src,
+                    reason=reason,
+                    urgency=urg,
+                    summary=summary,
+                    status=est,
+                    assigned_to_user_id=assignee,
+                    resolution_note=note,
+                    resolved_at=(now_utc - timedelta(hours=6)) if est == "resolved" else None,
+                )
+            )
+            counts["escalations_created"] += 1
+
+    # 9. In-app Notification Deliveries (patient01 + staff01)
+    notif_specs = [
+        (patient1.id, hospital1.id, "in_app", "billing.refund.processed", "delivered", False),
+        (staff_user.id, hospital1.id, "in_app", "escalation.created", "delivered", False),
+    ]
+    for uid, hid, ch, ev_type, n_status, is_read in notif_specs:
+        exists = db.scalar(
+            select(NotificationDelivery.id).where(
+                NotificationDelivery.user_id == uid,
+                NotificationDelivery.hospital_id == hid,
+                NotificationDelivery.event_type == ev_type,
+                NotificationDelivery.channel == ch,
+            )
+        )
+        if exists is None:
+            db.add(
+                NotificationDelivery(
+                    user_id=uid,
+                    hospital_id=hid,
+                    channel=ch,
+                    event_type=ev_type,
+                    status=n_status,
+                    is_read=is_read,
+                )
+            )
+            counts["notifications_created"] += 1
+
+    db.flush()
+    return counts
+
+
 def main(argv: list[str] | None = None) -> None:
     if settings.app_env.strip().lower() not in {"development", "test"}:
         raise SystemExit("Demo operations are disabled unless APP_ENV is development or test.")
@@ -2820,7 +3217,9 @@ def main(argv: list[str] | None = None) -> None:
             print(f"CareVoice synthetic demo data safely cleaned: {counts}")
         else:
             counts = seed_demo_data(db)
+            ext_counts = seed_extended_demo_data(db)
             print(f"CareVoice fictional demo data seeded: {counts}")
+            print(f"CareVoice extended 5-role demo data seeded: {ext_counts}")
 
 
 if __name__ == "__main__":
