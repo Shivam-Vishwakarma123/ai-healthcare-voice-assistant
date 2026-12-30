@@ -8808,9 +8808,9 @@ button.primary:disabled {
 
 .cv-hp-summary {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(min(100%, 210px), 0.85fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(min(100%, 220px), 290px);
   align-items: center;
-  gap: 18px;
+  gap: 16px 24px;
   padding: 20px 22px;
 }
 
@@ -8956,10 +8956,13 @@ button.primary:disabled {
 }
 
 .cv-hp-quick-actions {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+  padding-top: 12px;
+  border-top: 1px solid var(--cv-border-soft);
 }
 
 .cv-hp-quick-btn {

@@ -1178,7 +1178,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px clamp(12px, 2vw, 22px);
+  padding: 6px clamp(12px, 2vw, 22px);
   display: flex;
   flex-direction: column;
 }
@@ -1229,17 +1229,17 @@
 }
 
 .cv-welcome-heading h2 {
-  margin: 2px 0 2px;
-  font: 800 clamp(16.5px, 1.8vw, 19.5px)/1.18 var(--font-display);
+  margin: 1px 0 1px;
+  font: 800 clamp(16px, 1.7vw, 18.5px)/1.16 var(--font-display);
   letter-spacing: -0.02em;
   color: var(--cv-text-primary);
 }
 
 .cv-welcome-heading p {
   margin: 0 auto;
-  max-width: 620px;
-  font-size: 11.5px;
-  line-height: 1.38;
+  max-width: 640px;
+  font-size: 11px;
+  line-height: 1.32;
   color: var(--cv-text-muted);
 }
 
