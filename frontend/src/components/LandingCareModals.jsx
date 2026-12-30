@@ -277,7 +277,7 @@ export function PublicCareDirectoryModal({
       {loading && <SkeletonDirectoryGrid count={2} label={hi ? "लाइव डायरेक्टरी लोड हो रही है…" : "Loading live care directory…"} />}
 
       {!loading && !error && hospitals.length === 0 && doctors.length === 0 && (
-        <div className="cv-empty" style={{ padding: "24px" }}>
+        <div className="cv-empty" style={{ padding: "16px" }}>
           <CareIcon name="building" size={24} />
           <h3>{hi ? "अभी कोई सत्यापित क्लिनिक/डॉक्टर उपलब्ध नहीं है।" : "No verified clinics or doctors available yet."}</h3>
           <p>

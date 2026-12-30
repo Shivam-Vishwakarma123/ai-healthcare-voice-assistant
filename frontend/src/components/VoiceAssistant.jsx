@@ -63,10 +63,12 @@ const WORKFLOW_LAUNCHERS = [
   },
 ];
 
-function displayDoctorName(name) {
+function displayDoctorName(name, hi = false) {
   const clean = String(name || "").trim();
-  if (!clean) return "Clinician";
-  return /^dr\.?\s/i.test(clean) ? clean : `Dr. ${clean}`;
+  if (!clean) return hi ? "चिकित्सक" : "Clinician";
+  const bare = clean.replace(/^(?:(?:dr|डॉ)(?:\.\s*|\s+))+/i, "").trim();
+  if (!bare) return clean;
+  return hi ? `डॉ. ${bare}` : `Dr. ${bare}`;
 }
 
 function makeIdempotencyKey() {
@@ -557,7 +559,7 @@ export default function VoiceAssistant({
       setSlotToConfirm(null);
       toast(
         hi
-          ? `${displayDoctorName(slot.doctor_name)} के साथ ${slot.display_label} बुक हो गया।`
+          ? `${displayDoctorName(slot.doctor_name, true)} के साथ ${slot.display_label} बुक हो गया।`
           : `Appointment booked with ${displayDoctorName(slot.doctor_name)} for ${slot.display_label}.`,
         "success",
         {
@@ -971,6 +973,16 @@ export default function VoiceAssistant({
   const visibleLaunchers = WORKFLOW_LAUNCHERS.filter((w) => enabledWorkflows.includes(w.id));
   const activeSpecialist = specialists.find((s) => s.id === selectedSpecialistId) || specialists[0] || null;
   const showModifierChips = messages.length > 0 || draft.trim().length > 0;
+  const preChatLabel = preChatContext?.appointment
+    ? (hi
+        ? `आगामी: ${displayDoctorName(preChatContext.appointment.doctor_name, true)} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} अंतिम Rx`
+        : `Upcoming: ${displayDoctorName(preChatContext.appointment.doctor_name)} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} finalized Rx`)
+    : "";
+  const specialistStripText = activeSpecialist
+    ? (activeSpecialist.id === "mental_wellness"
+        ? (hi ? activeSpecialist.description_hi : activeSpecialist.description_en)
+        : (hi ? activeSpecialist.red_flags_hi : activeSpecialist.red_flags_en))
+    : "";
 
   return (
     <section className="cv-studio-layout" aria-label={hi ? "CareVoice सहायक कार्यस्थल" : "CareVoice assistant studio"}>
@@ -1104,7 +1116,7 @@ export default function VoiceAssistant({
         {/* Concise 1-line active navigator safety strip (no tall boxed card) */}
         {activeSpecialist && (
           <div className="cv-specialist-strip" aria-live="polite">
-            <span className="cv-specialist-strip-text">
+            <span className="cv-specialist-strip-text" title={specialistStripText}>
               {activeSpecialist.id === "mental_wellness" ? (
                 <a href="tel:14416" className="cv-helpline-inline">
                   <CareIcon name="phone" size={13} />
@@ -1113,11 +1125,7 @@ export default function VoiceAssistant({
               ) : (
                 <CareIcon name="shield" size={13} />
               )}{" "}
-              <span>
-                {activeSpecialist.id === "mental_wellness"
-                  ? (hi ? activeSpecialist.description_hi : activeSpecialist.description_en)
-                  : (hi ? activeSpecialist.red_flags_hi : activeSpecialist.red_flags_en)}
-              </span>
+              <span>{specialistStripText}</span>
             </span>
           </div>
         )}
@@ -1128,15 +1136,8 @@ export default function VoiceAssistant({
             <span className="cv-prechat-chip-icon" aria-hidden="true">
               <CareIcon name="calendar" size={13} />
             </span>
-            <span
-              className="cv-prechat-chip-label"
-              title={hi
-                ? `आगामी: डॉ. ${preChatContext.appointment.doctor_name} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} अंतिम Rx`
-                : `Upcoming: Dr. ${preChatContext.appointment.doctor_name} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} finalized Rx`}
-            >
-              {hi
-                ? `आगामी: डॉ. ${preChatContext.appointment.doctor_name} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} अंतिम Rx`
-                : `Upcoming: Dr. ${preChatContext.appointment.doctor_name} · ${preChatContext.appointment.short_ist_date} · ${preChatContext.finalized_prescriptions_count || 0} finalized Rx`}
+            <span className="cv-prechat-chip-label" title={preChatLabel}>
+              {preChatLabel}
             </span>
             <div className="cv-prechat-chip-actions">
               <button
@@ -1767,171 +1768,179 @@ export default function VoiceAssistant({
         </div>
       </div>
 
-      {/* COMPACT CONTROLS RAIL (max 284px on >= 1200px, collapsible panel on < 1200px) */}
+      {/* COMPACT CONTROLS RAIL (280px on >= 1200px, collapsible panel on < 1200px) */}
       <aside
         id="cv-studio-controls-rail"
         className={`card cv-studio-rail ${controlsOpen ? "open" : ""}`}
         aria-label={hi ? "सहायक नियंत्रण व इतिहास" : "Assistant controls and history"}
       >
-        <div className="cv-rail-section">
-          <div className="cv-rail-head">
-            <span className="eyebrow">{hi ? "सत्र नियंत्रण" : "SESSION CONTROLS"}</span>
-            <button
-              type="button"
-              className="cv-icon-btn cv-rail-close-btn"
-              onClick={() => setControlsOpen(false)}
-              aria-label={hi ? "सेटिंग्स बंद करें" : "Close controls"}
-            >
-              <CareIcon name="x" size={15} />
-            </button>
-          </div>
-
-          {aiHealth && (
-            <div className="cv-ai-health-pill cv-rail-health" role="status">
-              <span className={`cv-dot ${aiHealth.ai_provider?.live_reachable ? "ok" : "warn"}`} aria-hidden="true" />
-              <span className="cv-rail-health-label">
-                {aiHealth.ai_provider?.live_reachable
-                  ? `${aiHealth.ai_provider.provider} · ${aiHealth.ai_provider.model}`
-                  : (hi ? "फ़ॉलबैक मोड तैयार" : "Offline / Fallback Ready")}
-              </span>
-              <span className="cv-rail-rag-count">RAG {aiHealth.rag_documents_count ?? 0}</span>
-            </div>
-          )}
-
-          <div className="cv-rail-selectors">
-            <label>
-              <span>{hi ? "क्लिनिक संदर्भ" : "Clinic scope"}</span>
-              <select value={selectedHospitalId} onChange={(e) => setSelectedHospitalId(e.target.value)}>
-                <option value="">{hi ? "सभी सत्यापित क्लिनिक" : "All verified clinics"}</option>
-                {hospitals.map((h) => (
-                  <option key={h.id} value={h.id}>{h.name} ({h.city})</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>{hi ? "वॉइस भाषा" : "Voice language"}</span>
-              <select value={voiceLang} onChange={(e) => setVoiceLang(e.target.value)}>
-                <option value="en">English (en-IN)</option>
-                <option value="hi">हिन्दी / Hinglish (hi-IN)</option>
-              </select>
-            </label>
-          </div>
+        <div className="cv-rail-head">
+          <span className="eyebrow">{hi ? "सत्र नियंत्रण" : "SESSION CONTROLS"}</span>
+          <button
+            type="button"
+            className="cv-icon-btn cv-rail-close-btn"
+            onClick={() => setControlsOpen(false)}
+            aria-label={hi ? "सेटिंग्स बंद करें" : "Close controls"}
+          >
+            <CareIcon name="x" size={15} />
+          </button>
         </div>
 
-        <div className="cv-rail-section cv-rail-history">
-          <span className="eyebrow">{hi ? "इतिहास व सहमति" : "HISTORY & CONSENT"}</span>
-          <label className="cv-consent-box">
-            <input
-              type="checkbox"
-              checked={consentToStore}
-              onChange={handleConsentChange}
-              disabled={!token}
-            />
-            <span>
-              {hi
-                ? "परामर्श इतिहास सहेजें (सहमति आवश्यक)"
-                : "Save consultation history (explicit consent)"}
-            </span>
-          </label>
-
-          {consentToStore && token && (
-            <div className="cv-rail-history-controls">
-              <div className="cv-history-header-row">
-                <button
-                  type="button"
-                  className="cv-history-new-btn"
-                  onClick={startNewConsultation}
-                  title={hi ? "नया परामर्श सत्र शुरू करें" : "Start a new consultation"}
-                >
-                  <CareIcon name="plus" size={14} />
-                  <span>{hi ? "नया परामर्श" : "New consultation"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="cv-history-clear-btn"
-                  onClick={() => setClearHistoryOpen(true)}
-                  disabled={!conversations.length || busy}
-                  title={hi ? "सभी सहेजे गए सत्र मिटाएँ" : "Clear all saved consultations"}
-                  aria-label={hi ? "इतिहास मिटाएँ" : "Clear consultation history"}
-                >
-                  <CareIcon name="trash" size={13} />
-                  <span>{hi ? "मिटाएँ" : "Clear"}</span>
-                </button>
+        <div className="cv-rail-content">
+          <div className="cv-rail-section cv-rail-controls-section">
+            {aiHealth && (
+              <div className="cv-ai-health-pill cv-rail-health" role="status">
+                <span className={`cv-dot ${aiHealth.ai_provider?.live_reachable ? "ok" : "warn"}`} aria-hidden="true" />
+                <span className="cv-rail-health-label">
+                  {aiHealth.ai_provider?.live_reachable
+                    ? `${aiHealth.ai_provider.provider} · ${aiHealth.ai_provider.model}`
+                    : (hi ? "फ़ॉलबैक मोड तैयार" : "Offline / Fallback Ready")}
+                </span>
+                <span className="cv-rail-rag-count">RAG {aiHealth.rag_documents_count ?? 0}</span>
               </div>
+            )}
 
-              {conversations.length > 0 ? (
-                <ul
-                  className="cv-history-list"
-                  role="list"
-                  aria-label={hi ? "हाल के परामर्श" : "Recent consultations"}
-                >
-                  {conversations.map((c) => {
-                    const isActive = activeConversationId === c.id;
-                    const dateLabel = (() => {
-                      try {
-                        return new Date(c.updated_at).toLocaleDateString(hi ? "hi-IN" : "en-IN", {
-                          day: "numeric",
-                          month: "short",
-                        });
-                      } catch {
-                        return "";
-                      }
-                    })();
-                    return (
-                      <li key={c.id} className="cv-history-list-item">
-                        <button
-                          type="button"
-                          className={`cv-history-item ${isActive ? "active" : ""}`}
-                          aria-current={isActive ? "true" : undefined}
-                          title={c.title}
-                          onClick={() => loadConversation(c.id)}
-                          disabled={busy}
-                        >
-                          <span className="cv-history-item-title">{c.title}</span>
-                          <span className="cv-history-item-meta">
-                            {(c.urgency_level === "urgent" || c.urgency_level === "emergency") && (
-                              <i
-                                className={`cv-history-urgency-dot ${c.urgency_level}`}
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span>{dateLabel}</span>
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="cv-history-empty">
-                  {hi
-                    ? "कोई सहेजा गया परामर्श नहीं है। शुरू करने के लिए संदेश भेजें।"
-                    : "No saved consultations yet. Send a message to begin."}
-                </p>
-              )}
+            <div className="cv-rail-selectors">
+              <label>
+                <span>{hi ? "क्लिनिक संदर्भ" : "Clinic scope"}</span>
+                <select value={selectedHospitalId} onChange={(e) => setSelectedHospitalId(e.target.value)}>
+                  <option value="">{hi ? "सभी सत्यापित क्लिनिक" : "All verified clinics"}</option>
+                  {hospitals.map((h) => (
+                    <option key={h.id} value={h.id}>{h.name} ({h.city})</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>{hi ? "वॉइस भाषा" : "Voice language"}</span>
+                <select value={voiceLang} onChange={(e) => setVoiceLang(e.target.value)}>
+                  <option value="en">English (en-IN)</option>
+                  <option value="hi">हिन्दी / Hinglish (hi-IN)</option>
+                </select>
+              </label>
             </div>
-          )}
+          </div>
 
-          {!consentToStore && (
-            <p className="cv-rail-note">
-              <CareIcon name="lock" size={13} />
+          <div className="cv-rail-section cv-rail-history">
+            <span className="eyebrow">{hi ? "इतिहास व सहमति" : "HISTORY & CONSENT"}</span>
+            <label className="cv-consent-box">
+              <input
+                type="checkbox"
+                checked={consentToStore}
+                onChange={handleConsentChange}
+                disabled={!token}
+              />
               <span>
                 {hi
-                  ? "गोपनीयता मोड सक्रिय: यह बातचीत सर्वर पर सहेजी नहीं जाएगी।"
-                  : "Privacy mode active: conversation is ephemeral and not saved on the server."}
+                  ? "परामर्श इतिहास सहेजें (सहमति आवश्यक)"
+                  : "Save consultation history (explicit consent)"}
               </span>
-            </p>
-          )}
-        </div>
+            </label>
 
-        <div className="cv-rail-footer">
-          <div className="cv-rail-safety">
-            <CareIcon name="shield" size={14} />
-            <span>
-              {hi
-                ? "व्यक्तिगत पहचान विवरण साझा न करें। आपात स्थिति में 112, 108 या टेली-मानस 14416 पर कॉल करें।"
-                : "Avoid sharing personal IDs. CareVoice never diagnoses or prescribes. Emergencies: 112, 108, or Tele-MANAS 14416."}
-            </span>
+            {consentToStore && token && (
+              <div className="cv-rail-history-controls">
+                <div className="cv-history-header-row">
+                  <button
+                    type="button"
+                    className="cv-history-new-btn"
+                    onClick={startNewConsultation}
+                    title={hi ? "नया परामर्श सत्र शुरू करें" : "Start a new consultation"}
+                  >
+                    <CareIcon name="plus" size={14} />
+                    <span>{hi ? "नया परामर्श" : "New consultation"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cv-history-clear-btn"
+                    onClick={() => setClearHistoryOpen(true)}
+                    disabled={!conversations.length || busy}
+                    title={hi ? "सभी सहेजे गए सत्र मिटाएँ" : "Clear all saved consultations"}
+                    aria-label={hi ? "इतिहास मिटाएँ" : "Clear consultation history"}
+                  >
+                    <CareIcon name="trash" size={13} />
+                    <span>{hi ? "मिटाएँ" : "Clear"}</span>
+                  </button>
+                </div>
+
+                {conversations.length > 0 ? (
+                  <>
+                    <div className="cv-history-subhead">
+                      <span>{hi ? "हाल के परामर्श" : "Recent Consultations"}</span>
+                      <span className="cv-history-count">{conversations.length}</span>
+                    </div>
+                    <ul
+                      className="cv-history-list"
+                      role="list"
+                      aria-label={hi ? "हाल के परामर्श" : "Recent consultations"}
+                    >
+                      {conversations.map((c) => {
+                        const isActive = activeConversationId === c.id;
+                        const dateLabel = (() => {
+                          try {
+                            return new Date(c.updated_at).toLocaleDateString(hi ? "hi-IN" : "en-IN", {
+                              day: "numeric",
+                              month: "short",
+                            });
+                          } catch {
+                            return "";
+                          }
+                        })();
+                        return (
+                          <li key={c.id} className="cv-history-list-item">
+                            <button
+                              type="button"
+                              className={`cv-history-item ${isActive ? "active" : ""}`}
+                              aria-current={isActive ? "true" : undefined}
+                              title={c.title}
+                              onClick={() => loadConversation(c.id)}
+                              disabled={busy}
+                            >
+                              <span className="cv-history-item-title">{c.title}</span>
+                              <span className="cv-history-item-meta">
+                                {(c.urgency_level === "urgent" || c.urgency_level === "emergency") && (
+                                  <i
+                                    className={`cv-history-urgency-dot ${c.urgency_level}`}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>{dateLabel}</span>
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="cv-history-empty">
+                    {hi
+                      ? "कोई सहेजा गया परामर्श नहीं है। शुरू करने के लिए संदेश भेजें।"
+                      : "No saved consultations yet. Send a message to begin."}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {!consentToStore && (
+              <p className="cv-rail-note">
+                <CareIcon name="lock" size={13} />
+                <span>
+                  {hi
+                    ? "गोपनीयता मोड सक्रिय: यह बातचीत सर्वर पर सहेजी नहीं जाएगी।"
+                    : "Privacy mode active: conversation is ephemeral and not saved on the server."}
+                </span>
+              </p>
+            )}
+          </div>
+
+          <div className="cv-rail-footer">
+            <div className="cv-rail-safety">
+              <CareIcon name="shield" size={14} />
+              <span>
+                {hi
+                  ? "व्यक्तिगत पहचान विवरण साझा न करें। आपात स्थिति में 112, 108 या टेली-मानस 14416 पर कॉल करें।"
+                  : "Avoid sharing personal IDs. CareVoice never diagnoses or prescribes. Emergencies: 112, 108, or Tele-MANAS 14416."}
+              </span>
+            </div>
           </div>
         </div>
       </aside>

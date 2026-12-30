@@ -586,7 +586,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
       )}
 
       {/* Navigation Sub-Tabs */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", borderBottom: "1px solid var(--border-color)", paddingBottom: "0.65rem", marginBottom: "1.5rem" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", borderBottom: "1px solid var(--border-color)", paddingBottom: "0.5rem", marginBottom: "0.875rem" }}>
         {[
           { id: "overview", label: isHindi ? "सिंहावलोकन" : "Clinician Overview", icon: "chart" },
           { id: "patients", label: isHindi ? "सौंपे गए मरीज" : "Assigned Patients", icon: "users", count: workspace?.assigned_patients?.length },
@@ -600,7 +600,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
           <button
             key={tab.id}
             className={`cv-btn ${activeTab === tab.id ? "cv-btn-primary" : "cv-btn-ghost"}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: "6px", borderRadius: "999px", fontSize: "0.86rem", padding: "0.42rem 0.9rem", whiteSpace: "nowrap", flexShrink: 0 }}
+            style={{ display: "inline-flex", alignItems: "center", gap: "5px", borderRadius: "999px", fontSize: "0.78rem", padding: "0.32rem 0.65rem", whiteSpace: "nowrap", flexShrink: 0 }}
             onClick={() => setActiveTab(tab.id)}
           >
             <CareIcon name={tab.icon} size={14} />
@@ -615,61 +615,61 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
         <>
           {/* TAB 0: CLINICIAN OVERVIEW DASHBOARD */}
           {activeTab === "overview" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
               {/* Executive Clinical Workload KPIs */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 190px), 1fr))", gap: "1rem" }}>
-                <div className="cv-card" style={{ padding: "1.2rem", borderLeft: "4px solid var(--cv-accent)" }}>
-                  <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: "0.75rem" }}>
+                <div className="cv-card" style={{ padding: "0.875rem 1rem", marginBottom: 0, borderLeft: "4px solid var(--cv-accent)" }}>
+                  <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
                     {isHindi ? "आज के अपॉइंटमेंट" : "Today's Consultations"}
                   </div>
-                  <div style={{ fontSize: "2rem", fontWeight: "800", color: "var(--cv-text-primary)", margin: "0.4rem 0" }}>
+                  <div style={{ fontSize: "1.65rem", fontWeight: "800", color: "var(--cv-text-primary)", margin: "0.2rem 0" }}>
                     {workspace?.today_appointments?.length || 0}
                   </div>
-                  <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)" }}>
+                  <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>
                     {isHindi ? "शेड्यूल किए गए मरीज" : "Scheduled on consultation roster"}
                   </div>
                 </div>
 
-                <div className="cv-card" style={{ padding: "1.2rem", borderLeft: "4px solid var(--cv-success)" }}>
-                  <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
+                <div className="cv-card" style={{ padding: "0.875rem 1rem", marginBottom: 0, borderLeft: "4px solid var(--cv-success)" }}>
+                  <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
                     {isHindi ? "सौंपे गए मरीज" : "Assigned Patients"}
                   </div>
-                  <div style={{ fontSize: "2rem", fontWeight: "800", color: "var(--cv-text-primary)", margin: "0.4rem 0" }}>
+                  <div style={{ fontSize: "1.65rem", fontWeight: "800", color: "var(--cv-text-primary)", margin: "0.2rem 0" }}>
                     {workspace?.assigned_patients?.length || 0}
                   </div>
-                  <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)" }}>
+                  <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>
                     {isHindi ? "सक्रिय क्लिनिकल रिकॉर्ड" : "Active longitudinal patient records"}
                   </div>
                 </div>
 
-                <div className="cv-card" style={{ padding: "1.2rem", borderLeft: "4px solid var(--cv-warning)" }}>
-                  <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
+                <div className="cv-card" style={{ padding: "0.875rem 1rem", marginBottom: 0, borderLeft: "4px solid var(--cv-warning)" }}>
+                  <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
                     {isHindi ? "AI आकलन इनबॉक्स" : "AI Triage Inbound"}
                   </div>
-                  <div style={{ fontSize: "2rem", fontWeight: "800", color: "var(--cv-text-primary)", margin: "0.4rem 0" }}>
+                  <div style={{ fontSize: "1.65rem", fontWeight: "800", color: "var(--cv-text-primary)", margin: "0.2rem 0" }}>
                     {workspace?.recent_ai_assessments?.length || 0}
                   </div>
-                  <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)" }}>
+                  <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>
                     {isHindi ? "समीक्षा की प्रतीक्षा में" : "Pending clinician review & sign-off"}
                   </div>
                 </div>
 
-                <div className="cv-card" style={{ padding: "1.2rem", borderLeft: "4px solid var(--cv-danger)" }}>
-                  <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
+                <div className="cv-card" style={{ padding: "0.875rem 1rem", marginBottom: 0, borderLeft: "4px solid var(--cv-danger)" }}>
+                  <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)", textTransform: "uppercase", fontWeight: "700" }}>
                     {isHindi ? "एलर्जी / जोखिम अलर्ट" : "Allergy / High-Risk"}
                   </div>
-                  <div style={{ fontSize: "2rem", fontWeight: "800", color: "var(--cv-text-primary)", margin: "0.4rem 0" }}>
+                  <div style={{ fontSize: "1.65rem", fontWeight: "800", color: "var(--cv-text-primary)", margin: "0.2rem 0" }}>
                     {workspace?.assigned_patients?.filter((p) => p.active_allergies_count > 0).length || 0}
                   </div>
-                  <div style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)" }}>
+                  <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>
                     {isHindi ? "सावधानी की आवश्यकता" : "Patients with documented allergies"}
                   </div>
                 </div>
               </div>
 
               {/* Today's Consultation Schedule & Intake Queue */}
-              <div className="cv-card" style={{ padding: "1.5rem" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.8rem" }}>
+              <div className="cv-card" style={{ padding: "1rem 1.125rem", marginBottom: 0 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem", flexWrap: "wrap", gap: "0.75rem" }}>
                   <div style={{ flex: "1 1 320px", minWidth: 0 }}>
                     <h3 style={{ margin: 0, fontSize: "1.2rem", display: "inline-flex", alignItems: "center", gap: "8px" }}>
                       <CareIcon name="calendar" size={18} />
@@ -720,7 +720,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                           display: "flex",
                           justifyContent: "space-between",
                           alignItems: "center",
-                          padding: "1rem 1.2rem",
+                          padding: "0.75rem 0.9rem",
                           borderRadius: "8px",
                           border: "1px solid var(--cv-border-soft)",
                           background: "var(--cv-surface)",
@@ -1079,8 +1079,8 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
               </div>
 
               {/* Right Column: Note Editor Form */}
-              <div className="cv-card" style={{ padding: "1.5rem" }}>
-                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.8rem", marginBottom: "1rem" }}>
+              <div className="cv-card" style={{ padding: "1rem" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", marginBottom: "0.75rem" }}>
                   <h3 style={{ margin: 0, fontSize: "1.15rem" }}>Author Encounter Note</h3>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                     <button
@@ -1494,8 +1494,8 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
               </div>
 
               {/* Right Column: Rx Builder */}
-              <div className="cv-card" style={{ padding: "1.5rem" }}>
-                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.8rem", marginBottom: "1rem" }}>
+              <div className="cv-card" style={{ padding: "1rem" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", marginBottom: "0.75rem" }}>
                   <h3 style={{ margin: 0, fontSize: "1.15rem" }}>Prescription Authoring (Rx)</h3>
                   <button
                     type="button"

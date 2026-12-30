@@ -448,7 +448,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
       </div>
 
       {/* SECTION 3: 48-Hour PIN-Protected Secure Share Link */}
-      <div className="cv-card cv-privacy-card" style={{ marginTop: "24px" }}>
+      <div className="cv-card cv-privacy-card" style={{ marginTop: "0.875rem" }}>
         <div className="cv-card-header">
           <span style={{ fontSize: "20px" }}>🔗</span>
           <h3 style={{ margin: 0, fontSize: "1.1rem" }}>
@@ -551,7 +551,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
       </div>
 
       {/* SECTION 4: Multilingual Patient Care Guide (English & Hindi) */}
-      <div className="cv-card cv-privacy-card" style={{ marginTop: "24px" }}>
+      <div className="cv-card cv-privacy-card" style={{ marginTop: "0.875rem" }}>
         <div className="cv-card-header">
           <span style={{ fontSize: "20px" }}>📖</span>
           <h3 style={{ margin: 0, fontSize: "1.1rem" }}>
@@ -646,7 +646,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
       </div>
 
       {/* SECTION 5: Standardized Data Portability (HL7 FHIR R4) */}
-      <div className="cv-card cv-privacy-card" style={{ marginTop: "24px" }}>
+      <div className="cv-card cv-privacy-card" style={{ marginTop: "0.875rem" }}>
         <div className="cv-card-header">
           <span style={{ fontSize: "20px" }}>📦</span>
           <h3 style={{ margin: 0, fontSize: "1.1rem" }}>
@@ -683,7 +683,7 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
       </div>
 
       {/* SECTION 6: Immutable Digital Consent Ledger (Readiness Controls) */}
-      <div className="cv-card cv-privacy-card" style={{ marginTop: "24px" }}>
+      <div className="cv-card cv-privacy-card" style={{ marginTop: "0.875rem" }}>
         <div className="cv-card-header">
           <span style={{ fontSize: "20px" }}>📜</span>
           <h3 style={{ margin: 0, fontSize: "1.1rem" }}>

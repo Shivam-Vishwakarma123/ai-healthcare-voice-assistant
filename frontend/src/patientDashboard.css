@@ -7,10 +7,10 @@
 .cv-patient-dashboard {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xl, 24px);
+  gap: 14px;
   width: 100%;
   min-width: 0;
-  max-width: 1400px;
+  max-width: 100%;
   margin: 0 auto;
   padding: 0;
 }
@@ -21,45 +21,45 @@
 .cv-welcome-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md, 16px);
-  padding: 24px 28px;
+  gap: 8px;
+  padding: 12px 14px;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border, #d1e0d9);
-  border-radius: var(--radius-xl, 18px);
+  border-radius: var(--radius-lg, 14px);
   box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 110, 81, 0.08));
 }
 
 .cv-welcome-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-md, 16px);
+  gap: 10px 14px;
 }
 
 .cv-welcome-title-group h1 {
-  margin: 4px 0 6px;
+  margin: 2px 0 4px;
   color: var(--cv-text-primary, #0f172a);
   font-family: var(--font-display, Manrope, sans-serif);
-  font-size: clamp(22px, 3.5vw, 30px);
+  font-size: clamp(20px, 2.5vw, 25px);
   font-weight: 800;
-  letter-spacing: -0.8px;
-  line-height: 1.2;
+  letter-spacing: -0.6px;
+  line-height: 1.18;
 }
 
 .cv-patient-badges {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-top: 6px;
+  gap: 6px;
+  margin-top: 4px;
 }
 
 .cv-patient-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 10px;
+  padding: 2px 9px;
   border-radius: var(--radius-full, 9999px);
   font-size: 11px;
   font-weight: 600;
@@ -78,16 +78,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* Status Banner */
 .cv-status-banner {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
-  border-radius: var(--radius-lg, 12px);
+  gap: 10px;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius-md, 10px);
   background: var(--cv-accent-faint, var(--primary-color-faint, #f0faf7));
   border: 1px solid var(--cv-accent-soft, var(--primary-color-light, #e6f4f0));
 }
@@ -98,7 +98,7 @@
 }
 
 .cv-status-banner-icon {
-  font-size: 22px;
+  font-size: 18px;
   flex-shrink: 0;
 }
 
@@ -109,12 +109,12 @@
 
 .cv-status-banner-title {
   display: block;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.6px;
   color: var(--cv-accent-text, var(--primary-color, #006e51));
-  margin-bottom: 2px;
+  margin-bottom: 1px;
 }
 
 .cv-status-banner.has-alert .cv-status-banner-title {
@@ -123,8 +123,8 @@
 
 .cv-status-banner-text {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--cv-text-body, #1e293b);
 }
 
@@ -132,22 +132,22 @@
 .cv-quick-actions-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 0.4rem;
+  margin-top: 0;
 }
 
 .cv-action-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 13px;
+  gap: 5px;
+  padding: 0.35rem 0.625rem;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border-soft, #ebf2ee);
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--radius-md, 9px);
   color: var(--cv-text-primary, #0f172a);
-  font-size: 12.5px;
+  font-size: 11.75px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.2;
   white-space: nowrap;
   text-align: left;
   cursor: pointer;
@@ -169,12 +169,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--radius-sm, 6px);
   background: var(--cv-surface-tint, #e6f4f0);
   color: var(--cv-accent, #006e51);
-  font-size: 14px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -184,14 +184,16 @@
 .cv-metrics-grid-8 {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 0.75rem;
 }
 
 .cv-metric-btn {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 16px 18px;
+  gap: 0.25rem;
+  min-height: 0;
+  padding: 0.875rem 1rem;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border, #d1e0d9);
   border-radius: var(--radius-lg, 14px);
@@ -220,19 +222,19 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  margin-bottom: 8px;
+  margin-bottom: 2px;
 }
 
 .cv-metric-icon-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-md, 10px);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm, 8px);
   background: var(--cv-surface-tint, #e6f4f0);
   color: var(--cv-accent, #006e51);
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .cv-metric-badge {
@@ -263,18 +265,19 @@
 
 .cv-metric-number {
   font-family: var(--font-display, Manrope, sans-serif);
-  font-size: clamp(24px, 2.5vw, 32px);
+  font-size: clamp(20px, 2vw, 26px);
   font-weight: 800;
   color: var(--cv-text-primary, #0f172a);
-  line-height: 1.1;
-  margin: 4px 0 2px;
+  line-height: 1.08;
+  margin: 0;
 }
 
 .cv-metric-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--cv-text-secondary, #26463e);
-  margin-bottom: 4px;
+  margin: 0;
+  line-height: 1.25;
 }
 
 .cv-metric-footer {
@@ -282,7 +285,7 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  margin-top: 6px;
+  margin-top: 2px;
   font-size: 11px;
   color: var(--cv-text-muted, #526b63);
 }
@@ -302,33 +305,33 @@
    3. Interactive Charts Cards & Controls
    -------------------------------------------------------------------------- */
 .cv-chart-card {
-  padding: 24px 28px;
+  padding: 16px 18px;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border, #d1e0d9);
-  border-radius: var(--radius-xl, 18px);
+  border-radius: var(--radius-lg, 14px);
   box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 110, 81, 0.08));
 }
 
 .cv-chart-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-md, 16px);
-  margin-bottom: 16px;
+  gap: 8px 12px;
+  margin-bottom: 10px;
 }
 
 .cv-chart-title-group h2 {
-  margin: 4px 0 4px;
+  margin: 2px 0 2px;
   font-family: var(--font-display, Manrope, sans-serif);
-  font-size: 20px;
+  font-size: 17.5px;
   font-weight: 800;
   color: var(--cv-text-primary, #0f172a);
 }
 
 .cv-chart-subtitle {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--cv-text-muted, #526b63);
 }
 
@@ -384,9 +387,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 20px;
-  padding: 12px 18px;
-  margin-bottom: 16px;
+  gap: 12px 18px;
+  padding: 8px 14px;
+  margin-bottom: 10px;
   background: var(--cv-surface-soft, #f1f5f9);
   border-radius: var(--radius-md, 10px);
   font-size: 12px;
@@ -399,7 +402,7 @@
 }
 
 .cv-stat-label {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--cv-text-muted, #526b63);
   text-transform: uppercase;
   letter-spacing: 0.4px;
@@ -407,7 +410,7 @@
 
 .cv-stat-val {
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--cv-text-primary, #0f172a);
 }
 
@@ -421,6 +424,7 @@
 .cv-svg-chart {
   width: 100%;
   height: auto;
+  max-height: 230px;
   display: block;
   overflow: visible;
 }
@@ -496,8 +500,8 @@
 
 /* Accessible Data Table */
 .cv-data-table-container {
-  margin-top: 18px;
-  padding-top: 16px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--cv-border-soft, #ebf2ee);
 }
 
@@ -509,7 +513,7 @@
 }
 
 .cv-accessible-table th {
-  padding: 8px 12px;
+  padding: 6px 10px;
   background: var(--cv-surface-soft, #f1f5f9);
   color: var(--cv-text-secondary, #26463e);
   font-weight: 700;
@@ -517,7 +521,7 @@
 }
 
 .cv-accessible-table td {
-  padding: 8px 12px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--cv-border-soft, #ebf2ee);
   color: var(--cv-text-body, #1e293b);
 }
@@ -530,14 +534,14 @@
    4. Lab Trends Section Specifics
    -------------------------------------------------------------------------- */
 .cv-lab-insight-box {
-  margin-top: 16px;
-  padding: 12px 16px;
+  margin-top: 12px;
+  padding: 10px 14px;
   background: var(--primary-color-faint, #f0faf7);
   border: 1px solid var(--primary-color-light, #e6f4f0);
   border-radius: var(--radius-md, 10px);
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px;
 }
 
 .cv-lab-insight-content {
@@ -562,42 +566,42 @@
    5. AI-Powered Health Insights
    -------------------------------------------------------------------------- */
 .cv-insights-card {
-  padding: 24px 28px;
+  padding: 16px 18px;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border, #d1e0d9);
-  border-radius: var(--radius-xl, 18px);
+  border-radius: var(--radius-lg, 14px);
   box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 110, 81, 0.08));
 }
 
 .cv-insights-disclaimer {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 8px 12px;
   background: var(--cv-surface-soft, #f8fafc);
   border: 1px solid var(--cv-border-soft, #e2e8f0);
   border-radius: var(--radius-md, 8px);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.45;
   color: var(--cv-text-muted, #526b63);
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
 .cv-insights-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   min-width: 0;
-  gap: 16px;
+  gap: 12px;
 }
 
 .cv-insight-item {
   display: flex;
   flex-direction: column;
-  padding: 18px 20px;
+  padding: 14px 16px;
   background: var(--cv-accent-faint, var(--primary-color-faint, #f0faf7));
   border: 1px solid var(--cv-accent-soft, var(--primary-color-light, #e6f4f0));
   border-radius: var(--radius-lg, 12px);
-  gap: 8px;
+  gap: 6px;
 }
 
 .cv-insight-top {
@@ -617,23 +621,23 @@
 }
 
 .cv-insight-title {
-  margin: 4px 0 2px;
-  font-size: 16px;
-  line-height: 1.4;
+  margin: 2px 0;
+  font-size: 15px;
+  line-height: 1.35;
   font-weight: 800;
   color: var(--cv-text-primary, #0f172a);
 }
 
 .cv-insight-summary {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.7;
+  font-size: 13px;
+  line-height: 1.55;
   color: var(--cv-text-body, #1e293b);
 }
 
 .cv-insight-grounding {
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: 4px;
+  padding-top: 6px;
   border-top: 1px solid var(--cv-border-soft, rgba(0, 110, 81, 0.12));
   display: flex;
   flex-wrap: wrap;
@@ -657,14 +661,14 @@
 }
 
 .cv-suggested-questions {
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid var(--cv-border-soft, #ebf2ee);
 }
 
 .cv-suggested-questions h4 {
-  margin: 0 0 10px;
-  font-size: 13px;
+  margin: 0 0 8px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--cv-text-secondary, #26463e);
 }
@@ -672,7 +676,7 @@
 .cv-questions-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .cv-question-btn {
@@ -680,8 +684,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 44px;
-  padding: 8px 12px;
+  min-height: 40px;
+  padding: 6px 12px;
   background: var(--cv-surface-soft, #f1f5f9);
   border: 1px solid var(--cv-border-soft, #ebf2ee);
   border-radius: var(--radius-md, 8px);
@@ -702,19 +706,19 @@
    6. Rich Health Record Tabs & Details Panels
    -------------------------------------------------------------------------- */
 .cv-records-tabs-container {
-  padding: 24px 28px;
+  padding: 16px 18px;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border, #d1e0d9);
-  border-radius: var(--radius-xl, 18px);
+  border-radius: var(--radius-lg, 14px);
   box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 110, 81, 0.08));
 }
 
 .cv-tab-nav {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   border-bottom: 1px solid var(--cv-border-soft, #ebf2ee);
-  padding-bottom: 12px;
-  margin-bottom: 20px;
+  padding-bottom: 8px;
+  margin-bottom: 14px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -727,11 +731,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 16px;
+  padding: 6px 13px;
   border: none;
   background: transparent;
   color: var(--cv-text-muted, #526b63);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   border-radius: var(--radius-md, 8px);
   cursor: pointer;
@@ -756,19 +760,19 @@
 
 .cv-record-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   min-width: 0;
-  gap: 18px;
+  gap: 12px;
 }
 
 .cv-record-card {
-  padding: 18px 20px;
+  padding: 14px 16px;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border-soft, #ebf2ee);
   border-radius: var(--radius-lg, 12px);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
@@ -786,14 +790,14 @@
 
 .cv-record-card-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 700;
   color: var(--cv-text-primary, #0f172a);
 }
 
 .cv-record-card-body {
-  font-size: 14px;
-  line-height: 1.7;
+  font-size: 13px;
+  line-height: 1.55;
   color: var(--cv-text-body, #1e293b);
 }
 
@@ -820,7 +824,7 @@
   position: relative;
   z-index: 1;
   flex: 0 0 auto;
-  padding: 1.25rem 1.5rem 1rem;
+  padding: 0.9rem 1.15rem 0.75rem;
   border-bottom: 1px solid var(--cv-border-soft);
   background: var(--cv-surface);
 }
@@ -830,10 +834,10 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 1.25rem 1.5rem;
+  padding: 0.9rem 1.15rem;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .cv-modal-dialog > form > .cv-modal-actions,
@@ -939,8 +943,14 @@
   .cv-chart-card,
   .cv-insights-card,
   .cv-records-tabs-container {
-    padding: 18px 16px;
+    padding: 14px 12px;
     border-radius: var(--radius-lg, 14px);
+  }
+
+  .cv-action-pill,
+  .cv-question-btn,
+  .cv-tab-btn {
+    min-height: 40px;
   }
 
   .cv-modal-form-grid {
@@ -948,8 +958,8 @@
   }
 
   .cv-chart-stat-strip {
-    gap: 12px;
-    padding: 10px 14px;
+    gap: 10px 12px;
+    padding: 8px 10px;
   }
 
   .cv-stat-item {

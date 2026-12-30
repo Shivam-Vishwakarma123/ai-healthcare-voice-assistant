@@ -88,10 +88,10 @@ button {
 .card {
   background: var(--cv-surface);
   border: 1px solid var(--cv-border);
-  border-radius: 15px;
-  padding: 24px;
-  margin-bottom: 18px;
-  box-shadow: 0 3px 15px color-mix(in srgb, var(--cv-text-primary) 2%, transparent);
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin-bottom: 12px;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--cv-text-primary) 2%, transparent);
 }
 
 .card-head {
@@ -99,18 +99,18 @@ button {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 15px;
+  gap: 8px 12px;
 }
 
 .card h3 {
-  font: 800 17px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
-  margin: 8px 0 10px;
-  letter-spacing: -0.3px;
+  font: 800 16px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
+  margin: 4px 0 6px;
+  letter-spacing: -0.25px;
 }
 
 .card > p {
   font-size: 12px;
-  line-height: 1.7;
+  line-height: 1.55;
   color: var(--cv-text-muted);
 }
 
@@ -118,33 +118,33 @@ button {
 .metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-  gap: 15px;
-  margin-bottom: 20px;
+  gap: 12px;
+  margin-bottom: 14px;
 }
 
 .metric {
   background: var(--cv-surface);
   border: 1px solid var(--cv-border);
-  border-radius: 14px;
-  padding: 19px 20px;
+  border-radius: 12px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
-  min-height: 151px;
+  min-height: 0;
   overflow-wrap: anywhere;
 }
 
 .metric-icon {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--cv-surface-tint);
   color: var(--cv-accent-text);
-  font-size: 19px;
-  margin-bottom: 14px;
+  font-size: 17px;
+  margin-bottom: 8px;
 }
 
 .metric-label {
@@ -153,8 +153,8 @@ button {
 }
 
 .metric > b {
-  font: 800 25px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
-  margin: 7px 0 5px;
+  font: 800 22px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
+  margin: 4px 0 2px;
 }
 
 .metric small {
@@ -167,7 +167,7 @@ button {
 .secondary {
   border: 0;
   border-radius: 10px;
-  padding: 13px 18px;
+  padding: 10px 15px;
   font-size: 12px;
   font-weight: 800;
 }
@@ -199,18 +199,18 @@ button {
   font-size: 12px;
   font-weight: 700;
   color: var(--cv-text-body);
-  margin: 18px 0;
+  margin: 12px 0;
 }
 
 .form-card input:not([type="checkbox"]):not([type="radio"]),
 .form-card select,
 .form-card textarea {
   width: 100%;
-  padding: 13px 14px;
+  padding: 9px 12px;
   border: 1px solid var(--cv-border-control);
   border-radius: 9px;
   background: var(--cv-surface-soft);
-  margin-top: 8px;
+  margin-top: 6px;
   outline: none;
   font-size: 13px;
   color: var(--cv-text-primary);
@@ -224,21 +224,21 @@ button {
 
 .form-card textarea {
   resize: vertical;
-  min-height: 120px;
+  min-height: 88px;
 }
 
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 12px;
 }
 
 /* Feedback & Notification Alerts */
 .notice {
-  padding: 12px 15px;
+  padding: 10px 14px;
   border-radius: 10px;
   font-size: 12px;
-  margin-bottom: 15px;
+  margin-bottom: 12px;
   display: flex;
   justify-content: space-between;
 }
@@ -286,29 +286,29 @@ button {
 .voice-card {
   background: linear-gradient(135deg, var(--cv-surface), var(--cv-surface-muted));
   border: 1px solid var(--cv-accent-soft);
-  border-radius: 20px;
-  padding: 48px 25px;
+  border-radius: 16px;
+  padding: 28px 20px;
   text-align: center;
   max-width: 760px;
   margin: 0 auto;
 }
 
 .voice-orb {
-  width: 105px;
-  height: 105px;
+  width: 84px;
+  height: 84px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   background: radial-gradient(circle, var(--cv-accent-soft), var(--cv-accent-soft) 70%);
   color: var(--cv-accent-text);
-  font-size: 43px;
-  margin: 0 auto 27px;
-  box-shadow: 0 0 0 12px var(--cv-surface-tint);
+  font-size: 36px;
+  margin: 0 auto 14px;
+  box-shadow: 0 0 0 10px var(--cv-surface-tint);
 }
 
 .voice-card h2 {
-  font: 800 25px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
-  margin: 15px 0;
+  font: 800 22px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
+  margin: 10px 0;
 }
 
 .voice-card > p {
@@ -316,7 +316,7 @@ button {
   margin: 0 auto;
   color: var(--cv-text-muted);
   font-size: 13px;
-  line-height: 1.8;
+  line-height: 1.6;
 }
 
 .voice-controls {
@@ -324,8 +324,8 @@ button {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  margin: 26px 0;
+  gap: 10px;
+  margin: 16px 0;
 }
 
 .disclaimer {
@@ -333,13 +333,13 @@ button {
   color: var(--cv-text-faint);
   background: var(--cv-surface-muted);
   border-radius: 9px;
-  padding: 12px;
+  padding: 10px 12px;
 }
 
 /* Responsive adjustments */
 @media (max-width: 760px) {
   .voice-card {
-    padding: 35px 18px;
+    padding: 20px 14px;
   }
   .voice-controls {
     flex-wrap: wrap;

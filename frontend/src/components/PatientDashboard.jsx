@@ -524,7 +524,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
           className="cv-card cv-onboarding-banner"
           role="region"
           aria-label={isHindi ? "प्रारंभिक स्वास्थ्य प्रोफ़ाइल सेटअप" : "Complete your health profile"}
-          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "16px", borderLeft: "4px solid var(--cv-accent)" }}
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", padding: "0.625rem 0.875rem", marginBottom: 0, borderLeft: "4px solid var(--cv-accent)" }}
         >
           <div>
             <strong>{isHindi ? "1-चरण सेटअप: अपनी स्वास्थ्य प्रोफ़ाइल पूरी करें" : "1-Step Setup: Complete Your Health Profile"}</strong>
@@ -1268,7 +1268,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               );
             })()
           ) : (
-            <div className="cv-empty" style={{ padding: "40px 20px" }}>
+            <div className="cv-empty" style={{ padding: "20px 16px" }}>
               <span aria-hidden="true">❤️</span>
               <h3>{isHindi ? "कोई अवलोकन डेटा नहीं" : "No Physiological Data Recorded"}</h3>
               <p>{isHindi ? "पहला वाइटल्स माप दर्ज करने के लिए नीचे बटन पर क्लिक करें।" : "Click 'Log Vitals' above to record your first vital sign observation."}</p>
