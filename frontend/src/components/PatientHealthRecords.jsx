@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import { apiRequest } from "../services/api";
-import { safeHttpUrl } from "../services/roleAccess";
+import { apiDownloadBlob, apiRequest } from "../services/api";
+import { safeDownloadName, safeHttpUrl } from "../services/roleAccess";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
@@ -9,8 +9,6 @@ import { DPDPPrivacyCenter } from "./DPDPPrivacyCenter";
 import WearableVitalsSyncCard, { sourceBadgeMeta } from "./WearableVitalsSyncCard";
 import { useToast } from "./ToastProvider";
 import { PageLoader, TopProgressBar } from "./Loaders";
-
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 // Formats binary byte counts into human-readable kilobytes or megabytes.
 function formatFileSize(bytes) {
@@ -161,17 +159,11 @@ export function PatientHealthRecords({ token, language = "en", onNavigate, initi
   async function downloadBinary(urlPath, filename, downloadKey) {
     setDownloadingId(downloadKey);
     try {
-      const resp = await fetch(`${API_BASE}${urlPath}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) {
-        throw new Error(`Download failed with status ${resp.status}`);
-      }
-      const blob = await resp.blob();
+      const { blob, filename: serverName } = await apiDownloadBlob(urlPath, token);
       const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
-      a.download = filename;
+      a.download = safeDownloadName(serverName, filename);
       document.body.appendChild(a);
       a.click();
       a.remove();

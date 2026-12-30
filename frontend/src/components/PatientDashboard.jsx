@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiRequest } from "../services/api";
+import { apiDownloadBlob, apiRequest } from "../services/api";
+import { safeDownloadName } from "../services/roleAccess";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { formatAppointmentDatePart, formatAppointmentDateTime } from "../services/appointments";
 import { useToast } from "./ToastProvider";
@@ -8,8 +9,6 @@ import ModalPortal from "./ModalPortal";
 import { RefreshIcon } from "./NavIcons";
 import CareIcon from "./CareIcons";
 import "../patientDashboard.css";
-
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 // Formats ISO timestamp to localized DD MMM YYYY.
 function formatDate(isoString) {
@@ -285,17 +284,11 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
   async function downloadBinary(urlPath, filename, downloadKey) {
     setDownloadingId(downloadKey);
     try {
-      const resp = await fetch(`${API_BASE}${urlPath}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) {
-        throw new Error(`Download failed with status ${resp.status}`);
-      }
-      const blob = await resp.blob();
+      const { blob, filename: serverName } = await apiDownloadBlob(urlPath, token);
       const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
-      a.download = filename;
+      a.download = safeDownloadName(serverName, filename);
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -564,7 +557,13 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               </span>
               <span className="cv-patient-badge">
                 <CareIcon name="user" size={13} />
-                <span>{patient ? `${patient.gender}, ${patient.age}y` : (isHindi ? "प्रोफ़ाइल अपूर्ण" : "Profile setup pending")}</span>
+                <span>
+                  {patient
+                    ? isHindi
+                      ? `${patient.gender === "male" ? "पुरुष" : patient.gender === "female" ? "महिला" : "अन्य"}, ${patient.age} वर्ष`
+                      : `${patient.gender}, ${patient.age}y`
+                    : (isHindi ? "प्रोफ़ाइल अपूर्ण" : "Profile setup pending")}
+                </span>
               </span>
               <span className="cv-patient-badge">
                 <CareIcon name="history" size={13} />
@@ -632,8 +631,26 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               {isHindi ? "क्लिनिकल स्थिति सारांश" : "Clinical Status & Care Coordination"}
             </span>
             <p className="cv-status-banner-text">
-              {overview?.health_status_summary ||
-                `${counts.allergies} recorded allergy alerts. ${counts.active_medications} active medications prescribed. Vitals trajectory stable. Next visit with ${nextAppointment?.doctor_name || "Care Team"}.`}
+              {isHindi
+                ? (() => {
+                    const parts = [];
+                    parts.push(counts.allergies > 0 ? `${counts.allergies} सक्रिय एलर्जी दर्ज` : "कोई सक्रिय एलर्जी दर्ज नहीं");
+                    if (counts.active_medications > 0) parts.push(`${counts.active_medications} सक्रिय दवाइयाँ निर्धारित`);
+                    const latestVit = overview?.recent_vitals?.[0];
+                    if (latestVit) {
+                      const st = String(latestVit.status || "normal");
+                      const stLabel = st === "critical_alert" ? "गंभीर चेतावनी" : st === "warning" || st === "caution" ? "सावधानी" : "सामान्य";
+                      if (latestVit.bp_systolic && latestVit.bp_diastolic) {
+                        parts.push(`नवीनतम वाइटल्स (${latestVit.bp_systolic}/${latestVit.bp_diastolic} mmHg): ${stLabel}`);
+                      } else {
+                        parts.push(`नवीनतम वाइटल्स स्थिति: ${stLabel}`);
+                      }
+                    }
+                    parts.push(nextAppointment?.doctor_name ? `अगला परामर्श ${nextAppointment.doctor_name} के साथ निर्धारित है` : "कोई आगामी अपॉइंटमेंट निर्धारित नहीं है");
+                    return `${parts.join("। ")}।`;
+                  })()
+                : (overview?.health_status_summary ||
+                    `${counts.allergies} recorded allergy alerts. ${counts.active_medications} active medications prescribed. Vitals trajectory stable. Next visit with ${nextAppointment?.doctor_name || "Care Team"}.`)}
             </p>
           </div>
         </div>

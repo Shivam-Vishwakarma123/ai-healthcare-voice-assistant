@@ -59,6 +59,7 @@ export async function apiRequest(path, token, options = {}) {
         : `Request failed (${response.status})`;
     const error = new Error(message);
     error.status = response.status;
+    error.detail = detail;
     if (response.headers.get("x-2fa-required") === "true") {
       error.twoFactorRequired = true;
     }

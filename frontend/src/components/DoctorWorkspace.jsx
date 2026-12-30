@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiRequest } from "../services/api";
+import { apiDownloadBlob, apiRequest } from "../services/api";
+import { safeDownloadName } from "../services/roleAccess";
 import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
@@ -8,8 +9,6 @@ import Modal from "./Modal";
 import CareIcon from "./CareIcons";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, SkeletonLoader, TopProgressBar } from "./Loaders";
-
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 function detectLiveDrugAllergyConflicts(items, allergies) {
   if (!items?.length || !allergies?.length) return [];
@@ -545,22 +544,18 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
   // Streams authenticated binary documents (prescriptions, clinical notes, summaries) to client browser.
   async function downloadBinary(urlPath, filename) {
     try {
-      const resp = await fetch(`${API_BASE}${urlPath}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) throw new Error(`Download failed (${resp.status})`);
-      const blob = await resp.blob();
+      const { blob, filename: serverName } = await apiDownloadBlob(urlPath, token);
       const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
-      a.download = filename;
+      a.download = safeDownloadName(serverName, filename);
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.URL.revokeObjectURL(objUrl);
-      toast("Document downloaded.", "success", { language });
+      toast(isHindi ? "दस्तावेज़ डाउनलोड हो गया।" : "Document downloaded.", "success", { language });
     } catch (err) {
-      toast(`Download failed: ${err.message}`, "error", { language });
+      toast(isHindi ? `डाउनलोड विफल: ${err.message}` : `Download failed: ${err.message}`, "error", { language });
     }
   }
 
@@ -568,7 +563,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
     <div className="doctor-workspace-container">
       <TopProgressBar active={loading || overviewLoading || savingNote || savingRx || validatingRx || evaluatingVitals} label={isHindi ? "डॉक्टर कार्यक्षेत्र लोड हो रहा है…" : "Updating clinician workspace…"} />
       <ScreenTitle
-        eyebrow="AUTHORIZED CLINICAL WORKSPACE"
+        eyebrow={isHindi ? "अधिकृत क्लिनिकल कार्यक्षेत्र" : "AUTHORIZED CLINICAL WORKSPACE"}
         title={isHindi ? "डॉक्टर कार्यक्षेत्र" : "Doctor Clinical Workspace"}
         description={
           workspace
@@ -675,7 +670,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
               {/* Today's Consultation Schedule & Intake Queue */}
               <div className="cv-card" style={{ padding: "1.5rem" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.8rem" }}>
-                  <div>
+                  <div style={{ flex: "1 1 320px", minWidth: 0 }}>
                     <h3 style={{ margin: 0, fontSize: "1.2rem", display: "inline-flex", alignItems: "center", gap: "8px" }}>
                       <CareIcon name="calendar" size={18} />
                       <span>{isHindi ? "आज की परामर्श अनुसूची" : "Today's Consultation Schedule & Intake Queue"}</span>

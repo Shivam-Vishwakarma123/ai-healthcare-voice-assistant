@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiRequest } from "../services/api";
+import { apiDownloadBlob, apiRequest } from "../services/api";
+import { safeDownloadName } from "../services/roleAccess";
 import { useToast } from "./ToastProvider";
 import CareIcon from "./CareIcons";
 import Modal from "./Modal";
 import { InlineSpinner } from "./Loaders";
-
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "Unknown"];
 const CONDITION_SUGGESTIONS = [
@@ -394,15 +393,11 @@ export default function PatientHealthProfile({
     if (!token || exportingPdf) return;
     setExportingPdf(true);
     try {
-      const resp = await fetch(`${API_BASE}/records/summary/pdf`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) throw new Error(`Export failed (${resp.status})`);
-      const blob = await resp.blob();
+      const { blob, filename: serverName } = await apiDownloadBlob("/records/summary/pdf", token);
       const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
-      a.download = `carevoice-health-passport-${new Date().toISOString().slice(0, 10)}.pdf`;
+      a.download = safeDownloadName(serverName, `carevoice-health-passport-${new Date().toISOString().slice(0, 10)}.pdf`);
       document.body.appendChild(a);
       a.click();
       a.remove();

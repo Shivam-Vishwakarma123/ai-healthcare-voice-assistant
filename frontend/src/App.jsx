@@ -350,6 +350,11 @@ export default function App() {
     return () => { active = false; };
   }, [token]);
 
+  // Sync document lang attribute for Indic font shaping, accessibility, and CSS typography rules.
+  useEffect(() => {
+    document.documentElement.lang = language === "hi" ? "hi" : "en";
+  }, [language]);
+
   // Toggles interface language between English and Hindi, persisting the choice in localStorage.
   function changeLanguage(nextLanguage) {
     setLanguage(nextLanguage);

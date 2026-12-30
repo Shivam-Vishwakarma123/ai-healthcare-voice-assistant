@@ -9,8 +9,8 @@ import AppointmentReceiptModal from "./AppointmentReceiptModal";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useAnimatedNumber } from "../hooks/useAnimatedNumber";
 import { AlertIcon, PhoneIcon, RefreshIcon, SparklesIcon } from "./NavIcons";
-import { apiRequest, formatMoney } from "../services/api";
-import { safeHttpUrl } from "../services/roleAccess";
+import { apiDownloadBlob, apiRequest, formatMoney } from "../services/api";
+import { safeDownloadName, safeHttpUrl } from "../services/roleAccess";
 import { createIdempotencyKey, formatAppointmentDatePart, formatAppointmentDateTime, getISTDate } from "../services/appointments";
 import { getAppointmentPaymentAction, getAppointmentPaymentState } from "../services/appointmentPayments";
 import NotificationContactForm from "./NotificationContactForm";
@@ -35,8 +35,6 @@ const PatientDashboard = lazy(() =>
   import("./PatientDashboard").then((mod) => ({ default: mod.PatientDashboard })),
 );
 const PatientHealthProfile = lazy(() => import("./PatientHealthProfile"));
-
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 function formatSyncLabel(date, hi) {
   if (!date) return "";
@@ -910,15 +908,11 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
 
   async function downloadInvoicePdf(invoiceId, invoiceNumber) {
     try {
-      const resp = await fetch(`${API_BASE}/billing/invoices/${invoiceId}/pdf`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) throw new Error(`Download failed (${resp.status})`);
-      const blob = await resp.blob();
+      const { blob, filename } = await apiDownloadBlob(`/billing/invoices/${invoiceId}/pdf`, token);
       const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
-      a.download = `invoice-${invoiceNumber}.pdf`;
+      a.download = safeDownloadName(filename, `invoice-${invoiceNumber}.pdf`);
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2512,15 +2506,11 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
 
   async function downloadAppointmentSlip(appointmentId) {
     try {
-      const resp = await fetch(`${API_BASE}/records/appointments/${appointmentId}/confirmation/pdf`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) throw new Error(`Download failed: ${resp.status}`);
-      const blob = await resp.blob();
+      const { blob, filename } = await apiDownloadBlob(`/records/appointments/${appointmentId}/confirmation/pdf`, token);
       const objUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = objUrl;
-      a.download = `appointment-confirmation-${appointmentId}.pdf`;
+      a.download = safeDownloadName(filename, `appointment-confirmation-${appointmentId}.pdf`);
       document.body.appendChild(a);
       a.click();
       a.remove();

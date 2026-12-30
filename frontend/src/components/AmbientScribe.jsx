@@ -2,8 +2,6 @@ import { useState, useRef, useEffect } from "react";
 import { apiRequest } from "../services/api";
 import CareIcon from "./CareIcons";
 
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
-
 // Ambient clinical scribe generating structured SOAP notes from doctor-patient dialogue with safety guardrails.
 export function AmbientScribe({
   token,
@@ -186,32 +184,30 @@ export function AmbientScribe({
         formData.append("transcript", transcriptText.trim());
       }
 
-      const response = await fetch(`${API_BASE}/records/ambient-scribe/draft`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        body: formData,
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
+      let data;
+      try {
+        data = await apiRequest("/records/ambient-scribe/draft", token, {
+          method: "POST",
+          body: formData,
+        });
+      } catch (reqErr) {
+        const detail = reqErr?.detail;
         // Red-Flag Emergency Detected (HTTP 422 with emergency halt)
-        if (response.status === 422 && data.detail?.emergency_detected) {
-          setEmergencyAlert(data.detail);
+        if (reqErr?.status === 422 && detail?.emergency_detected) {
+          setEmergencyAlert(detail);
           setProcessing(false);
           return;
         }
-
         // Boundary / Personal Treatment Violation
-        if (response.status === 422 && (data.detail?.includes?.("personal treatment") || data.detail?.includes?.("authorized clinician"))) {
-          setBoundaryViolation(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+        if (
+          reqErr?.status === 422 &&
+          (detail?.includes?.("personal treatment") || detail?.includes?.("authorized clinician"))
+        ) {
+          setBoundaryViolation(typeof detail === "string" ? detail : JSON.stringify(detail));
           setProcessing(false);
           return;
         }
-
-        throw new Error(data.detail || `Server returned error HTTP ${response.status}`);
+        throw reqErr;
       }
 
       // Populate AI Draft and Doctor Editing Space
