@@ -3,6 +3,16 @@ import { apiDownloadBlob, apiRequest } from "../services/api";
 import { safeDownloadName } from "../services/roleAccess";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { formatAppointmentDatePart, formatAppointmentDateTime } from "../services/appointments";
+import {
+  buildXAxisTicks,
+  classifyLabBand,
+  classifyVitalBand,
+  computeNiceYScale,
+  formatIstDateTime,
+  formatIstDayMonth,
+  formatTickValue,
+  parseReferenceRange,
+} from "../services/chartHelpers";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, PageLoader, TopProgressBar } from "./Loaders";
 import ModalPortal from "./ModalPortal";
@@ -140,7 +150,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
   // Lab Trends Chart state
   const [activeAnalyteKey, setActiveAnalyteKey] = useState("fasting_glucose");
   const [showLabTable, setShowLabTable] = useState(false);
-  const [hoveredLabPoint, setHoveredLabPoint] = useState(null);
+  const [hoveredLabIndex, setHoveredLabIndex] = useState(null);
 
   // Record details tab state
   const [activeRecordsTab, setActiveRecordsTab] = useState("medications");
@@ -930,39 +940,54 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
          Complies with dataviz guidelines: single axis, reference corridor, tooltips, table toggle
          ---------------------------------------------------------------------- */}
       <section ref={vitalsChartRef} className="cv-chart-card" aria-labelledby="vitals-chart-heading">
-        <div className="cv-chart-header">
-          <div className="cv-chart-title-group">
-            <span className="eyebrow">{isHindi ? "लॉन्गीट्यूडिनल वाइटल्स" : "LONGITUDINAL PHYSIOLOGICAL MONITORING"}</span>
-            <h2 id="vitals-chart-heading">
-              {isHindi ? "वाइटल साइन्स ट्रेंड विज़ुअलाइज़ेशन" : "Vital Signs Longitudinal Trends"}
-            </h2>
-            <p className="cv-chart-subtitle">
-              {METRIC_CONFIGS[activeMetric].referenceText}
-            </p>
+        <div className="cv-chart-header cv-chart-header-stacked">
+          <div className="cv-chart-title-row">
+            <div className="cv-chart-title-group">
+              <span className="eyebrow">{isHindi ? "लॉन्गीट्यूडिनल वाइटल्स" : "LONGITUDINAL PHYSIOLOGICAL MONITORING"}</span>
+              <h2 id="vitals-chart-heading">
+                {isHindi ? "वाइटल साइन्स ट्रेंड विज़ुअलाइज़ेशन" : "Vital Signs Longitudinal Trends"}
+              </h2>
+              <p className="cv-chart-subtitle">
+                {METRIC_CONFIGS[activeMetric].referenceText}
+              </p>
+            </div>
+            {/* Accessible Table Toggle (clean right-aligned on desktop) */}
+            <button
+              type="button"
+              className="cv-button cv-button-secondary cv-chart-table-btn"
+              onClick={() => setShowVitalsTable((prev) => !prev)}
+              aria-expanded={showVitalsTable}
+              aria-controls="vitals-accessible-table-view"
+            >
+              <span>📊</span>
+              <span>{showVitalsTable ? (isHindi ? "तालिका छुपाएँ" : "Hide Table") : (isHindi ? "डेटा तालिका" : "Data Table")}</span>
+            </button>
           </div>
 
-          <div className="cv-chart-controls">
+          <div className="cv-chart-toolbar">
             {/* Metric Selector Chips */}
-            <div className="cv-chip-group" role="tablist" aria-label="Select physiological metric">
-              {Object.entries(METRIC_CONFIGS).map(([key, config]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeMetric === key}
-                  className={`cv-chip ${activeMetric === key ? "active" : ""}`}
-                  onClick={() => {
-                    setActiveMetric(key);
-                    setHoveredVitalIndex(null);
-                  }}
-                >
-                  {config.label}
-                </button>
-              ))}
+            <div className="cv-chip-scroll-wrap">
+              <div className="cv-chip-group cv-chip-group-scroll" role="tablist" aria-label="Select physiological metric">
+                {Object.entries(METRIC_CONFIGS).map(([key, config]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeMetric === key}
+                    className={`cv-chip ${activeMetric === key ? "active" : ""}`}
+                    onClick={() => {
+                      setActiveMetric(key);
+                      setHoveredVitalIndex(null);
+                    }}
+                  >
+                    {config.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Time Range Filter */}
-            <div className="cv-chip-group" role="group" aria-label="Time range filter">
+            <div className="cv-chip-group cv-chart-range-group" role="group" aria-label="Time range filter">
               {[
                 { id: "30", label: isHindi ? "30 दिन" : "Last 30d" },
                 { id: "60", label: isHindi ? "60 दिन" : "Last 60d" },
@@ -972,24 +997,15 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                   key={r.id}
                   type="button"
                   className={`cv-chip ${chartTimeRange === r.id ? "active" : ""}`}
-                  onClick={() => setChartTimeRange(r.id)}
+                  onClick={() => {
+                    setChartTimeRange(r.id);
+                    setHoveredVitalIndex(null);
+                  }}
                 >
                   {r.label}
                 </button>
               ))}
             </div>
-
-            {/* Accessible Table Toggle */}
-            <button
-              type="button"
-              className="cv-button cv-button-secondary"
-              onClick={() => setShowVitalsTable((prev) => !prev)}
-              aria-expanded={showVitalsTable}
-              aria-controls="vitals-accessible-table-view"
-            >
-              <span>📊</span>
-              <span>{showVitalsTable ? (isHindi ? "तालिका छुपाएँ" : "Hide Table") : (isHindi ? "डेटा तालिका" : "Data Table")}</span>
-            </button>
           </div>
         </div>
 
@@ -1017,39 +1033,68 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
           </div>
         </div>
 
+        {/* Compact Inline Legend */}
+        {filteredVitals.length > 0 && (() => {
+          const cfg = METRIC_CONFIGS[activeMetric];
+          const targetDesc = activeMetric === "bp"
+            ? (isHindi ? "सामान्य लक्ष्य (< 120/80 mmHg)" : "Normal target band (< 120/80 mmHg)")
+            : `${isHindi ? "सामान्य सीमा" : "Normal target"} (${cfg.series[0].normalMin}–${cfg.series[0].normalMax} ${cfg.unit})`;
+          return (
+            <div className="cv-chart-legend" aria-label={isHindi ? "चार्ट संकेतक" : "Chart legend"}>
+              {cfg.series.map((s) => (
+                <span key={s.key} className="cv-legend-item">
+                  <i className="cv-legend-dot" style={{ background: s.color }} aria-hidden="true" />
+                  <span>{s.label} ({cfg.unit})</span>
+                </span>
+              ))}
+              <span className="cv-legend-item cv-legend-target">
+                <i className="cv-legend-dash" aria-hidden="true" />
+                <span>{targetDesc}</span>
+              </span>
+            </div>
+          );
+        })()}
+
         {/* SVG Chart Visualization */}
         <div className="cv-svg-container" onMouseLeave={() => setHoveredVitalIndex(null)}>
           {filteredVitals.length > 0 ? (
             (() => {
               const cfg = METRIC_CONFIGS[activeMetric];
               const W = 760;
-              const H = 280;
-              const padLeft = 60;
-              const padRight = 30;
-              const padTop = 30;
-              const padBottom = 40;
+              const H = 268;
+              const padLeft = 58;
+              const padRight = 32;
+              const padTop = 28;
+              const padBottom = 38;
               const plotW = W - padLeft - padRight;
               const plotH = H - padTop - padBottom;
 
-              const yMin = cfg.yMin;
-              const yMax = cfg.yMax;
-              const yRange = yMax - yMin;
+              const rawValues = [];
+              for (const v of filteredVitals) {
+                for (const s of cfg.series) {
+                  if (typeof v[s.key] === "number") rawValues.push(v[s.key]);
+                }
+              }
+              const { yMin, yMax, step, ticks: yTicks } = computeNiceYScale(rawValues, {
+                preferredMin: cfg.yMin,
+                preferredMax: cfg.yMax,
+                floorZero: activeMetric !== "spo2",
+                targetTicks: 5,
+              });
+              const yRange = yMax - yMin || 1;
 
               const getY = (val) => padTop + plotH - ((val - yMin) / yRange) * plotH;
               const getX = (idx, total) =>
                 total <= 1 ? padLeft + plotW / 2 : padLeft + (idx / (total - 1)) * plotW;
 
-              // Grid ticks
-              const tickCount = 5;
-              const yTicks = Array.from({ length: tickCount }, (_, i) =>
-                Math.round(yMin + (i * yRange) / (tickCount - 1))
-              );
-
-              // Shaded normal reference corridor for series 0
+              // Shaded normal reference corridor for series 0 (systolic for BP)
               const norm0 = cfg.series[0];
               const topY0 = getY(Math.min(yMax, norm0.normalMax));
               const botY0 = getY(Math.max(yMin, norm0.normalMin));
               const corridorH0 = Math.max(0, botY0 - topY0);
+
+              // Smart IST X-axis ticks with time disambiguation on shared calendar days
+              const xTicks = buildXAxisTicks(filteredVitals, (v) => v.recorded_at, 6);
 
               return (
                 <>
@@ -1057,7 +1102,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                     className="cv-svg-chart"
                     viewBox={`0 0 ${W} ${H}`}
                     role="img"
-                    aria-label={`Longitudinal trend line chart of ${cfg.label} showing ${filteredVitals.length} recorded measurements`}
+                    aria-label={`Longitudinal trend line chart of ${cfg.label} in ${cfg.unit} showing ${filteredVitals.length} recorded measurements`}
                   >
                     <defs>
                       <linearGradient id="vitals-corridor-gradient" x1="0" y1="0" x2="0" y2="1">
@@ -1065,6 +1110,18 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                         <stop offset="100%" stopColor="var(--cv-accent)" stopOpacity="0.04" />
                       </linearGradient>
                     </defs>
+
+                    {/* Y-Axis Unit Label */}
+                    <text
+                      x={padLeft - 10}
+                      y={padTop - 12}
+                      textAnchor="end"
+                      fontSize="10.5"
+                      fontWeight="700"
+                      fill="var(--cv-text-muted)"
+                    >
+                      {cfg.unit}
+                    </text>
 
                     {/* Reference Range Shaded Corridor */}
                     <rect
@@ -1083,7 +1140,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                       stroke="var(--cv-accent)"
                       strokeWidth="1"
                       strokeDasharray="4 4"
-                      opacity="0.45"
+                      opacity="0.55"
                     />
                     <line
                       x1={padLeft}
@@ -1096,7 +1153,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                       opacity="0.45"
                     />
 
-                    {/* Y-Axis Gridlines & Tick Labels */}
+                    {/* Y-Axis Gridlines & Clean Rounded Tick Labels */}
                     {yTicks.map((tickVal) => {
                       const yPos = getY(tickVal);
                       return (
@@ -1108,17 +1165,16 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                             y2={yPos}
                             stroke="currentColor"
                             strokeWidth="1"
-                            opacity="0.1"
+                            opacity="0.09"
                           />
                           <text
                             x={padLeft - 10}
                             y={yPos + 4}
                             textAnchor="end"
                             fontSize="11"
-                            fill="currentColor"
-                            opacity="0.6"
+                            fill="var(--cv-text-muted)"
                           >
-                            {tickVal}
+                            {formatTickValue(tickVal, step)}
                           </text>
                         </g>
                       );
@@ -1132,10 +1188,24 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                       y2={padTop + plotH}
                       stroke="currentColor"
                       strokeWidth="1"
-                      opacity="0.3"
+                      opacity="0.25"
                     />
 
-                    {/* Series Lines */}
+                    {/* Hover Guide Vertical Crosshair */}
+                    {hoveredVitalIndex !== null && filteredVitals[hoveredVitalIndex] && (
+                      <line
+                        x1={getX(hoveredVitalIndex, filteredVitals.length)}
+                        y1={padTop}
+                        x2={getX(hoveredVitalIndex, filteredVitals.length)}
+                        y2={padTop + plotH}
+                        stroke="var(--cv-accent)"
+                        strokeWidth="1.5"
+                        strokeDasharray="3 3"
+                        opacity="0.7"
+                      />
+                    )}
+
+                    {/* Series Lines & Points with Glow Ring */}
                     {cfg.series.map((s) => {
                       const validPoints = filteredVitals
                         .map((v, i) => ({
@@ -1167,103 +1237,100 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                           {validPoints.map((pt) => {
                             const isHovered = hoveredVitalIndex === pt.index;
                             return (
-                              <circle
-                                key={pt.index}
-                                cx={pt.x}
-                                cy={pt.y}
-                                r={isHovered ? "6" : "4"}
-                                fill="var(--cv-surface)"
-                                stroke={s.color}
-                                strokeWidth={isHovered ? "3" : "2"}
-                                className="cv-chart-point"
-                                tabIndex={0}
-                                role="graphics-symbol"
-                                aria-label={`${s.label}: ${pt.val} ${cfg.unit} on ${formatDate(pt.vital.recorded_at)}`}
-                                onMouseEnter={() => setHoveredVitalIndex(pt.index)}
-                                onFocus={() => setHoveredVitalIndex(pt.index)}
-                              />
+                              <g key={pt.index}>
+                                {isHovered && (
+                                  <circle
+                                    cx={pt.x}
+                                    cy={pt.y}
+                                    r="10"
+                                    fill={s.color}
+                                    opacity="0.22"
+                                    pointerEvents="none"
+                                  />
+                                )}
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={isHovered ? "5.5" : "4"}
+                                  fill="var(--cv-surface)"
+                                  stroke={s.color}
+                                  strokeWidth={isHovered ? "2.75" : "2"}
+                                  className="cv-chart-point"
+                                  tabIndex={0}
+                                  role="graphics-symbol"
+                                  aria-label={`${s.label}: ${pt.val} ${cfg.unit} on ${formatIstDateTime(pt.vital.recorded_at)}`}
+                                  onMouseEnter={() => setHoveredVitalIndex(pt.index)}
+                                  onFocus={() => setHoveredVitalIndex(pt.index)}
+                                />
+                                {/* Generous transparent hover target */}
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r="13"
+                                  fill="transparent"
+                                  className="cv-chart-hit"
+                                  onMouseEnter={() => setHoveredVitalIndex(pt.index)}
+                                />
+                              </g>
                             );
                           })}
                         </g>
                       );
                     })}
 
-                    {/* Hover Guide Vertical Crosshair */}
-                    {hoveredVitalIndex !== null && (
-                      <line
-                        x1={getX(hoveredVitalIndex, filteredVitals.length)}
-                        y1={padTop}
-                        x2={getX(hoveredVitalIndex, filteredVitals.length)}
-                        y2={padTop + plotH}
-                        stroke="var(--cv-accent)"
-                        strokeWidth="1.5"
-                        strokeDasharray="4 4"
-                        opacity="0.75"
-                      />
-                    )}
-
-                    {/* X-Axis Date Labels */}
-                    {filteredVitals.map((v, i) => {
-                      // Show dates selectively to prevent collisions
-                      const total = filteredVitals.length;
-                      const showLabel =
-                        total <= 7 || i === 0 || i === total - 1 || i % Math.ceil(total / 6) === 0;
-                      if (!showLabel) return null;
+                    {/* Deduplicated IST X-Axis Date Labels */}
+                    {xTicks.map((tick) => {
+                      const isEdgeFirst = tick.index === 0 && xTicks.length > 1;
+                      const isEdgeLast = tick.index === filteredVitals.length - 1 && xTicks.length > 1;
                       return (
                         <text
-                          key={v.id || i}
-                          x={getX(i, total)}
-                          y={padTop + plotH + 20}
-                          textAnchor="middle"
+                          key={`${tick.index}-${tick.label}`}
+                          x={getX(tick.index, filteredVitals.length)}
+                          y={padTop + plotH + 22}
+                          textAnchor={isEdgeFirst ? "start" : isEdgeLast ? "end" : "middle"}
                           fontSize="11"
-                          fill="currentColor"
-                          opacity="0.65"
+                          fill="var(--cv-text-muted)"
                         >
-                          {formatDate(v.recorded_at).split(" ").slice(0, 2).join(" ")}
+                          {tick.label}
                         </text>
                       );
                     })}
                   </svg>
 
                   {/* Interactive Floating Hover Tooltip */}
-                  {hoveredVitalIndex !== null && filteredVitals[hoveredVitalIndex] && (
-                    (() => {
-                      const v = filteredVitals[hoveredVitalIndex];
-                      const xPct =
-                        filteredVitals.length <= 1
-                          ? 50
-                          : ((hoveredVitalIndex / (filteredVitals.length - 1)) * plotW + padLeft) / (W / 100);
+                  {hoveredVitalIndex !== null && filteredVitals[hoveredVitalIndex] && (() => {
+                    const v = filteredVitals[hoveredVitalIndex];
+                    const xPx = getX(hoveredVitalIndex, filteredVitals.length);
+                    const yRefVal = typeof v[cfg.series[0].key] === "number" ? v[cfg.series[0].key] : yMin;
+                    const yPx = getY(yRefVal);
+                    const xPct = (xPx / W) * 100;
+                    const yPct = (yPx / H) * 100;
+                    const flipBelow = yPct < 36;
+                    const displayVal = activeMetric === "bp"
+                      ? `${v.bp_systolic ?? "—"}/${v.bp_diastolic ?? "—"} mmHg`
+                      : `${v[cfg.series[0].key]} ${cfg.unit}`;
+                    const band = classifyVitalBand(activeMetric, v, isHindi);
 
-                      let displayVal = "";
-                      if (activeMetric === "bp") {
-                        displayVal = `${v.bp_systolic || "—"}/${v.bp_diastolic || "—"} mmHg`;
-                      } else {
-                        displayVal = `${v[cfg.series[0].key]} ${cfg.unit}`;
-                      }
-
-                      return (
-                        <div
-                          className="cv-chart-tooltip"
-                          style={{
-                            left: `${Math.min(90, Math.max(10, xPct))}%`,
-                            top: "35%",
-                          }}
-                          role="tooltip"
-                        >
-                          <div className="cv-chart-tooltip-date">{formatDateTime(v.recorded_at)}</div>
-                          <div className="cv-chart-tooltip-value">{displayVal}</div>
-                          <span
-                            className={`cv-chart-tooltip-status ${v.status === "abnormal" ? "abnormal" : "normal"}`}
-                          >
-                            {v.status ? v.status.toUpperCase() : "NORMAL"}
-                          </span>
-                          <div className="cv-chart-tooltip-range">
-                            {v.notes || (v.source === "home_device" ? "Home Monitor Sync" : "Clinical Encounter")}
-                          </div>
+                    return (
+                      <div
+                        className={`cv-chart-tooltip ${flipBelow ? "is-below" : ""}`}
+                        style={{
+                          left: `${Math.min(86, Math.max(14, xPct))}%`,
+                          top: `${flipBelow ? Math.min(72, yPct + 12) : Math.max(22, yPct - 4)}%`,
+                        }}
+                        role="tooltip"
+                      >
+                        <div className="cv-chart-tooltip-date">{formatIstDateTime(v.recorded_at)}</div>
+                        <div className="cv-chart-tooltip-value">{displayVal}</div>
+                        <span className={`cv-chart-tooltip-status band-${band.key}`}>
+                          {band.label}
+                        </span>
+                        <div className="cv-chart-tooltip-range">
+                          {v.notes || (v.source === "home_device" ? (isHindi ? "होम मॉनिटर सिंक" : "Home Monitor Sync") : (isHindi ? "क्लिनिकल विज़िट" : "Clinical Encounter"))}
                         </div>
-                      );
-                    })()
-                  )}
+                      </div>
+                    );
+                  })()}
                 </>
               );
             })()
@@ -1327,48 +1394,52 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
          Sourced from live /records/labs/trends with analyte selector and PDF link
          ---------------------------------------------------------------------- */}
       <section className="cv-chart-card" aria-labelledby="lab-trends-heading">
-        <div className="cv-chart-header">
-          <div className="cv-chart-title-group">
-            <span className="eyebrow">{isHindi ? "सत्यापित लैब बायोमार्कर्स" : "CLINICAL PATHOLOGY & BIOCHEMISTRY"}</span>
-            <h2 id="lab-trends-heading">
-              {isHindi ? "प्रयोगशाला परीक्षण रुझान" : "Laboratory Trend Trajectory"}
-            </h2>
-            <p className="cv-chart-subtitle">
-              {selectedLabTrend
-                ? `${selectedLabTrend.label} trajectory over ${selectedLabTrend.readings_count} verified laboratory reports`
-                : "Longitudinal biological markers tracked across diagnostic panels"}
-            </p>
-          </div>
-
-          <div className="cv-chart-controls">
-            {/* Analyte Chips */}
-            <div className="cv-chip-group" role="tablist" aria-label="Select lab analyte">
-              {(labTrends?.trends || []).map((trend) => (
-                <button
-                  key={trend.parameter_key}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeAnalyteKey === trend.parameter_key}
-                  className={`cv-chip ${activeAnalyteKey === trend.parameter_key ? "active" : ""}`}
-                  onClick={() => {
-                    setActiveAnalyteKey(trend.parameter_key);
-                    setHoveredLabPoint(null);
-                  }}
-                >
-                  {trend.label}
-                </button>
-              ))}
+        <div className="cv-chart-header cv-chart-header-stacked">
+          <div className="cv-chart-title-row">
+            <div className="cv-chart-title-group">
+              <span className="eyebrow">{isHindi ? "सत्यापित लैब बायोमार्कर्स" : "CLINICAL PATHOLOGY & BIOCHEMISTRY"}</span>
+              <h2 id="lab-trends-heading">
+                {isHindi ? "प्रयोगशाला परीक्षण रुझान" : "Laboratory Trend Trajectory"}
+              </h2>
+              <p className="cv-chart-subtitle">
+                {selectedLabTrend
+                  ? `${selectedLabTrend.label} (${selectedLabTrend.unit}) trajectory over ${selectedLabTrend.readings_count} verified laboratory reports`
+                  : "Longitudinal biological markers tracked across diagnostic panels"}
+              </p>
             </div>
 
             <button
               type="button"
-              className="cv-button cv-button-secondary"
+              className="cv-button cv-button-secondary cv-chart-table-btn"
               onClick={() => setShowLabTable((prev) => !prev)}
               aria-expanded={showLabTable}
             >
               <span>🔬</span>
               <span>{showLabTable ? (isHindi ? "तालिका छुपाएँ" : "Hide Table") : (isHindi ? "डेटा तालिका" : "Data Table")}</span>
             </button>
+          </div>
+
+          <div className="cv-chart-toolbar">
+            {/* Analyte Chips with clean horizontal scroll + subtle edge fade */}
+            <div className="cv-chip-scroll-wrap">
+              <div className="cv-chip-group cv-chip-group-scroll" role="tablist" aria-label="Select lab analyte">
+                {(labTrends?.trends || []).map((trend) => (
+                  <button
+                    key={trend.parameter_key}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeAnalyteKey === trend.parameter_key}
+                    className={`cv-chip ${activeAnalyteKey === trend.parameter_key ? "active" : ""}`}
+                    onClick={() => {
+                      setActiveAnalyteKey(trend.parameter_key);
+                      setHoveredLabIndex(null);
+                    }}
+                  >
+                    {trend.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1398,8 +1469,22 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
               </div>
             </div>
 
+            {/* Compact Inline Legend */}
+            <div className="cv-chart-legend" aria-label={isHindi ? "लैब चार्ट संकेतक" : "Laboratory chart legend"}>
+              <span className="cv-legend-item">
+                <i className="cv-legend-dot" style={{ background: "var(--cv-accent)" }} aria-hidden="true" />
+                <span>{selectedLabTrend.label} ({selectedLabTrend.unit})</span>
+              </span>
+              {selectedLabTrend.reference_range && (
+                <span className="cv-legend-item cv-legend-target">
+                  <i className="cv-legend-dash" aria-hidden="true" />
+                  <span>{isHindi ? "संदर्भ सीमा" : "Target range"}: {selectedLabTrend.reference_range}</span>
+                </span>
+              )}
+            </div>
+
             {/* SVG Trajectory Chart for Selected Analyte */}
-            <div className="cv-svg-container" onMouseLeave={() => setHoveredLabPoint(null)}>
+            <div className="cv-svg-container" onMouseLeave={() => setHoveredLabIndex(null)}>
               {(() => {
                 const history = [...(selectedLabTrend.history || [])].sort(
                   (a, b) => new Date(a.date) - new Date(b.date)
@@ -1407,20 +1492,22 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                 if (history.length === 0) return null;
 
                 const W = 760;
-                const H = 240;
-                const padLeft = 60;
-                const padRight = 30;
-                const padTop = 30;
-                const padBottom = 40;
+                const H = 248;
+                const padLeft = 58;
+                const padRight = 32;
+                const padTop = 28;
+                const padBottom = 38;
                 const plotW = W - padLeft - padRight;
                 const plotH = H - padTop - padBottom;
 
-                const vals = history.map((h) => h.value);
-                const rawMin = Math.min(...vals);
-                const rawMax = Math.max(...vals);
-                const margin = (rawMax - rawMin) * 0.3 || rawMax * 0.2 || 10;
-                const yMin = Math.max(0, Math.floor(rawMin - margin));
-                const yMax = Math.ceil(rawMax + margin);
+                const parsedRef = parseReferenceRange(selectedLabTrend.reference_range);
+                const vals = history.map((h) => h.value).filter((n) => typeof n === "number");
+                const { yMin, yMax, step, ticks: yTicks } = computeNiceYScale(vals, {
+                  preferredMin: parsedRef?.min ?? null,
+                  preferredMax: parsedRef?.max ?? null,
+                  floorZero: true,
+                  targetTicks: 5,
+                });
                 const yRange = yMax - yMin || 1;
 
                 const getY = (val) => padTop + plotH - ((val - yMin) / yRange) * plotH;
@@ -1432,16 +1519,86 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                   ""
                 );
 
+                const refTopY = parsedRef && parsedRef.max !== null ? getY(Math.min(yMax, parsedRef.max)) : null;
+                const refBotY = parsedRef && parsedRef.min !== null ? getY(Math.max(yMin, parsedRef.min)) : null;
+                const refBandH = refTopY !== null && refBotY !== null ? Math.max(0, refBotY - refTopY) : 0;
+
+                const xTicks = buildXAxisTicks(history, (pt) => pt.date, 6);
+
                 return (
                   <>
                     <svg
                       className="cv-svg-chart"
                       viewBox={`0 0 ${W} ${H}`}
                       role="img"
-                      aria-label={`Historical trend trajectory of ${selectedLabTrend.label}`}
+                      aria-label={`Historical trend trajectory of ${selectedLabTrend.label} in ${selectedLabTrend.unit}`}
                     >
-                      {/* Gridlines */}
-                      {[yMin, Math.round((yMin + yMax) / 2), yMax].map((tick) => {
+                      <defs>
+                        <linearGradient id="lab-target-gradient" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="var(--cv-accent)" stopOpacity="0.16" />
+                          <stop offset="100%" stopColor="var(--cv-accent)" stopOpacity="0.04" />
+                        </linearGradient>
+                      </defs>
+
+                      {/* Y-Axis Unit Label */}
+                      <text
+                        x={padLeft - 10}
+                        y={padTop - 12}
+                        textAnchor="end"
+                        fontSize="10.5"
+                        fontWeight="700"
+                        fill="var(--cv-text-muted)"
+                      >
+                        {selectedLabTrend.unit}
+                      </text>
+
+                      {/* Target Biological Reference Corridor */}
+                      {refTopY !== null && refBotY !== null && refBandH > 0 && (
+                        <>
+                          <rect
+                            x={padLeft}
+                            y={refTopY}
+                            width={plotW}
+                            height={refBandH}
+                            fill="url(#lab-target-gradient)"
+                            rx="4"
+                          />
+                          <line
+                            x1={padLeft}
+                            y1={refTopY}
+                            x2={padLeft + plotW}
+                            y2={refTopY}
+                            stroke="var(--cv-accent)"
+                            strokeWidth="1"
+                            strokeDasharray="4 4"
+                            opacity="0.55"
+                          />
+                          <line
+                            x1={padLeft}
+                            y1={refBotY}
+                            x2={padLeft + plotW}
+                            y2={refBotY}
+                            stroke="var(--cv-accent)"
+                            strokeWidth="1"
+                            strokeDasharray="4 4"
+                            opacity="0.45"
+                          />
+                          <text
+                            x={padLeft + plotW - 6}
+                            y={Math.max(padTop + 12, refTopY - 5)}
+                            textAnchor="end"
+                            fontSize="10"
+                            fontWeight="700"
+                            fill="var(--cv-accent-text)"
+                            opacity="0.88"
+                          >
+                            {selectedLabTrend.reference_range}
+                          </text>
+                        </>
+                      )}
+
+                      {/* Clean Rounded Y-Axis Gridlines */}
+                      {yTicks.map((tick) => {
                         const yPos = getY(tick);
                         return (
                           <g key={tick}>
@@ -1452,21 +1609,45 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                               y2={yPos}
                               stroke="currentColor"
                               strokeWidth="1"
-                              opacity="0.1"
+                              opacity="0.09"
                             />
                             <text
                               x={padLeft - 10}
                               y={yPos + 4}
                               textAnchor="end"
                               fontSize="11"
-                              fill="currentColor"
-                              opacity="0.6"
+                              fill="var(--cv-text-muted)"
                             >
-                              {tick}
+                              {formatTickValue(tick, step)}
                             </text>
                           </g>
                         );
                       })}
+
+                      {/* X-Axis Baseline */}
+                      <line
+                        x1={padLeft}
+                        y1={padTop + plotH}
+                        x2={padLeft + plotW}
+                        y2={padTop + plotH}
+                        stroke="currentColor"
+                        strokeWidth="1"
+                        opacity="0.25"
+                      />
+
+                      {/* Vertical Crosshair Guide */}
+                      {hoveredLabIndex !== null && history[hoveredLabIndex] && (
+                        <line
+                          x1={getX(hoveredLabIndex, history.length)}
+                          y1={padTop}
+                          x2={getX(hoveredLabIndex, history.length)}
+                          y2={padTop + plotH}
+                          stroke="var(--cv-accent)"
+                          strokeWidth="1.5"
+                          strokeDasharray="3 3"
+                          opacity="0.7"
+                        />
+                      )}
 
                       {/* Trajectory Path Line */}
                       <path
@@ -1478,66 +1659,97 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
                         strokeLinejoin="round"
                       />
 
-                      {/* Interactive Points */}
+                      {/* Interactive Points with Glow Ring */}
                       {history.map((pt, i) => {
-                        const isHovered = hoveredLabPoint?.date === pt.date;
+                        const isHovered = hoveredLabIndex === i;
+                        const cx = getX(i, history.length);
+                        const cy = getY(pt.value);
                         return (
-                          <circle
-                            key={i}
-                            cx={getX(i, history.length)}
-                            cy={getY(pt.value)}
-                            r={isHovered ? "6" : "4.5"}
-                            fill="var(--cv-surface)"
-                            stroke="var(--cv-accent)"
-                            strokeWidth={isHovered ? "3" : "2"}
-                            className="cv-chart-point"
-                            tabIndex={0}
-                            role="graphics-symbol"
-                            aria-label={`${pt.label}: ${pt.value} ${pt.unit} on ${formatDate(pt.date)}`}
-                            onMouseEnter={() => setHoveredLabPoint(pt)}
-                            onFocus={() => setHoveredLabPoint(pt)}
-                          />
+                          <g key={`${pt.date}-${i}`}>
+                            {isHovered && (
+                              <circle
+                                cx={cx}
+                                cy={cy}
+                                r="10"
+                                fill="var(--cv-accent)"
+                                opacity="0.22"
+                                pointerEvents="none"
+                              />
+                            )}
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={isHovered ? "5.5" : "4.5"}
+                              fill="var(--cv-surface)"
+                              stroke="var(--cv-accent)"
+                              strokeWidth={isHovered ? "2.75" : "2"}
+                              className="cv-chart-point"
+                              tabIndex={0}
+                              role="graphics-symbol"
+                              aria-label={`${pt.label}: ${pt.value} ${pt.unit} on ${formatIstDayMonth(pt.date)}`}
+                              onMouseEnter={() => setHoveredLabIndex(i)}
+                              onFocus={() => setHoveredLabIndex(i)}
+                            />
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r="13"
+                              fill="transparent"
+                              className="cv-chart-hit"
+                              onMouseEnter={() => setHoveredLabIndex(i)}
+                            />
+                          </g>
                         );
                       })}
 
-                      {/* Date Axis */}
-                      {history.map((pt, i) => (
-                        <text
-                          key={i}
-                          x={getX(i, history.length)}
-                          y={padTop + plotH + 20}
-                          textAnchor="middle"
-                          fontSize="11"
-                          fill="currentColor"
-                          opacity="0.7"
-                        >
-                          {formatDate(pt.date)}
-                        </text>
-                      ))}
+                      {/* Deduplicated IST Date Axis */}
+                      {xTicks.map((tick) => {
+                        const isEdgeFirst = tick.index === 0 && xTicks.length > 1;
+                        const isEdgeLast = tick.index === history.length - 1 && xTicks.length > 1;
+                        return (
+                          <text
+                            key={`${tick.index}-${tick.label}`}
+                            x={getX(tick.index, history.length)}
+                            y={padTop + plotH + 22}
+                            textAnchor={isEdgeFirst ? "start" : isEdgeLast ? "end" : "middle"}
+                            fontSize="11"
+                            fill="var(--cv-text-muted)"
+                          >
+                            {tick.label}
+                          </text>
+                        );
+                      })}
                     </svg>
 
-                    {/* Tooltip */}
-                    {hoveredLabPoint && (
-                      <div
-                        className="cv-chart-tooltip"
-                        style={{
-                          left: "50%",
-                          top: "25%",
-                        }}
-                        role="tooltip"
-                      >
-                        <div className="cv-chart-tooltip-date">{formatDate(hoveredLabPoint.date)}</div>
-                        <div className="cv-chart-tooltip-value">
-                          {hoveredLabPoint.value} {hoveredLabPoint.unit}
-                        </div>
-                        <span
-                          className={`cv-chart-tooltip-status ${hoveredLabPoint.status === "normal" ? "normal" : "abnormal"}`}
+                    {/* Accurate Hover Tooltip */}
+                    {hoveredLabIndex !== null && history[hoveredLabIndex] && (() => {
+                      const pt = history[hoveredLabIndex];
+                      const xPx = getX(hoveredLabIndex, history.length);
+                      const yPx = getY(pt.value);
+                      const xPct = (xPx / W) * 100;
+                      const yPct = (yPx / H) * 100;
+                      const flipBelow = yPct < 38;
+                      const band = classifyLabBand(pt, selectedLabTrend, isHindi);
+                      return (
+                        <div
+                          className={`cv-chart-tooltip ${flipBelow ? "is-below" : ""}`}
+                          style={{
+                            left: `${Math.min(86, Math.max(14, xPct))}%`,
+                            top: `${flipBelow ? Math.min(72, yPct + 12) : Math.max(22, yPct - 4)}%`,
+                          }}
+                          role="tooltip"
                         >
-                          {hoveredLabPoint.status ? hoveredLabPoint.status.toUpperCase() : "VERIFIED"}
-                        </span>
-                        <div className="cv-chart-tooltip-range">{hoveredLabPoint.document_title}</div>
-                      </div>
-                    )}
+                          <div className="cv-chart-tooltip-date">{formatIstDateTime(pt.date)}</div>
+                          <div className="cv-chart-tooltip-value">
+                            {pt.value} {pt.unit || selectedLabTrend.unit}
+                          </div>
+                          <span className={`cv-chart-tooltip-status band-${band.key}`}>
+                            {band.label}
+                          </span>
+                          <div className="cv-chart-tooltip-range">{pt.document_title || selectedLabTrend.reference_range}</div>
+                        </div>
+                      );
+                    })()}
                   </>
                 );
               })()}

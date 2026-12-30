@@ -305,11 +305,12 @@
    3. Interactive Charts Cards & Controls
    -------------------------------------------------------------------------- */
 .cv-chart-card {
-  padding: 16px 18px;
+  padding: 0.875rem 1rem;
   background: var(--cv-surface, #ffffff);
   border: 1px solid var(--cv-border, #d1e0d9);
   border-radius: var(--radius-lg, 14px);
   box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 110, 81, 0.08));
+  min-width: 0;
 }
 
 .cv-chart-header {
@@ -317,8 +318,28 @@
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  margin-bottom: 10px;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.625rem;
+}
+
+.cv-chart-header-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.625rem;
+}
+
+.cv-chart-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cv-chart-title-group {
+  min-width: 0;
+  flex: 1 1 260px;
 }
 
 .cv-chart-title-group h2 {
@@ -333,13 +354,54 @@
   margin: 0;
   font-size: 12px;
   color: var(--cv-text-muted, #526b63);
+  line-height: 1.4;
+}
+
+.cv-chart-table-btn {
+  min-height: 36px;
+  padding: 0.35rem 0.75rem;
+  font-size: 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.cv-chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+  width: 100%;
+}
+
+.cv-chip-scroll-wrap {
+  position: relative;
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-md, 10px);
+}
+
+.cv-chip-scroll-wrap::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 24px;
+  background: linear-gradient(to left, var(--cv-surface-soft, #f1f5f9), transparent);
+  pointer-events: none;
+  border-top-right-radius: calc(var(--radius-md, 10px) - 1px);
+  border-bottom-right-radius: calc(var(--radius-md, 10px) - 1px);
 }
 
 .cv-chart-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 
 .cv-chip-group {
@@ -354,8 +416,27 @@
   gap: 2px;
 }
 
+.cv-chip-group-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  width: 100%;
+  padding-right: 22px;
+  box-sizing: border-box;
+}
+
+.cv-chip-group-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.cv-chart-range-group {
+  flex: 0 0 auto;
+}
+
 .cv-chip {
-  padding: 5px 12px;
+  padding: 5px 11px;
   border: none;
   background: transparent;
   color: var(--cv-text-secondary, #26463e);
@@ -363,6 +444,8 @@
   font-weight: 600;
   border-radius: var(--radius-sm, 6px);
   cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
   transition: all 0.15s ease;
 }
 
@@ -372,9 +455,9 @@
 
 .cv-chip.active {
   background: var(--cv-surface, #ffffff);
-  color: var(--cv-accent, #006e51);
+  color: var(--cv-accent-text, var(--cv-accent, #006e51));
   font-weight: 700;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
 .cv-chip:focus-visible {
@@ -384,13 +467,14 @@
 
 /* Stat strip above SVG */
 .cv-chart-stat-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 18px;
-  padding: 8px 14px;
-  margin-bottom: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  align-items: stretch;
+  gap: 0.625rem 0.875rem;
+  padding: 0.625rem 0.875rem;
+  margin-bottom: 0.625rem;
   background: var(--cv-surface-soft, #f1f5f9);
+  border: 1px solid var(--cv-border-soft, #ebf2ee);
   border-radius: var(--radius-md, 10px);
   font-size: 12px;
 }
@@ -399,10 +483,12 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .cv-stat-label {
   font-size: 10.5px;
+  font-weight: 700;
   color: var(--cv-text-muted, #526b63);
   text-transform: uppercase;
   letter-spacing: 0.4px;
@@ -412,6 +498,46 @@
   font-weight: 700;
   font-size: 13.5px;
   color: var(--cv-text-primary, #0f172a);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact Inline Chart Legend */
+.cv-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0.25rem 0 0.25rem;
+  padding: 0 0.25rem;
+  font-size: 11.5px;
+  color: var(--cv-text-secondary, #26463e);
+}
+
+.cv-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.cv-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex: 0 0 9px;
+}
+
+.cv-legend-dash {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed var(--cv-accent, #047857);
+  flex: 0 0 14px;
+}
+
+.cv-legend-target {
+  color: var(--cv-text-muted, #526b63);
 }
 
 /* SVG Chart Box */
@@ -424,7 +550,7 @@
 .cv-svg-chart {
   width: 100%;
   height: auto;
-  max-height: 230px;
+  max-height: 255px;
   display: block;
   overflow: visible;
 }
@@ -433,13 +559,11 @@
 .cv-chart-point {
   cursor: pointer;
   outline: none;
-  transition: r 0.15s ease;
+  transition: r 0.14s ease, stroke-width 0.14s ease;
 }
 
-.cv-chart-point:hover,
-.cv-chart-point:focus-visible {
-  r: 6;
-  stroke-width: 3;
+.cv-chart-hit {
+  cursor: pointer;
 }
 
 /* Accessible Hover Tooltip */
@@ -447,55 +571,77 @@
   position: absolute;
   pointer-events: none;
   background: var(--cv-surface, #ffffff);
-  border: 1px solid var(--cv-border, #d1e0d9);
+  border: 1px solid var(--cv-border-control, var(--cv-border, #d1e0d9));
   border-radius: var(--radius-md, 10px);
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15);
-  padding: 10px 14px;
+  box-shadow: 0 12px 28px -6px var(--cv-shadow-color, rgba(0, 0, 0, 0.22));
+  padding: 9px 12px;
   z-index: 20;
-  min-width: 170px;
-  transform: translate(-50%, -115%);
-  transition: opacity 0.15s ease;
+  min-width: 175px;
+  max-width: 235px;
+  transform: translate(-50%, -100%);
+  transition: opacity 0.12s ease;
+}
+
+.cv-chart-tooltip.is-below {
+  transform: translate(-50%, 0);
 }
 
 .cv-chart-tooltip-date {
   font-size: 11px;
   color: var(--cv-text-muted, #526b63);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
+  white-space: nowrap;
 }
 
 .cv-chart-tooltip-value {
   font-family: var(--font-display, Manrope, sans-serif);
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 800;
   color: var(--cv-text-primary, #0f172a);
+  font-variant-numeric: tabular-nums;
 }
 
 .cv-chart-tooltip-status {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   margin-top: 4px;
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 800;
   text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border: 1px solid transparent;
 }
 
-.cv-chart-tooltip-status.normal {
+.cv-chart-tooltip-status.normal,
+.cv-chart-tooltip-status.band-normal,
+.cv-chart-tooltip-status.band-improving {
   background: var(--cv-success-surface, #dcfce7);
   color: var(--cv-success-text, #15803d);
+  border-color: var(--cv-success-border, #86efac);
 }
 
-.cv-chart-tooltip-status.abnormal {
+.cv-chart-tooltip-status.band-elevated {
+  background: var(--cv-warning-surface, #fef3c7);
+  color: var(--cv-warning-text, #92400e);
+  border-color: var(--cv-warning-border, #fcd34d);
+}
+
+.cv-chart-tooltip-status.abnormal,
+.cv-chart-tooltip-status.band-high {
   background: var(--cv-danger-surface, #fee2e2);
   color: var(--cv-danger-text, #b91c1c);
+  border-color: var(--cv-danger-border, #fca5a5);
 }
 
 .cv-chart-tooltip-range {
   font-size: 11px;
   color: var(--cv-text-muted, #526b63);
-  margin-top: 4px;
+  margin-top: 5px;
   border-top: 1px solid var(--cv-border-soft, #ebf2ee);
   padding-top: 4px;
+  line-height: 1.35;
 }
 
 /* Accessible Data Table */
@@ -949,8 +1095,15 @@
 
   .cv-action-pill,
   .cv-question-btn,
-  .cv-tab-btn {
+  .cv-tab-btn,
+  .cv-chip,
+  .cv-chart-table-btn {
     min-height: 40px;
+  }
+
+  .cv-chart-table-btn {
+    width: 100%;
+    justify-content: center;
   }
 
   .cv-modal-form-grid {
@@ -958,11 +1111,12 @@
   }
 
   .cv-chart-stat-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 12px;
     padding: 8px 10px;
   }
 
   .cv-stat-item {
-    min-width: 40%;
+    min-width: 0;
   }
 }
