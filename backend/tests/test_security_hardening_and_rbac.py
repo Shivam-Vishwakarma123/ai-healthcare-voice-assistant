@@ -370,7 +370,7 @@ def test_malicious_file_uploads_rejected_and_valid_pdf_confined():
             r_ok = client.post(
                 "/api/v1/records/documents/upload",
                 headers=_hdr(tokens["patient_a"]),
-                files={"file": ("lab_report.pdf", b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF", "application/pdf")},
+                files={"file": ("lab_report.pdf", b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 200 200]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n190\n%%EOF\n", "application/pdf")},
                 data={"title": "Valid Lab PDF"},
             )
             assert r_ok.status_code == 201

@@ -9,11 +9,34 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports: [ "127.0.0.1:5432:5432" ]
     volumes: [ postgres_data:/var/lib/postgresql/data ]
+    networks: [ internal_net ]
+    security_opt: [ "no-new-privileges:true" ]
+    mem_limit: 512m
+    pids_limit: 256
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-healthcare_user} -d ${POSTGRES_DB:-healthcare_db}" ]
       interval: 5s
       timeout: 5s
       retries: 15
+
+  valkey:
+    image: valkey/valkey:8.0-alpine
+    container_name: healthcare-valkey
+    user: "999:1000"
+    restart: unless-stopped
+    command: ["valkey-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    networks: [ internal_net ]
+    read_only: true
+    cap_drop: [ "ALL" ]
+    security_opt: [ "no-new-privileges:true" ]
+    mem_limit: 96m
+    pids_limit: 64
+    healthcheck:
+      test: [ "CMD", "valkey-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   backend:
     build: ./backend
     container_name: healthcare-backend
@@ -26,10 +49,21 @@ services:
       - 1.1.1.1
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379/0}
     ports: [ "127.0.0.1:8000:8000" ]
     volumes: [ "./backend:/app" ]
+    group_add: [ "1000" ]
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    cap_drop: [ "ALL" ]
+    security_opt: [ "no-new-privileges:true" ]
+    mem_limit: 768m
+    pids_limit: 256
+    networks: [ default, internal_net ]
     depends_on:
       db:
+        condition: service_healthy
+      valkey:
         condition: service_healthy
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)" ]
@@ -37,6 +71,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
   frontend:
     build: ./frontend
     container_name: healthcare-frontend
@@ -46,6 +81,12 @@ services:
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    cap_drop: [ "ALL" ]
+    security_opt: [ "no-new-privileges:true" ]
+    mem_limit: 512m
+    pids_limit: 256
     depends_on:
       backend:
         condition: service_healthy
@@ -62,12 +103,16 @@ services:
     profiles: ["local-ollama"]
     restart: unless-stopped
     environment:
-      OLLAMA_CONTEXT_LENGTH: 1024
-      OLLAMA_NUM_THREAD: 4
-      OLLAMA_KEEP_ALIVE: 30m
-      OLLAMA_NUM_PARALLEL: 1
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      OLLAMA_CONTEXT_LENGTH: "4096"
+      OLLAMA_NUM_THREAD: "4"
+      OLLAMA_KEEP_ALIVE: "30m"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
     ports: [ "127.0.0.1:${OLLAMA_HOST_PORT:-11434}:11434" ]
     volumes: [ ollama_data:/root/.ollama ]
+    security_opt: [ "no-new-privileges:true" ]
     healthcheck:
       test: [ "CMD", "ollama", "list" ]
       interval: 10s
@@ -75,27 +120,55 @@ services:
       retries: 12
       start_period: 30s
 
+  llama_cpp:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: healthcare-llama-cpp
+    profiles: ["llama-cpp"]
+    restart: unless-stopped
+    command:
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "--flash-attn"
+      - "on"
+      - "--cache-type-k"
+      - "q8_0"
+      - "--cache-type-v"
+      - "q8_0"
+      - "--cache-reuse"
+      - "256"
+      - "--kv-unified"
+      - "-c"
+      - "4096"
+    ports: [ "127.0.0.1:${LLAMA_CPP_HOST_PORT:-11435}:8080" ]
+    volumes: [ llama_cpp_models:/models:ro ]
+    security_opt: [ "no-new-privileges:true" ]
+
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: healthcare-pgadmin
     restart: unless-stopped
-
     environment:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@example.com}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
-
     ports:
       - "127.0.0.1:5050:80"
-
     volumes:
       - pgadmin_data:/var/lib/pgadmin
-
+    networks: [ default, internal_net ]
     depends_on:
       db:
         condition: service_healthy
+
+networks:
+  internal_net:
+    driver: bridge
+    internal: true
 
 volumes:
   postgres_data:
   frontend_node_modules:
   ollama_data:
+  llama_cpp_models:
   pgadmin_data:

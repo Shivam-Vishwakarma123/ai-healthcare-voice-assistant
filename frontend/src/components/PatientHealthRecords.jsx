@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { apiDownloadBlob, apiRequest } from "../services/api";
+import { formatDoctorName } from "../utils/formatters";
 import { safeDownloadName, safeHttpUrl } from "../services/roleAccess";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
@@ -1234,8 +1235,8 @@ export function PatientHealthRecords({ token, language = "en", onNavigate, initi
                             ) : (
                               <span>
                                 {isHindi
-                                  ? `अधिकृत चिकित्सक Dr. ${rx.doctor_name || "Asha Demo"} द्वारा हस्ताक्षरित • ${formatDate(rx.finalized_at || rx.created_at)}`
-                                  : `Prescribed & signed by Dr. ${rx.doctor_name || "Asha Demo"} on ${formatDate(rx.finalized_at || rx.created_at)}`}
+                                  ? `अधिकृत चिकित्सक ${formatDoctorName(rx.doctor_name, { fallback: "Asha Demo" })} द्वारा हस्ताक्षरित • ${formatDate(rx.finalized_at || rx.created_at)}`
+                                  : `Prescribed & signed by ${formatDoctorName(rx.doctor_name, { fallback: "Asha Demo" })} on ${formatDate(rx.finalized_at || rx.created_at)}`}
                               </span>
                             )}
                           </div>
@@ -1344,7 +1345,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate, initi
                                   type: isDraft ? "AI Draft Prescription (Unfinalized)" : "Clinician Signed Digital Rx",
                                   category: "Pharmacotherapy",
                                   date: formatDate(rx.finalized_at || rx.created_at),
-                                  actor: isDraft ? "CareVoice AI Clinical Scribe" : `Dr. ${rx.doctor_name || "Attending Physician"}`,
+                                  actor: isDraft ? "CareVoice AI Clinical Scribe" : formatDoctorName(rx.doctor_name, { fallback: "Attending Physician" }),
                                   urgency: "routine",
                                   status: isDraft ? "AI DRAFT (UNSIGNED)" : "FINALIZED & SIGNED",
                                   description: rx.diagnosis ? `Clinical Diagnosis: ${rx.diagnosis}` : "Outpatient Prescription Order",
@@ -1355,7 +1356,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate, initi
                                   details: [
                                     { label: "Prescription Number", value: rx.prescription_number },
                                     { label: "Clinical Status", value: isDraft ? "AI DRAFT (UNSIGNED - PENDING CLINICIAN REVIEW)" : "FINALIZED & DIGITALLY SIGNED" },
-                                    { label: "Attending Clinician", value: isDraft ? "Pending Review" : `Dr. ${rx.doctor_name || "Asha Demo"}` },
+                                    { label: "Attending Clinician", value: isDraft ? "Pending Review" : formatDoctorName(rx.doctor_name, { fallback: "Asha Demo" }) },
                                     { label: "Diagnosis", value: rx.diagnosis || "Unspecified" },
                                     {
                                       label: "Medications Prescribed",
@@ -1489,7 +1490,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate, initi
                               </span>
                               <span style={{ fontSize: "12px", color: "var(--cv-border-control)" }}>•</span>
                               <span style={{ fontSize: "12px", color: "var(--cv-text-muted)" }}>
-                                Attending: <strong style={{ color: "var(--cv-text-primary)" }}>Dr. {n.doctor_name || "Clinician"}</strong>
+                                Attending: <strong style={{ color: "var(--cv-text-primary)" }}>{formatDoctorName(n.doctor_name)}</strong>
                               </span>
                             </div>
                             <h3 style={{ margin: "4px 0 0", fontSize: "16px", color: "var(--cv-text-primary)" }}>
@@ -1509,7 +1510,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate, initi
                                   type: n.note_type?.replace("_", " "),
                                   category: "Consultation Note",
                                   date: formatDate(n.finalized_at || n.created_at),
-                                  actor: `Dr. ${n.doctor_name || "Clinician"}`,
+                                  actor: formatDoctorName(n.doctor_name),
                                   urgency: "routine",
                                   status: isDraft ? "AI DRAFT" : n.status?.toUpperCase(),
                                   description: n.history_of_present_illness || n.chief_complaint,
@@ -2572,7 +2573,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate, initi
                       </option>
                       {notes.map((n) => (
                         <option key={n.id} value={n.appointment_id || n.id}>
-                          {n.chief_complaint || "Encounter"} - Dr. {n.doctor_name || "Clinician"} ({formatDate(n.finalized_at || n.created_at)})
+                          {n.chief_complaint || "Encounter"} - {formatDoctorName(n.doctor_name)} ({formatDate(n.finalized_at || n.created_at)})
                         </option>
                       ))}
                     </select>
@@ -2642,7 +2643,7 @@ export function PatientHealthRecords({ token, language = "en", onNavigate, initi
                         <span className="cv-badge cv-badge-routine">{careGuide.language?.toUpperCase()}</span>
                       </div>
                       <div style={{ fontSize: "12px", color: "var(--cv-text-muted)", marginTop: "4px" }}>
-                        Attending: <strong>Dr. {careGuide.attending_doctor || "Clinician"}</strong> • Generated {formatDate(careGuide.generated_at)}
+                        Attending: <strong>{formatDoctorName(careGuide.attending_doctor)}</strong> • Generated {formatDate(careGuide.generated_at)}
                       </div>
                     </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>

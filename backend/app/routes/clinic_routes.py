@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import _as_utc, get_current_user, require_roles
+from app.core.cache import bump_namespace_version
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.billing import Invoice, Payment, Refund
@@ -125,6 +126,9 @@ class PilotConfigUpdate(BaseModel):
     baseline_daily_escalations: int | None = Field(default=None, ge=0, le=100_000)
     staff_champion_name: str | None = Field(default=None, max_length=120)
     onboarding_checklist_json: dict[str, bool] = Field(default_factory=lambda: dict(DEFAULT_ONBOARDING_CHECKLIST))
+    doctor_acceptance_sla_minutes: int = Field(default=60, ge=5, le=1440)
+    urgent_acceptance_sla_minutes: int = Field(default=30, ge=5, le=720)
+    auto_refund_grace_minutes: int = Field(default=60, ge=5, le=1440)
 
     @field_validator("enabled_workflows_json")
     @classmethod
@@ -243,11 +247,22 @@ class EscalationUpdate(BaseModel):
 class ConsentRecordIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    purpose: Literal["account_notice", "ai_chat_storage", "voice_recording", "billing_comms", "clinic_handoff"]
+    purpose: Literal[
+        "account_notice",
+        "ai_chat_storage",
+        "voice_recording",
+        "billing_comms",
+        "clinic_handoff",
+        "cross_hospital_history_sharing",
+        "ai_chat_doctor_sharing",
+        "transactional_sms_email_alerts",
+    ]
     granted: bool
     policy_version: str = Field(default=CURRENT_POLICY_VERSION, min_length=2, max_length=32)
     channel: Literal["web_portal", "landing", "voice_assistant"] = "web_portal"
     notes: str | None = Field(default=None, max_length=400)
+    hi_types_json: list[str] | None = Field(default=None, max_length=10)
+    expires_at: datetime | None = None
 
 
 def _serialize_pilot_config(hospital: Hospital, config: ClinicPilotConfig | None) -> dict:
@@ -278,6 +293,9 @@ def _serialize_pilot_config(hospital: Hospital, config: ClinicPilotConfig | None
             "baseline_daily_escalations": None,
             "staff_champion_name": None,
             "onboarding_checklist_json": dict(DEFAULT_ONBOARDING_CHECKLIST),
+            "doctor_acceptance_sla_minutes": 60,
+            "urgent_acceptance_sla_minutes": 30,
+            "auto_refund_grace_minutes": 60,
             "updated_at": None,
         }
     forbidden = list(dict.fromkeys([*(config.forbidden_actions_json or []), *LOCKED_FORBIDDEN_ACTIONS]))
@@ -312,6 +330,9 @@ def _serialize_pilot_config(hospital: Hospital, config: ClinicPilotConfig | None
         "baseline_daily_escalations": config.baseline_daily_escalations,
         "staff_champion_name": config.staff_champion_name,
         "onboarding_checklist_json": checklist,
+        "doctor_acceptance_sla_minutes": int(getattr(config, "doctor_acceptance_sla_minutes", 60) or 60),
+        "urgent_acceptance_sla_minutes": int(getattr(config, "urgent_acceptance_sla_minutes", 30) or 30),
+        "auto_refund_grace_minutes": int(getattr(config, "auto_refund_grace_minutes", 60) or 60),
         "updated_at": config.updated_at,
     }
 
@@ -399,6 +420,9 @@ def upsert_pilot_config(
     config.baseline_daily_escalations = payload.baseline_daily_escalations
     config.staff_champion_name = payload.staff_champion_name.strip() if payload.staff_champion_name else None
     config.onboarding_checklist_json = dict(payload.onboarding_checklist_json)
+    config.doctor_acceptance_sla_minutes = payload.doctor_acceptance_sla_minutes
+    config.urgent_acceptance_sla_minutes = payload.urgent_acceptance_sla_minutes
+    config.auto_refund_grace_minutes = payload.auto_refund_grace_minutes
     config.updated_by_user_id = user.id
 
     db.flush()
@@ -470,6 +494,7 @@ def create_admin_faq(
         details={"category": faq.category},
     )
     db.commit()
+    bump_namespace_version("faqs")
     db.refresh(faq)
     return FAQRead.model_validate(faq)
 
@@ -506,6 +531,7 @@ def update_admin_faq(
         resource_id=faq.id,
     )
     db.commit()
+    bump_namespace_version("faqs")
     db.refresh(faq)
     return FAQRead.model_validate(faq)
 
@@ -537,6 +563,7 @@ def delete_admin_faq(
         resource_id=faq_id,
     )
     db.commit()
+    bump_namespace_version("faqs")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -1058,6 +1085,12 @@ def record_my_consent(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    from app.services.doctor_brief_service import (
+        PURPOSE_AI_CHAT_DOCTOR,
+        PURPOSE_CROSS_HOSPITAL,
+        invalidate_patient_brief_caches,
+    )
+
     now = datetime.now(timezone.utc)
     entry = ConsentLedgerEntry(
         user_id=user.id,
@@ -1067,10 +1100,16 @@ def record_my_consent(
         channel=payload.channel,
         ip_hash=_hash_ip(request),
         notes=payload.notes.strip() if payload.notes else None,
+        hi_types_json=payload.hi_types_json,
+        expires_at=payload.expires_at,
         revoked_at=None if payload.granted else now,
     )
     db.add(entry)
     db.flush()
+    invalidated_caches = 0
+    # DPDP Rules 2025 Rule 8: instant withdrawal invalidates cached doctor pre-visit briefs immediately.
+    if not payload.granted and payload.purpose in {PURPOSE_CROSS_HOSPITAL, PURPOSE_AI_CHAT_DOCTOR}:
+        invalidated_caches = invalidate_patient_brief_caches(db, user.id)
     record_audit(
         db,
         request,
@@ -1078,7 +1117,12 @@ def record_my_consent(
         actor=user,
         resource_type="consent_ledger",
         resource_id=entry.id,
-        details={"purpose": entry.purpose, "granted": entry.granted, "policy_version": entry.policy_version},
+        details={
+            "purpose": entry.purpose,
+            "granted": entry.granted,
+            "policy_version": entry.policy_version,
+            "invalidated_brief_caches": invalidated_caches,
+        },
     )
     db.commit()
     db.refresh(entry)
@@ -1089,6 +1133,20 @@ def record_my_consent(
         "policy_version": entry.policy_version,
         "channel": entry.channel,
         "notes": entry.notes,
+        "hi_types_json": entry.hi_types_json,
+        "expires_at": _as_utc(entry.expires_at) if entry.expires_at else None,
+        "invalidated_brief_caches": invalidated_caches,
         "created_at": _as_utc(entry.created_at),
         "revoked_at": _as_utc(entry.revoked_at) if entry.revoked_at else None,
     }
+
+
+@privacy_router.get("/doctor-preview")
+def get_doctor_visibility_preview(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("patient")),
+):
+    """Patient read-only preview of exactly what their booked clinician can see under current DPDP consents."""
+    from app.services.doctor_brief_service import build_doctor_visibility_preview
+
+    return build_doctor_visibility_preview(db, user.id)

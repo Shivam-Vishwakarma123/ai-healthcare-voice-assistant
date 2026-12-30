@@ -20,6 +20,15 @@ def _generate_prescription_number() -> str:
 
 class ClinicalNote(Base):
     __tablename__ = "clinical_notes"
+    __table_args__ = (
+        Index(
+            "idx_notes_patient_finalized",
+            "patient_user_id",
+            "created_at",
+            postgresql_where=text("status IN ('finalized', 'amended') AND is_ai_draft = false"),
+            sqlite_where=text("status IN ('finalized', 'amended') AND is_ai_draft = 0"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     patient_user_id: Mapped[int] = mapped_column(
@@ -72,6 +81,15 @@ class ClinicalNote(Base):
 
 class Prescription(Base):
     __tablename__ = "prescriptions"
+    __table_args__ = (
+        Index(
+            "idx_rx_patient_finalized",
+            "patient_user_id",
+            "created_at",
+            postgresql_where=text("status IN ('finalized', 'amended') AND is_ai_draft = false"),
+            sqlite_where=text("status IN ('finalized', 'amended') AND is_ai_draft = 0"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     prescription_number: Mapped[str] = mapped_column(
@@ -246,6 +264,7 @@ class MedicalDocument(Base):
     mime_type: Mapped[str] = mapped_column(String(100), default="application/pdf", nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     extracted_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -295,6 +314,7 @@ class PatientVital(Base):
     encounter_id: Mapped[int | None] = mapped_column(
         ForeignKey("appointments.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

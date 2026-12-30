@@ -722,13 +722,10 @@ def tool_build_warm_handoff_summary(
     }
 
 
+from app.core.formatters import format_doctor_name
+
 def _display_doctor_name(name: str, *, hi: bool = False) -> str:
-    clean = (name or "").strip()
-    if not clean:
-        return "चिकित्सक" if hi else "Clinician"
-    if re.match(r"^(?:dr\.?|डॉ\.?)\s", clean, re.I):
-        return clean
-    return f"डॉ. {clean}" if hi else f"Dr. {clean}"
+    return format_doctor_name(name, hi=hi)
 
 
 def build_offline_or_tool_reply(

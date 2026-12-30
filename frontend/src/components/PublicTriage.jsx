@@ -3,6 +3,9 @@ import { apiRequest } from "../services/api";
 import { useToast } from "./ToastProvider";
 import Modal from "./Modal";
 import CareIcon from "./CareIcons";
+import LocationSearchBar from "./LocationSearchBar";
+import { formatMinorUnits } from "../utils/currency";
+import { formatDoctorName } from "../utils/formatters";
 import { InlineSpinner, ThinkingIndicator } from "./Loaders";
 
 // Accessible detailed summary modal displaying deterministic triage guidance, red flags, and next steps.
@@ -113,6 +116,7 @@ export function SymptomGuidanceModal({ isOpen, onClose, result, symptoms, langua
 export default function PublicTriage({ language = "en", onNavigate, onExploreSpecialty, onAskAssistant, onBookDoctor, authenticated = false }) {
   const toast = useToast();
   const [symptoms, setSymptoms] = useState("");
+  const [locationFilter, setLocationFilter] = useState({ country_code: "IN", postal_code: "", lat: null, lng: null, radius_km: 25 });
   const [ageBand, setAgeBand] = useState("adult");
   const [pregnancy, setPregnancy] = useState(false);
   const [chronicCondition, setChronicCondition] = useState(false);
@@ -149,6 +153,10 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
           age_band: ageBand,
           pregnancy,
           chronic_condition: chronicCondition,
+          country_code: locationFilter.country_code || "IN",
+          ...(locationFilter.postal_code?.trim() ? { postal_code: locationFilter.postal_code.trim() } : {}),
+          ...(locationFilter.lat != null && locationFilter.lng != null ? { lat: locationFilter.lat, lng: locationFilter.lng } : {}),
+          radius_km: Number(locationFilter.radius_km) || 25,
         }),
       });
       setResult(triage);
@@ -180,6 +188,7 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
           : "Describe symptoms in English, Hindi, or Hinglish for immediate, rule-based safety guidance."}
       </p>
       <form onSubmit={checkSymptoms} className="cv-triage-form">
+        <LocationSearchBar value={locationFilter} onChange={setLocationFilter} language={language} compact />
         <label htmlFor="public-triage-symptoms" className="cv-triage-label">
           {hi ? "क्या हो रहा है?" : "What symptoms are you experiencing?"}
           <span className="cv-triage-hint">{hi ? "अपनी भाषा में सहजता से लिखें" : "Describe in your own words"}</span>
@@ -270,8 +279,9 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
           }`}
           role={result.urgency === "emergency" ? "alert" : "status"}
         >
-          <div className="cv-triage-result-header">
+          <div className="cv-triage-result-header" style={{ flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
             <span
+              style={{ flexShrink: 0, whiteSpace: "nowrap" }}
               className={`cv-urgency-badge ${
                 result.urgency === "emergency"
                   ? "emergency"
@@ -323,20 +333,35 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
           )}
 
           {result.urgency === "emergency" && (
-            <div className="cv-emergency-banner-grid" aria-label={hi ? "तत्काल आपातकालीन नंबर" : "Immediate emergency helplines"}>
-              <a href="tel:112" className="cv-emergency-card-link">
-                <strong>112</strong>
-                <span>{hi ? "राष्ट्रीय आपातकाल" : "National Emergency"}</span>
-              </a>
-              <a href="tel:108" className="cv-emergency-card-link">
-                <strong>108</strong>
-                <span>{hi ? "एम्बुलेंस सेवा" : "Ambulance Service"}</span>
-              </a>
-              <a href="tel:14416" className="cv-emergency-card-link">
-                <strong>14416</strong>
-                <span>{hi ? "टेली-मानस 24x7" : "Tele-MANAS 24x7"}</span>
-              </a>
-            </div>
+            <>
+              <div className="cv-emergency-banner-grid" aria-label={hi ? "तत्काल आपातकालीन नंबर" : "Immediate emergency helplines"}>
+                {(result.emergency_numbers?.length ? result.emergency_numbers : ["112", "108", "14416"]).map((num, idx) => (
+                  <a key={`${num}-${idx}`} href={`tel:${String(num).replace(/\D/g, "")}`} className="cv-emergency-card-link">
+                    <strong>{num}</strong>
+                    <span>{hi ? "आपातकालीन हेल्पलाइन" : "Emergency Helpline"}</span>
+                  </a>
+                ))}
+              </div>
+              {result.nearest_emergency_hospitals?.length > 0 && (
+                <div style={{ marginTop: "0.75rem", display: "grid", gap: "0.45rem" }}>
+                  <div style={{ fontWeight: 700, fontSize: "0.85rem" }}>
+                    {hi ? "निकटतम सत्यापित आपातकालीन अस्पताल:" : "Nearest Verified Emergency Hospitals:"}
+                  </div>
+                  {result.nearest_emergency_hospitals.map((h) => (
+                    <div key={h.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", padding: "0.5rem 0.65rem", borderRadius: "8px", border: "1px solid var(--cv-border)", background: "var(--cv-surface)" }}>
+                      <div style={{ fontSize: "0.82rem" }}>
+                        <strong>{h.name}</strong> — {h.city}{h.distance_km != null ? ` (~${h.distance_km} km straight-line)` : ""}
+                      </div>
+                      {h.google_maps_directions_url && (
+                        <a href={h.google_maps_directions_url} target="_blank" rel="noopener noreferrer" className="cv-button cv-button-secondary" style={{ fontSize: "0.76rem", padding: "0.25rem 0.6rem" }}>
+                          {hi ? "दिशा-निर्देश →" : "Directions →"}
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
 
           {result.emergency_numbers?.length > 0 && result.urgency !== "emergency" && (
@@ -444,7 +469,7 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                 {result.recommended_doctors.map((doc) => (
                   <div key={doc.doctor_id} className="cv-doctor-card">
                     <div className="cv-doctor-card-header">
-                      <h4 className="cv-doctor-card-name">{/^dr\.?\s/i.test(String(doc.doctor_name || "").trim()) ? doc.doctor_name : `Dr. ${doc.doctor_name}`}</h4>
+                      <h4 className="cv-doctor-card-name">{formatDoctorName(doc.doctor_name)}</h4>
                       <div className="cv-doctor-card-specialty">{doc.specialty}</div>
                       {doc.hospital_name && (
                         <div className="cv-doctor-card-hospital">
@@ -462,17 +487,39 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                     )}
                     <div className="cv-doctor-card-footer">
                       <span className="cv-doctor-card-fee">
-                        ₹{Math.round(doc.fee_minor / 100)}
+                        {doc.fee_formatted || formatMinorUnits(doc.fee_minor, doc.currency_code || "INR")}
+                        {doc.distance_km != null ? ` · ~${doc.distance_km} km` : ""}
                       </span>
-                      {(onBookDoctor || onNavigate) && (
-                        <button
-                          type="button"
-                          className="cv-doctor-book-btn"
-                          onClick={() => (onBookDoctor ? onBookDoctor(doc) : onNavigate("Find care"))}
-                        >
-                          {hi ? "अपॉइंटमेंट बुक करें →" : "Book appointment →"}
-                        </button>
-                      )}
+                      <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                        {doc.google_maps_directions_url && (
+                          <a href={doc.google_maps_directions_url} target="_blank" rel="noopener noreferrer" className="cv-button cv-button-quiet" style={{ fontSize: "0.76rem", padding: "0.25rem 0.5rem" }}>
+                            {hi ? "मैप" : "Directions"}
+                          </a>
+                        )}
+                        {(onBookDoctor || onNavigate) && (
+                          <button
+                            type="button"
+                            className="cv-doctor-book-btn"
+                            onClick={() => {
+                              const handoff = {
+                                ...doc,
+                                doctorId: doc.doctor_id,
+                                hospitalId: doc.hospital_id,
+                                slotIso: doc.next_available_slot_iso || doc.available_slots?.[0] || "",
+                                triageUrgency: result?.urgency || "routine",
+                                specialtyHint: result?.specialty_hint || doc.specialty,
+                              };
+                              try {
+                                window.sessionStorage.setItem("carevoice_pending_booking", JSON.stringify(handoff));
+                              } catch { /* ignore */ }
+                              if (onBookDoctor) onBookDoctor(handoff);
+                              else onNavigate("Find care");
+                            }}
+                          >
+                            {hi ? "निकटतम डॉक्टर बुक करें →" : "Book Nearest →"}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}

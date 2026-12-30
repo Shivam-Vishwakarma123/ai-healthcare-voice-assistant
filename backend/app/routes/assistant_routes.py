@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+import json
 import re
 import time
 from typing import Any, Literal
@@ -8,6 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,8 +18,17 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import get_current_user, require_roles
+from app.core.cache import (
+    build_non_phi_cache_key,
+    cache_get_json,
+    cache_health_snapshot,
+    cache_set_json,
+    get_namespace_version,
+)
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.country_registry import DEFAULT_COUNTRY_CODE
+from app.core.database import SessionLocal, get_db
+from app.core.formatters import format_doctor_name, wrap_untrusted_content
 from app.core.upload_security import is_valid_audio_magic
 from app.models.conversation import AssistantConversation, AssistantMessage
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
@@ -27,8 +39,14 @@ from app.schemas.conversation import ConversationCreate, ConversationRead, Conve
 from app.schemas.providers import DoctorRecommendation
 from app.services.assistant_safety import is_personal_treatment_request, is_safe_assistant_reply
 from app.services.doctor_recommendation_service import get_verified_doctor_recommendations
+from app.services.geolocation_service import search_nearest_verified_hospitals
 from app.services.embedding_provider import EmbeddingProviderError
 from app.services.patient_context_service import PatientContextService
+from app.services.llm_pool import (
+    get_sse_semaphore,
+    resolve_chat_model,
+    stream_openai_compatible_tokens,
+)
 from app.services.llm_provider import (
     LLMProviderError,
     format_provider_failure_message,
@@ -96,6 +114,12 @@ class ChatRequest(BaseModel):
     allow_offline_fallback: bool = False
     include_appointment_context: bool = False
     appointment_context_id: int | None = Field(default=None, gt=0)
+    country_code: str = Field(default=DEFAULT_COUNTRY_CODE, min_length=2, max_length=2)
+    postal_code: str | None = Field(default=None, max_length=20)
+    pin_code: str | None = Field(default=None, max_length=20)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    radius_km: float = Field(default=25.0, ge=1.0, le=500.0)
 
 
 # Encapsulates clinical knowledge source provenance and license information for patient safety.
@@ -125,6 +149,8 @@ class ChatResponse(BaseModel):
     conversation_id: int | None = None
     urgency: str = "routine"
     recommended_doctors: list[DoctorRecommendation] = Field(default_factory=list)
+    recommended_hospitals: list[dict[str, Any]] = Field(default_factory=list)
+    nearest_emergency_hospitals: list[dict[str, Any]] = Field(default_factory=list)
     patient_context_included: bool = False
     provenance: list[dict[str, Any]] = Field(default_factory=list)
     intent: str = "symptom_intake_and_guidance"
@@ -163,6 +189,12 @@ class TriageInput(BaseModel):
     age_band: str | None = Field(default=None, pattern=r"^(adult|child|infant|elderly)$")
     pregnancy: bool = False
     chronic_condition: bool = False
+    country_code: str = Field(default=DEFAULT_COUNTRY_CODE, min_length=2, max_length=2)
+    postal_code: str | None = Field(default=None, max_length=20)
+    pin_code: str | None = Field(default=None, max_length=20)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    radius_km: float = Field(default=25.0, ge=1.0, le=500.0)
 
 
 # Returns deterministic emergency acuity level, warning flags, and care guidance.
@@ -187,6 +219,8 @@ class TriageResponse(BaseModel):
     )
     specialty_hint: str | None = None
     recommended_doctors: list[DoctorRecommendation] = Field(default_factory=list)
+    recommended_hospitals: list[dict[str, Any]] = Field(default_factory=list)
+    nearest_emergency_hospitals: list[dict[str, Any]] = Field(default_factory=list)
 
 
 # Specifies query parameters and category filters for vector knowledge retrieval.
@@ -229,7 +263,7 @@ class SpeechToTextResponse(BaseModel):
     requires_confirmation: bool = True
 
 
-# Conveys system readiness, database connectivity, and AI model health diagnostics.
+# Conveys system readiness, database connectivity, cache backend, and AI model health diagnostics.
 class AIHealthStatus(BaseModel):
     status: str
     app_healthy: bool
@@ -237,6 +271,7 @@ class AIHealthStatus(BaseModel):
     rag_documents_count: int
     ai_provider: dict[str, Any]
     embedding_provider: dict[str, Any]
+    cache: dict[str, Any] = Field(default_factory=dict)
 
 
 # Summarizes indexed clinical documents, vector embeddings, and approved source domains.
@@ -377,23 +412,71 @@ def triage(payload: TriageInput, request: Request, db: Session = Depends(get_db)
         window_seconds=60,
         message="Too many symptom check requests. Please wait a moment before trying again.",
     )
+    effective_cc = (payload.country_code or DEFAULT_COUNTRY_CODE).strip().upper()
+    effective_postal = (payload.postal_code or payload.pin_code or "").strip() or None
     result: TriageResult = evaluate_triage(
         payload.text,
         age_band=payload.age_band,
         pregnancy=payload.pregnancy,
         chronic_condition=payload.chronic_condition,
+        country_code=effective_cc,
     )
     doctors: list[DoctorRecommendation] = []
-    if result.urgency != "emergency" and not result.safety_block:
+    rec_hospitals: list[dict[str, Any]] = []
+    emergency_hospitals: list[dict[str, Any]] = []
+
+    if result.urgency == "emergency":
+        # Non-blocking fail-safe spatial lookup (never delays or fails emergency hotlines!)
+        lookup_start = time.perf_counter()
+        try:
+            emergency_hospitals = search_nearest_verified_hospitals(
+                db,
+                country_code=effective_cc,
+                postal_code=effective_postal,
+                lat=payload.lat,
+                lng=payload.lng,
+                radius_km=max(payload.radius_km, 50.0),
+                emergency_only=True,
+                limit=3,
+            )
+            if not emergency_hospitals and (time.perf_counter() - lookup_start) * 1000 < settings.geo_lookup_timeout_ms:
+                emergency_hospitals = search_nearest_verified_hospitals(
+                    db,
+                    country_code=effective_cc,
+                    postal_code=effective_postal,
+                    lat=payload.lat,
+                    lng=payload.lng,
+                    radius_km=max(payload.radius_km, 50.0),
+                    emergency_only=False,
+                    limit=3,
+                )
+        except Exception as exc:
+            logger.warning("Emergency hospital lookup skipped safely (%s)", type(exc).__name__)
+    elif not result.safety_block:
         try:
             doctors = get_verified_doctor_recommendations(
                 db,
                 symptoms=payload.text,
                 specialty=result.specialty_hint,
+                country_code=effective_cc,
+                postal_code=effective_postal,
+                lat=payload.lat,
+                lng=payload.lng,
+                radius_km=payload.radius_km,
+                limit=4,
+            )
+            rec_hospitals = search_nearest_verified_hospitals(
+                db,
+                country_code=effective_cc,
+                postal_code=effective_postal,
+                lat=payload.lat,
+                lng=payload.lng,
+                radius_km=payload.radius_km,
+                emergency_only=False,
                 limit=3,
             )
         except Exception as exc:
-            logger.warning("Could not query verified doctors for triage: %s", exc)
+            logger.warning("Could not query verified doctors/hospitals for triage: %s", exc)
 
     return TriageResponse(
         urgency=result.urgency,
@@ -414,6 +497,8 @@ def triage(payload: TriageInput, request: Request, db: Session = Depends(get_db)
         disclaimer=result.disclaimer,
         specialty_hint=result.specialty_hint,
         recommended_doctors=doctors,
+        recommended_hospitals=rec_hospitals,
+        nearest_emergency_hospitals=emergency_hospitals,
     )
 
 
@@ -491,6 +576,7 @@ def assistant_health(db: Session = Depends(get_db)):
         rag_documents_count=rag_count,
         ai_provider=provider_info,
         embedding_provider=embedding_info,
+        cache=cache_health_snapshot(),
     )
 
 
@@ -762,6 +848,52 @@ def get_conversation(
     return conv
 
 
+class ConversationRenameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=160)
+
+
+# Renames an owned consultation conversation session without altering message history.
+@router.patch("/conversations/{conversation_id}", response_model=ConversationSummary)
+def rename_conversation(
+    conversation_id: int,
+    payload: ConversationRenameIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    conv = db.scalar(
+        select(AssistantConversation).where(
+            AssistantConversation.id == conversation_id,
+            AssistantConversation.user_id == current_user.id,
+        )
+    )
+    if not conv:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.")
+    conv.title = payload.title.strip()
+    db.commit()
+    db.refresh(conv)
+    msg_count = int(
+        db.scalar(
+            select(func.count(AssistantMessage.id)).where(AssistantMessage.conversation_id == conv.id)
+        )
+        or 0
+    )
+    return ConversationSummary(
+        id=conv.id,
+        conversation_id=conv.conversation_id,
+        user_id=conv.user_id,
+        patient_id=conv.patient_id,
+        title=conv.title,
+        urgency_level=conv.urgency_level,
+        category=conv.category,
+        consent_given=conv.consent_given,
+        created_at=conv.created_at,
+        updated_at=conv.updated_at,
+        message_count=msg_count,
+    )
+
+
 # Schedules permanent deletion of a conversation session under DPDP Act 2023 with a 48-hour cooling-off safety buffer.
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_200_OK)
 def delete_conversation(
@@ -962,8 +1094,10 @@ async def chat(
         )
         db.flush()
 
+    effective_cc = (payload.country_code or DEFAULT_COUNTRY_CODE).strip().upper()
+    effective_postal = (payload.postal_code or payload.pin_code or "").strip() or None
     triage_start = time.perf_counter()
-    triage = evaluate_triage(latest_user_text)
+    triage = evaluate_triage(latest_user_text, country_code=effective_cc)
     triage_ms = int(round((time.perf_counter() - triage_start) * 1000))
     history_dicts = [{"role": m.role, "content": m.content} for m in payload.messages]
     active_nav = get_navigator(payload.specialist_id)
@@ -986,6 +1120,32 @@ async def chat(
 
     if triage.urgency == "emergency" or triage.safety_block:
         reply = triage.to_reply()
+        emergency_hospitals: list[dict[str, Any]] = []
+        if triage.urgency == "emergency":
+            try:
+                emergency_hospitals = search_nearest_verified_hospitals(
+                    db,
+                    country_code=effective_cc,
+                    postal_code=effective_postal,
+                    lat=payload.lat,
+                    lng=payload.lng,
+                    radius_km=max(payload.radius_km, 50.0),
+                    emergency_only=True,
+                    limit=3,
+                )
+                if not emergency_hospitals:
+                    emergency_hospitals = search_nearest_verified_hospitals(
+                        db,
+                        country_code=effective_cc,
+                        postal_code=effective_postal,
+                        lat=payload.lat,
+                        lng=payload.lng,
+                        radius_km=max(payload.radius_km, 50.0),
+                        emergency_only=False,
+                        limit=3,
+                    )
+            except Exception as exc:
+                logger.warning("Chat emergency hospital lookup skipped safely (%s)", type(exc).__name__)
         total_ms = int(round((time.perf_counter() - req_start) * 1000))
         if conversation:
             conversation.urgency_level = triage.urgency
@@ -1025,6 +1185,7 @@ async def chat(
             engine_mode="emergency_gate",
             triage_latency_ms=triage_ms,
             total_latency_ms=total_ms,
+            nearest_emergency_hospitals=emergency_hospitals,
             specialist_id=active_nav.id,
             specialist_title=nav_title,
             specialist_helplines=list(triage.emergency_numbers or nav_helplines),
@@ -1285,13 +1446,26 @@ async def chat(
             )
             actions_tool = ["book_slot", "open_find_care", "escalate_human"]
         elif intent_result.intent == "clinic_faq_and_policy":
-            faqs_tool = tool_search_clinic_faqs(
-                db,
-                query=sanitized_latest,
+            faq_cache_key = build_non_phi_cache_key(
+                namespace="faqs",
                 hospital_id=payload.hospital_id,
                 language=resolved_lang,
-                limit=4,
+                intent_class="clinic_faq",
+                policy_version=f"v{get_namespace_version('faqs')}",
+                query_text=sanitized_latest,
             )
+            cached_faqs = cache_get_json(faq_cache_key)
+            if isinstance(cached_faqs, list):
+                faqs_tool = cached_faqs
+            else:
+                faqs_tool = tool_search_clinic_faqs(
+                    db,
+                    query=sanitized_latest,
+                    hospital_id=payload.hospital_id,
+                    language=resolved_lang,
+                    limit=4,
+                )
+                cache_set_json(faq_cache_key, faqs_tool, ttl_seconds=settings.semantic_cache_ttl_seconds)
             actions_tool = ["book_appointment", "escalate_human"]
         elif intent_result.intent == "post_visit_followup":
             followup_tool = tool_get_patient_followup_context(
@@ -1486,10 +1660,11 @@ async def chat(
     if prechat_summary_line:
         patient_context_str = f"{patient_context_str}\n{prechat_summary_line}".strip()
 
+    safe_rag_context = wrap_untrusted_content("verified_rag_sources", rag_context) if rag_context else ""
     system_instructions = build_navigator_system_prompt(
         active_nav,
         language=resolved_lang,
-        rag_context=rag_context,
+        rag_context=safe_rag_context,
         patient_context_str=patient_context_str,
     )
 
@@ -1609,6 +1784,7 @@ async def chat(
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, message) from exc
 
     doctors: list[DoctorRecommendation] = []
+    rec_hospitals: list[dict[str, Any]] = []
     suggested_slots: list[dict[str, Any]] = []
     nav_primary_specialty = (
         resolve_navigator_specialty(active_nav, latest_user_text)
@@ -1616,15 +1792,38 @@ async def chat(
         else triage.specialty_hint
     )
     try:
-        doctors, suggested_slots = tool_find_doctors_with_slots(
-            db,
-            query=latest_user_text,
-            specialty=nav_primary_specialty,
-            city=intent_result.city_hint,
-            hospital_id=payload.hospital_id,
-            limit=2,
-            slots_per_doctor=2,
-        )
+        if effective_postal or payload.lat is not None:
+            doctors = get_verified_doctor_recommendations(
+                db,
+                symptoms=latest_user_text,
+                specialty=nav_primary_specialty,
+                city=intent_result.city_hint,
+                country_code=effective_cc,
+                postal_code=effective_postal,
+                lat=payload.lat,
+                lng=payload.lng,
+                radius_km=payload.radius_km,
+                limit=3,
+            )
+            rec_hospitals = search_nearest_verified_hospitals(
+                db,
+                country_code=effective_cc,
+                postal_code=effective_postal,
+                lat=payload.lat,
+                lng=payload.lng,
+                radius_km=payload.radius_km,
+                limit=3,
+            )
+        else:
+            doctors, suggested_slots = tool_find_doctors_with_slots(
+                db,
+                query=latest_user_text,
+                specialty=nav_primary_specialty,
+                city=intent_result.city_hint,
+                hospital_id=payload.hospital_id,
+                limit=2,
+                slots_per_doctor=2,
+            )
     except Exception as exc:
         logger.warning("Could not query verified doctors/slots for chat: %s", exc)
 
@@ -1723,6 +1922,7 @@ async def chat(
         conversation_id=conversation.id if conversation else None,
         urgency=triage.urgency,
         recommended_doctors=doctors,
+        recommended_hospitals=rec_hospitals,
         patient_context_included=bool(patient_context_str),
         provenance=provenance_list,
         intent="symptom_intake_and_guidance",
@@ -1742,3 +1942,338 @@ async def chat(
         specialist_helplines=nav_helplines,
         specialist_disclaimer=nav_disclaimer,
     )
+
+
+def _sse_event(event: str, payload: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, default=str, ensure_ascii=False)}\n\n"
+
+
+def _chunk_text_for_stream(text_value: str, words_per_chunk: int = 8) -> list[str]:
+    words = (text_value or "").split(" ")
+    if not words:
+        return []
+    chunks = []
+    for idx in range(0, len(words), words_per_chunk):
+        piece = " ".join(words[idx : idx + words_per_chunk])
+        chunks.append(piece + (" " if idx + words_per_chunk < len(words) else ""))
+    return chunks
+
+
+# Unbuffered SSE streaming chat endpoint (Stage-0 <5ms emergency bypass, Valkey FAQ hit, parallel RAG, CoT-safe LLM stream).
+@router.post("/chat/stream")
+async def chat_stream(
+    payload: ChatRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    enforce_rate_limit(
+        request,
+        f"user:{current_user.id}",
+        limit=max(5, int(getattr(settings, "llm_user_requests_per_min", 25) or 25)),
+        window_seconds=60,
+        message="Too many streaming assistant messages. Please pause briefly.",
+    )
+    if payload.messages[-1].role != "user":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The final message must be from the user.")
+
+    sse_headers = {
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    }
+
+    req_start = time.perf_counter()
+    latest_user_text = payload.messages[-1].content
+    effective_cc = (payload.country_code or DEFAULT_COUNTRY_CODE).strip().upper()
+    effective_postal = (payload.postal_code or payload.pin_code or "").strip() or None
+    triage_start = time.perf_counter()
+    triage = evaluate_triage(latest_user_text, country_code=effective_cc)
+    triage_ms = int(round((time.perf_counter() - triage_start) * 1000))
+
+    # Stage-0 Emergency & Safety Preemption: bypass LLM, RAG, and shared cache immediately!
+    if triage.urgency == "emergency" or triage.safety_block:
+        emergency_hospitals: list[dict[str, Any]] = []
+        if triage.urgency == "emergency":
+            try:
+                emergency_hospitals = search_nearest_verified_hospitals(
+                    db,
+                    country_code=effective_cc,
+                    postal_code=effective_postal,
+                    lat=payload.lat,
+                    lng=payload.lng,
+                    radius_km=max(payload.radius_km, 50.0),
+                    emergency_only=True,
+                    limit=3,
+                )
+            except Exception:
+                emergency_hospitals = []
+        reply_text = triage.to_reply()
+        total_ms = int(round((time.perf_counter() - req_start) * 1000))
+
+        async def _emergency_gen():
+            yield _sse_event("stage", {"stage": "emergency_gate", "triage_latency_ms": triage_ms})
+            yield _sse_event("token", {"delta": reply_text})
+            yield _sse_event(
+                "done",
+                {
+                    "reply": reply_text,
+                    "urgency": triage.urgency,
+                    "intent": "emergency_gate",
+                    "engine_mode": "emergency_gate",
+                    "emergency_numbers": list(triage.emergency_numbers or []),
+                    "nearest_emergency_hospitals": emergency_hospitals,
+                    "triage_latency_ms": triage_ms,
+                    "total_latency_ms": total_ms,
+                },
+            )
+
+        return StreamingResponse(_emergency_gen(), media_type="text/event-stream", headers=sse_headers)
+
+    # Non-emergency deterministic fast-paths (FAQs cached in Valkey, slots, refill, follow-up, escalation)
+    history_dicts = [{"role": m.role, "content": m.content} for m in payload.messages]
+    active_nav = get_navigator(payload.specialist_id) or suggest_navigator(latest_user_text, triage.specialty_hint)
+    effective_intent_hint = payload.intent_hint or ("appointment_scheduling_assist" if payload.specialist_id == "clinic_desk" else None)
+    intent_result = classify_healthcare_intent(
+        latest_user_text,
+        intent_hint=effective_intent_hint,
+        explicit_language=payload.language,
+        history=history_dicts[:-1],
+    )
+    resolved_lang = intent_result.language
+
+    if intent_result.intent in {
+        "clinic_faq_and_policy",
+        "appointment_scheduling_assist",
+        "post_visit_followup",
+        "human_escalation",
+        "medication_refill_request",
+    } or is_personal_treatment_request(latest_user_text) or not sanitize_model_input(latest_user_text):
+        fast_response = await chat(payload, request, db, current_user)
+        cache_hit = False
+        if intent_result.intent == "clinic_faq_and_policy":
+            faq_key = build_non_phi_cache_key(
+                namespace="faqs",
+                hospital_id=payload.hospital_id,
+                language=resolved_lang,
+                intent_class="clinic_faq",
+                policy_version=f"v{get_namespace_version('faqs')}",
+                query_text=sanitize_model_input(latest_user_text),
+            )
+            cache_hit = cache_get_json(faq_key) is not None
+
+        async def _fast_gen():
+            yield _sse_event("stage", {"stage": "fast_path", "intent": fast_response.intent, "cache_hit": cache_hit})
+            for chunk in _chunk_text_for_stream(fast_response.reply, words_per_chunk=12):
+                if await request.is_disconnected():
+                    return
+                yield _sse_event("token", {"delta": chunk})
+            done_payload = fast_response.model_dump(mode="json")
+            done_payload["cache_hit"] = cache_hit
+            yield _sse_event("done", done_payload)
+
+        return StreamingResponse(_fast_gen(), media_type="text/event-stream", headers=sse_headers)
+
+    # Parallel prefetch (Postgres only: thread-safe separate SessionLocal sessions)
+    sanitized_latest = sanitize_model_input(latest_user_text)
+    rag_hits: list[RAGSearchResult] = []
+    rag_context = ""
+    doctors_prefetch: list[DoctorRecommendation] = []
+    slots_prefetch: list[dict[str, Any]] = []
+    nav_primary_specialty = (
+        resolve_navigator_specialty(active_nav, sanitized_latest)
+        if (payload.specialist_id and active_nav.doctor_specialties)
+        else triage.specialty_hint
+    )
+
+    def _run_rag_sync(use_own_session: bool):
+        if not settings.rag_enabled:
+            return []
+        svc = RAGService()
+        q = f"{sanitized_latest} {active_nav.rag_focus_terms}" if (payload.specialist_id and active_nav.id not in {"general_health", "clinic_desk"}) else sanitized_latest
+        if use_own_session:
+            with SessionLocal() as s:
+                return svc.search_with_evaluation(s, q, limit=3, category="public_health").results
+        return svc.search_with_evaluation(db, q, limit=3, category="public_health").results
+
+    def _run_doctors_sync(use_own_session: bool):
+        if use_own_session:
+            with SessionLocal() as s:
+                return tool_find_doctors_with_slots(
+                    s,
+                    query=sanitized_latest,
+                    specialty=nav_primary_specialty,
+                    city=intent_result.city_hint,
+                    hospital_id=payload.hospital_id,
+                    limit=2,
+                    slots_per_doctor=2,
+                )
+        return tool_find_doctors_with_slots(
+            db,
+            query=sanitized_latest,
+            specialty=nav_primary_specialty,
+            city=intent_result.city_hint,
+            hospital_id=payload.hospital_id,
+            limit=2,
+            slots_per_doctor=2,
+        )
+
+    use_parallel = settings.database_url.startswith("postgresql")
+    try:
+        if use_parallel:
+            rag_hits, (doctors_prefetch, slots_prefetch) = await asyncio.gather(
+                asyncio.to_thread(_run_rag_sync, True),
+                asyncio.to_thread(_run_doctors_sync, True),
+            )
+        else:
+            rag_hits = _run_rag_sync(False)
+            doctors_prefetch, slots_prefetch = _run_doctors_sync(False)
+    except Exception as exc:
+        logger.warning("Streaming prefetch degraded safely (%s)", type(exc).__name__)
+        rag_hits, doctors_prefetch, slots_prefetch = [], [], []
+
+    rag_context = RAGService.build_context_from_hits(rag_hits)
+    safe_rag_context = wrap_untrusted_content("verified_rag_sources", rag_context) if rag_context else ""
+    citations = _chat_citations(rag_hits)
+    local_provider = _is_local_provider()
+    patient_context = PatientContextService.get_patient_context(db, requesting_user=current_user)
+    patient_context_str = patient_context.context_text if patient_context else ""
+    system_instructions = build_navigator_system_prompt(
+        active_nav,
+        language=resolved_lang,
+        rag_context=safe_rag_context,
+        patient_context_str=patient_context_str,
+    )
+    stream_messages = [
+        {"role": "system", "content": system_instructions},
+        *[
+            {"role": m.role, "content": sanitize_model_input(m.content) if local_provider else scrub_phi_for_llm(sanitize_model_input(m.content))}
+            for m in payload.messages
+            if sanitize_model_input(m.content)
+        ],
+    ]
+
+    async def _llm_stream_gen():
+        sem = get_sse_semaphore()
+        collected: list[str] = []
+        engine_mode = "live_llm"
+        active_model = resolve_chat_model(task="interactive")
+        offline_notice: str | None = None
+        first_token_ms: int | None = None
+        yield _sse_event("stage", {"stage": "retrieval_complete", "citations_count": len(citations), "model": active_model})
+        try:
+            async with sem:
+                if not settings.llm_api_key and not local_provider:
+                    raise RuntimeError("No hosted LLM API key configured")
+                async for delta in stream_openai_compatible_tokens(stream_messages, model=active_model):
+                    if await request.is_disconnected():
+                        return
+                    if first_token_ms is None:
+                        first_token_ms = int(round((time.perf_counter() - req_start) * 1000))
+                    collected.append(delta)
+                    yield _sse_event("token", {"delta": delta})
+        except Exception as exc:
+            logger.warning("Streaming LLM fallback activated (%s)", type(exc).__name__)
+            if not collected:
+                engine_mode = "offline_fallback"
+                active_model = None
+                offline_notice = (
+                    "लाइव AI सेवा अभी उपलब्ध नहीं है — नियम-आधारित सुरक्षित मार्गदर्शन सक्रिय है।"
+                    if resolved_lang == "hi"
+                    else "Live AI stream unavailable — switched cleanly to deterministic Offline/Fallback Guidance Mode."
+                )
+                fallback_reply = build_offline_or_tool_reply(
+                    intent="symptom_intake_and_guidance",
+                    language=resolved_lang,
+                    triage=triage,
+                    rag_hits_count=len(rag_hits),
+                    doctors=doctors_prefetch,
+                    slots=slots_prefetch,
+                    faqs=[],
+                    followup_items=[],
+                    refill_request=None,
+                    handoff_summary=None,
+                )
+                for chunk in _chunk_text_for_stream(fallback_reply, words_per_chunk=10):
+                    if await request.is_disconnected():
+                        return
+                    yield _sse_event("token", {"delta": chunk})
+                collected = [fallback_reply]
+
+        final_reply = "".join(collected).strip()
+        if engine_mode == "live_llm":
+            verified_urls = tuple(hit.source_url for hit in rag_hits)
+            if not final_reply or not is_safe_assistant_reply(final_reply, verified_urls):
+                engine_mode = "offline_fallback"
+                active_model = None
+                final_reply = build_offline_or_tool_reply(
+                    intent="symptom_intake_and_guidance",
+                    language=resolved_lang,
+                    triage=triage,
+                    rag_hits_count=len(rag_hits),
+                    doctors=doctors_prefetch,
+                    slots=slots_prefetch,
+                    faqs=[],
+                    followup_items=[],
+                    refill_request=None,
+                    handoff_summary=None,
+                )
+
+        conv_id: int | None = None
+        if payload.conversation_id is not None:
+            conv = db.scalar(
+                select(AssistantConversation).where(
+                    AssistantConversation.id == payload.conversation_id,
+                    AssistantConversation.user_id == current_user.id,
+                )
+            )
+            if conv:
+                conv_id = conv.id
+                db.add(AssistantMessage(conversation_id=conv.id, role="user", content=latest_user_text))
+                db.add(
+                    AssistantMessage(
+                        conversation_id=conv.id,
+                        role="assistant",
+                        content=final_reply,
+                        structured_data={"engine_mode": engine_mode, "urgency": triage.urgency, "specialist_id": active_nav.id},
+                    )
+                )
+                db.commit()
+        total_ms = int(round((time.perf_counter() - req_start) * 1000))
+        record_ai_session_event(
+            db,
+            hospital_id=payload.hospital_id or getattr(current_user, "hospital_id", None),
+            user_role=current_user.role,
+            intent="symptom_intake_and_guidance",
+            engine_mode=engine_mode,
+            urgency=triage.urgency,
+            language=resolved_lang,
+            total_latency_ms=total_ms,
+            triage_latency_ms=triage_ms,
+            llm_latency_ms=first_token_ms,
+            citations_count=len(citations),
+        )
+        yield _sse_event(
+            "done",
+            {
+                "reply": final_reply,
+                "citations": [c.model_dump() for c in citations],
+                "evidence_available": bool(rag_hits),
+                "conversation_id": conv_id,
+                "urgency": triage.urgency,
+                "recommended_doctors": [d.model_dump(mode="json") for d in doctors_prefetch],
+                "suggested_slots": slots_prefetch,
+                "intent": "symptom_intake_and_guidance",
+                "language": resolved_lang,
+                "engine_mode": engine_mode,
+                "active_model": active_model,
+                "offline_notice": offline_notice,
+                "triage_latency_ms": triage_ms,
+                "first_token_ms": first_token_ms,
+                "total_latency_ms": total_ms,
+                "specialist_id": active_nav.id,
+                "specialist_title": active_nav.title_hi if resolved_lang == "hi" else active_nav.title_en,
+            },
+        )
+
+    return StreamingResponse(_llm_stream_gen(), media_type="text/event-stream", headers=sse_headers)

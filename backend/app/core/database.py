@@ -7,7 +7,16 @@ from app.core.config import settings
 class Base(DeclarativeBase):
     pass
 
-engine = create_engine(settings.database_url, pool_pre_ping=True, pool_recycle=1800)
+_connect_args: dict = {}
+if settings.database_url.startswith("postgresql"):
+    _connect_args = {"options": "-c statement_timeout=15000"}
+
+engine = create_engine(
+    settings.database_url,
+    pool_pre_ping=True,
+    pool_recycle=1800,
+    connect_args=_connect_args,
+)
 SessionLocal = sessionmaker(bind=engine, class_=Session, autoflush=False, expire_on_commit=False)
 
 # Yields a transactional database session per request and rolls back on unhandled exceptions.

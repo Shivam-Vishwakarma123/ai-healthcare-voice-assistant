@@ -428,12 +428,20 @@ export default function App() {
       setHealthRecordsTabPrefill(String(options.tab));
     }
     const safeTarget = user?.role ? getSafePageForRole(user.role, pageId) : pageId;
-    setPage(safeTarget);
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof document !== "undefined" && typeof document.startViewTransition === "function" && !prefersReduced && safeTarget !== page) {
+      document.startViewTransition(() => setPage(safeTarget));
+    } else {
+      setPage(safeTarget);
+    }
     clearStaleUrlHash();
     setMobileMenuOpen(false);
     setError("");
     setNotice("");
-  }, [user?.role]);
+  }, [user?.role, page]);
 
   // Hard client-side route guard: redirect immediately if page is outside the active role's allowlist.
   useEffect(() => {
@@ -1220,7 +1228,7 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
                 : "Readiness controls only — synthetic data pilot. Not clinically validated, not a medical diagnosis, and not claimed as HIPAA/DPDP certified."}
             </p>
           </section>
-          <section className="cv-public-safety" id="safety"><div><span className="eyebrow">{hi ? "सबसे पहले सुरक्षा" : "SAFETY COMES FIRST"}</span><h2>{hi ? "तत्काल मदद चाहिए?" : "Urgent symptoms need urgent care."}</h2><p>{hi ? "यदि आपको तत्काल खतरा हो सकता है, ऑनलाइन जवाब की प्रतीक्षा न करें।" : "If you may be in immediate danger, do not wait for an online response."}</p><div className="cv-emergency-actions"><a href="tel:112">{hi ? "112 पर कॉल करें" : "Call 112"}</a><a href="tel:108">{hi ? "एम्बुलेंस 108" : "Ambulance 108"}</a><a href="tel:14416">{hi ? "टेली-मानस 14416" : "Tele-MANAS 14416"}</a></div></div><PublicTriage language={language} onExploreSpecialty={(hint) => { setDirectorySpecialty(hint || ""); setActiveLandingModal("directory"); }} /></section>
+          <section className="cv-public-safety" id="safety"><div><span className="eyebrow">{hi ? "सबसे पहले सुरक्षा" : "SAFETY COMES FIRST"}</span><h2>{hi ? "तत्काल मदद चाहिए?" : "Urgent symptoms need urgent care."}</h2><p>{hi ? "यदि आपको तत्काल खतरा हो सकता है, ऑनलाइन जवाब की प्रतीक्षा न करें।" : "If you may be in immediate danger, do not wait for an online response."}</p><div className="cv-emergency-actions"><a href="tel:112">{hi ? "112 पर कॉल करें" : "Call 112"}</a><a href="tel:108">{hi ? "एम्बुलेंस 108" : "Ambulance 108"}</a><a href="tel:14416">{hi ? "टेली-मानस 14416" : "Tele-MANAS 14416"}</a></div></div><PublicTriage language={language} onExploreSpecialty={(hint) => { setDirectorySpecialty(hint || ""); setActiveLandingModal("directory"); }} onBookDoctor={(doc) => { try { window.sessionStorage.setItem("carevoice_pending_booking", JSON.stringify(doc)); } catch {} setMode("login"); }} /></section>
           <footer className="cv-public-footer"><span>© {new Date().getFullYear()} CareVoice Health</span><span>{hi ? "सिंथेटिक डेटा पायलट · वास्तविक रोगी जानकारी न डालें" : "Synthetic data pilot · Do not enter real patient information"}</span></footer>
           <Suspense fallback={null}>
             <CarePathPreviewModal

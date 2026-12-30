@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.formatters import format_doctor_name
 from app.models.clinical import (
     ClinicalNote,
     MedicalDocument,
@@ -1008,7 +1009,7 @@ def generate_patient_guide_from_encounter(db: Session, appointment_id: int, lang
 
     if is_hi:
         title = f"रोगी परामर्श गाइड — {patient_name}"
-        overview = f"डॉ. {doctor_name} ({specialty}) के साथ आपका परामर्श सफलतापूर्वक पूरा हो गया है।"
+        overview = f"{format_doctor_name(doctor_name, hi=True)} ({specialty}) के साथ आपका परामर्श सफलतापूर्वक पूरा हो गया है।"
         medications_list: list[dict[str, str]] = []
         for rx in prescriptions:
             for item in rx.items:
@@ -1034,7 +1035,7 @@ def generate_patient_guide_from_encounter(db: Session, appointment_id: int, lang
         disclaimer = "यह गाइड आपके डॉक्टर के अंतिम परामर्श नोट्स पर आधारित है। किसी भी आपात स्थिति में तुरंत नज़दीकी अस्पताल जाएं।"
     else:
         title = f"Patient Visit & Care Guide — {patient_name}"
-        overview = f"Your consultation with Dr. {doctor_name} ({specialty}) has been finalized and verified."
+        overview = f"Your consultation with {format_doctor_name(doctor_name)} ({specialty}) has been finalized and verified."
         medications_list = []
         for rx in prescriptions:
             for item in rx.items:

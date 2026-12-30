@@ -9,6 +9,7 @@ import { InlineSpinner, PageLoader, SkeletonLoader, TopProgressBar } from "./Loa
 import { RefreshIcon } from "./NavIcons";
 
 const ClinicPilotHub = lazy(() => import("./ClinicPilotHub"));
+const GeoMessagingReadinessPanel = lazy(() => import("./GeoMessagingReadinessPanel"));
 
 function downloadExportFile(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
@@ -521,6 +522,14 @@ export default function AdminManagement({
               );
             })()}
           </AdminSection>
+
+          <Suspense fallback={<SkeletonLoader lines={3} label={hi ? "जियो व DLT रेडीनेस लोड हो रहा है…" : "Loading Geo / DLT readiness…"} />}>
+            <GeoMessagingReadinessPanel
+              token={token}
+              isPlatformAdmin={platformAdmin}
+              language={language}
+            />
+          </Suspense>
 
           <Suspense fallback={<SkeletonLoader lines={4} label={hi ? "पायलट हब लोड हो रहा है…" : "Loading clinic pilot hub…"} />}>
             <ClinicPilotHub

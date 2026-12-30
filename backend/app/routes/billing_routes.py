@@ -23,8 +23,10 @@ from app.models.user import User
 from app.services.audit_service import record_audit
 from app.services.appointment_payment_eligibility import appointment_payment_block_reason
 from app.services.notification_service import notify_user
+from app.services.outbox_service import drain_notification_outbox
 from app.services.payment_service import PaymentProviderError, PaymentService, RazorpayPaymentService
 from app.services.pdf_report_service import generate_invoice_pdf, generate_payment_receipt_pdf
+from app.services.sla_service import mark_paid_appointment_pending_acceptance
 
 router = APIRouter(prefix="/billing", tags=["Billing"])
 logger = logging.getLogger(__name__)
@@ -816,6 +818,40 @@ def create_patient_appointment_invoice(
     return invoice
 
 
+# Voids an unpaid invoice draft; paid/refunded invoices are legally immutable (CGST Sec 36 / Companies Act).
+@router.delete("/invoices/{invoice_id}")
+def void_invoice(
+    invoice_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("hospital_staff", "hospital_admin", "platform_admin")),
+):
+    invoice = db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found.")
+    if user.role in {"hospital_staff", "hospital_admin"} and invoice.hospital_id != user.hospital_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can only void invoices for your hospital.")
+    if invoice.status in {"paid", "partially_refunded", "refunded"}:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Paid or refunded invoices are legally immutable financial records. Issue a refund instead.",
+        )
+    if invoice.status == "void":
+        return {"id": invoice.id, "status": "void", "voided": True}
+    invoice.status = "void"
+    record_audit(
+        db,
+        request,
+        "billing.invoice.void",
+        actor=user,
+        hospital_id=invoice.hospital_id,
+        resource_type="invoice",
+        resource_id=invoice.id,
+    )
+    db.commit()
+    return {"id": invoice.id, "status": "void", "voided": True}
+
+
 # Initiates a gateway checkout session and creates a tracking payment record.
 @router.post("/checkout", response_model=CheckoutOrder)
 async def create_checkout(payload: CheckoutCreate, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -1010,6 +1046,7 @@ def complete_demo_checkout(
     if payload.outcome == "success":
         invoice.status = "paid"
         invoice.paid_at = datetime.now(timezone.utc)
+        mark_paid_appointment_pending_acceptance(db, invoice=invoice, trigger_tag="demo_paid")
     record_audit(
         db,
         request,
@@ -1021,6 +1058,12 @@ def complete_demo_checkout(
         details={"demo": True, "invoice_id": invoice.id},
     )
     db.commit()
+    try:
+        drain_notification_outbox(db, limit=15)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Post-payment outbox drain deferred (%s)", type(exc).__name__)
     db.refresh(payment)
     db.refresh(invoice)
     if payload.outcome == "success":
@@ -1113,8 +1156,15 @@ async def verify_checkout(payload: CheckoutVerify, request: Request, db: Session
     payment.failure_description = None
     invoice.status = "paid"
     invoice.paid_at = datetime.now(timezone.utc)
+    mark_paid_appointment_pending_acceptance(db, invoice=invoice, trigger_tag="rzp_verified")
     record_audit(db, request, "billing.payment_verified", actor=user, hospital_id=invoice.hospital_id, resource_type="invoice", resource_id=invoice.id)
     db.commit()
+    try:
+        drain_notification_outbox(db, limit=15)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Post-verify outbox drain deferred (%s)", type(exc).__name__)
     db.refresh(invoice)
     notify_user(
         db,
@@ -1279,6 +1329,7 @@ async def razorpay_webhook(
                     invoice.status = "paid"
                     invoice.paid_at = datetime.now(timezone.utc)
                     result = "captured"
+                    mark_paid_appointment_pending_acceptance(db, invoice=invoice, trigger_tag="rzp_webhook")
                     record_audit(
                         db,
                         request,
@@ -1322,6 +1373,12 @@ async def razorpay_webhook(
         logger.error("Failed to commit Razorpay webhook event: %s", type(exc).__name__)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Failed to persist webhook event.") from exc
     if result == "captured" and invoice is not None:
+        try:
+            drain_notification_outbox(db, limit=15)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Webhook outbox drain deferred (%s)", type(exc).__name__)
         invoice_owner = db.get(User, invoice.owner_user_id)
         if invoice_owner is not None:
             notify_user(

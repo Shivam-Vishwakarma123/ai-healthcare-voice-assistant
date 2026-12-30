@@ -75,6 +75,7 @@ def test_all_five_roles_login_with_username_and_receive_role_scoped_access(rbac_
             200 if role in {"platform_admin", "hospital_admin"} else 403
         )
 
+    client.cookies.clear()
     assert client.get("/api/v1/auth/me").status_code == 401
 
 

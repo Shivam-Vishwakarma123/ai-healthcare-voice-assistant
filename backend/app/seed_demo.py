@@ -63,6 +63,19 @@ HOSPITALS = (
         "name": "DEMO - Cedar Valley Care Hospital",
         "city": "Jaipur",
         "state": "Rajasthan",
+        "country_code": "IN",
+        "postal_code": "302001",
+        "postal_code_normalized": "302001",
+        "admin_area_1": "Rajasthan",
+        "admin_area_2": "Jaipur",
+        "locality": "Jaipur",
+        "latitude": 26.9124,
+        "longitude": 75.7873,
+        "geocode_source": "postal_centroid",
+        "geocode_precision": "postal_centroid",
+        "timezone": "Asia/Kolkata",
+        "currency_code": "INR",
+        "is_emergency_capable": True,
         "address": "101 Fictional Garden Road",
         "phone": "+1-202-555-0101",
         "website": "https://cedar-valley.example.test",
@@ -72,6 +85,19 @@ HOSPITALS = (
         "name": "DEMO - Bluebird Community Clinic",
         "city": "Bhopal",
         "state": "Madhya Pradesh",
+        "country_code": "IN",
+        "postal_code": "462001",
+        "postal_code_normalized": "462001",
+        "admin_area_1": "Madhya Pradesh",
+        "admin_area_2": "Bhopal",
+        "locality": "Bhopal",
+        "latitude": 23.2599,
+        "longitude": 77.4126,
+        "geocode_source": "postal_centroid",
+        "geocode_precision": "postal_centroid",
+        "timezone": "Asia/Kolkata",
+        "currency_code": "INR",
+        "is_emergency_capable": True,
         "address": "202 Sample Lake Avenue",
         "phone": "+1-202-555-0102",
         "website": "https://bluebird.example.test",
@@ -81,6 +107,19 @@ HOSPITALS = (
         "name": "DEMO - Maple Grove Health Centre",
         "city": "Kochi",
         "state": "Kerala",
+        "country_code": "IN",
+        "postal_code": "682001",
+        "postal_code_normalized": "682001",
+        "admin_area_1": "Kerala",
+        "admin_area_2": "Ernakulam",
+        "locality": "Kochi",
+        "latitude": 9.9658,
+        "longitude": 76.2421,
+        "geocode_source": "postal_centroid",
+        "geocode_precision": "postal_centroid",
+        "timezone": "Asia/Kolkata",
+        "currency_code": "INR",
+        "is_emergency_capable": True,
         "address": "303 Imaginary Harbor Street",
         "phone": "+1-202-555-0103",
         "website": "https://maple-grove.example.test",
@@ -161,6 +200,16 @@ def _get_or_create_hospitals(db: Session) -> tuple[list[Hospital], int]:
             created += 1
         elif hospital.description != marker:
             raise ValueError(f"Demo hospital name conflicts with an existing record: {details['name']}")
+        else:
+            # Idempotently enrich existing demo hospitals with India PIN/coords if missing
+            for geo_key in (
+                "country_code", "postal_code", "postal_code_normalized",
+                "admin_area_1", "admin_area_2", "locality",
+                "latitude", "longitude", "geocode_source", "geocode_precision",
+                "timezone", "currency_code", "is_emergency_capable",
+            ):
+                if getattr(hospital, geo_key, None) is None or (geo_key == "is_emergency_capable" and not hospital.is_emergency_capable):
+                    setattr(hospital, geo_key, details[geo_key])
         hospitals.append(hospital)
     return hospitals, created
 

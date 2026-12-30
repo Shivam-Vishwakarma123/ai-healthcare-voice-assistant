@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from typing import Literal
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -97,6 +100,90 @@ def create_my_reminder(
     else:
         publish_user_event(user.id, "reminder_due", {"reminder_id": reminder.id, "status": initial_status})
     return serialize_reminder(reminder, now=now)
+
+
+class PatientReminderUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reminder_type: Literal["medication_adherence", "post_visit_checkin", "upcoming_appointment"] | None = None
+    scheduled_for: datetime | None = None
+    channel: Literal["in_app", "email", "sms"] | None = None
+    message_en: str | None = Field(default=None, min_length=2, max_length=500)
+    message_hi: str | None = Field(default=None, max_length=500)
+
+
+# Updates an owned care reminder using partial PATCH semantics (omitted fields stay untouched).
+@patient_reminder_router.patch("/reminders/{reminder_id}", response_model=CareReminderRead)
+def update_my_reminder(
+    reminder_id: int,
+    payload: PatientReminderUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("patient")),
+):
+    reminder = db.get(CareReminder, reminder_id)
+    if reminder is None or reminder.patient_user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Reminder not found.")
+    fields = payload.model_fields_set
+    if "reminder_type" in fields and payload.reminder_type is not None:
+        reminder.reminder_type = payload.reminder_type
+    if "scheduled_for" in fields and payload.scheduled_for is not None:
+        reminder.scheduled_for = _as_utc(payload.scheduled_for)
+    if "channel" in fields and payload.channel is not None:
+        reminder.channel = payload.channel
+    if "message_en" in fields and payload.message_en is not None:
+        reminder.message_en = payload.message_en.strip()
+    if "message_hi" in fields:
+        reminder.message_hi = (payload.message_hi or "").strip() or reminder.message_en
+    record_audit(
+        db,
+        request,
+        "reminders.updated",
+        actor=user,
+        hospital_id=reminder.hospital_id,
+        resource_type="care_reminder",
+        resource_id=reminder.id,
+    )
+    db.commit()
+    db.refresh(reminder)
+    return serialize_reminder(reminder)
+
+
+# Hard-deletes personal self-created reminders; dismisses clinician-triggered check-ins safely.
+@patient_reminder_router.delete("/reminders/{reminder_id}")
+def delete_or_dismiss_my_reminder(
+    reminder_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("patient")),
+):
+    reminder = db.get(CareReminder, reminder_id)
+    if reminder is None or reminder.patient_user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Reminder not found.")
+    if reminder.appointment_id is not None:
+        reminder.status = "dismissed"
+        record_audit(
+            db,
+            request,
+            "reminders.dismissed",
+            actor=user,
+            hospital_id=reminder.hospital_id,
+            resource_type="care_reminder",
+            resource_id=reminder.id,
+        )
+        db.commit()
+        return {"id": reminder_id, "deleted": False, "status": "dismissed"}
+    db.delete(reminder)
+    record_audit(
+        db,
+        request,
+        "reminders.deleted",
+        actor=user,
+        resource_type="care_reminder",
+        resource_id=reminder_id,
+    )
+    db.commit()
+    return {"id": reminder_id, "deleted": True, "status": "deleted"}
 
 
 # Marks an owned care reminder as acknowledged (foreign reminder ID -> 404).

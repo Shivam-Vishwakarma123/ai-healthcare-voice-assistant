@@ -385,7 +385,7 @@ def test_full_five_role_workflow_relay_and_security_matrix(monkeypatch):
                 "/api/v1/records/documents/upload",
                 headers=_headers(patient_a_token),
                 data={"title": "CBC Report Relay", "document_type": "lab_report"},
-                files={"file": ("cbc.pdf", b"%PDF-1.4\n%Relay diagnostic document\n%%EOF\n", "application/pdf")},
+                files={"file": ("cbc.pdf", b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 200 200]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n190\n%%EOF\n", "application/pdf")},
             )
             assert up_resp.status_code == 201, up_resp.text
             doc_upload_id = up_resp.json()["id"]

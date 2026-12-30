@@ -23,7 +23,8 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import get_current_user, require_roles
@@ -36,6 +37,7 @@ from app.core.upload_security import (
     resolve_confined_existing_path,
     safe_download_filename,
 )
+from app.services.file_security import disarm_uploaded_document
 from app.services.notification_service import notify_user
 from app.services.reminder_service import create_post_visit_reminder_idempotent
 from app.services.vitals_sync_service import (
@@ -856,7 +858,11 @@ def list_clinical_notes(
     target_id = patient_user_id or user.id
     doctor = _check_doctor_or_patient_access(db, user, target_id)
 
-    query = select(ClinicalNote).where(ClinicalNote.patient_user_id == target_id)
+    query = (
+        select(ClinicalNote)
+        .options(joinedload(ClinicalNote.doctor), joinedload(ClinicalNote.patient_user))
+        .where(ClinicalNote.patient_user_id == target_id)
+    )
     if appointment_id:
         query = query.where(ClinicalNote.appointment_id == appointment_id)
 
@@ -974,6 +980,85 @@ def update_clinical_note(
     record_audit(db, request, "records.notes.update", actor=user, resource_type="clinical_note", resource_id=note.id)
     db.commit()
     return ClinicalNoteRead.model_validate(note)
+
+
+class ClinicalNoteAmendRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=3, max_length=500)
+    chief_complaint: str | None = Field(default=None, max_length=1000)
+    history_of_present_illness: str | None = Field(default=None, max_length=8000)
+    examination_findings: str | None = Field(default=None, max_length=8000)
+    assessment: str | None = Field(default=None, max_length=4000)
+    plan: str | None = Field(default=None, max_length=4000)
+    follow_up_instructions: str | None = Field(default=None, max_length=4000)
+
+
+# Appends a versioned amendment to a finalized note (MoHFW EHR Standards 2016 immutability).
+@router.post("/notes/{note_id}/amend", response_model=ClinicalNoteRead)
+def amend_clinical_note(
+    note_id: int,
+    payload: ClinicalNoteAmendRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor")),
+):
+    note = db.get(ClinicalNote, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Clinical note not found.")
+    if note.doctor_id != user.doctor_id:
+        raise HTTPException(status_code=403, detail="You can only amend notes you authored.")
+    if note.status not in {"finalized", "amended"}:
+        raise HTTPException(status_code=409, detail="Only finalized notes can be amended; edit drafts directly.")
+    for field in (
+        "chief_complaint",
+        "history_of_present_illness",
+        "examination_findings",
+        "assessment",
+        "plan",
+        "follow_up_instructions",
+    ):
+        if field in payload.model_fields_set and getattr(payload, field) is not None:
+            setattr(note, field, getattr(payload, field))
+    note.status = "amended"
+    note.version += 1
+    note.is_ai_draft = False
+    record_audit(
+        db,
+        request,
+        "records.notes.amend",
+        actor=user,
+        resource_type="clinical_note",
+        resource_id=note.id,
+        details={"reason": payload.reason.strip(), "new_version": note.version},
+    )
+    db.commit()
+    db.refresh(note)
+    return ClinicalNoteRead.model_validate(note)
+
+
+# Deletes ONLY draft clinical notes by their author; finalized/amended notes are legally immutable (409).
+@router.delete("/notes/{note_id}")
+def delete_clinical_note(
+    note_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor")),
+):
+    note = db.get(ClinicalNote, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Clinical note not found.")
+    if note.doctor_id != user.doctor_id:
+        raise HTTPException(status_code=403, detail="You can only delete draft notes you authored.")
+    if note.status in {"finalized", "amended"} or not note.is_ai_draft and note.finalized_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Finalized clinical notes are legally immutable. Use amend instead of delete.",
+        )
+    db.delete(note)
+    record_audit(db, request, "records.notes.delete_draft", actor=user, resource_type="clinical_note", resource_id=note_id)
+    db.commit()
+    return {"id": note_id, "deleted": True}
 
 
 # Locks and electronically signs a clinical note, making it permanent.
@@ -1170,7 +1255,15 @@ def list_prescriptions(
     target_id = patient_user_id or user.id
     doctor = _check_doctor_or_patient_access(db, user, target_id)
 
-    query = select(Prescription).where(Prescription.patient_user_id == target_id)
+    query = (
+        select(Prescription)
+        .options(
+            selectinload(Prescription.items),
+            joinedload(Prescription.doctor),
+            joinedload(Prescription.patient_user),
+        )
+        .where(Prescription.patient_user_id == target_id)
+    )
     if user.role == "patient":
         query = query.where(
             Prescription.status.in_(["finalized", "amended"]),
@@ -1310,6 +1403,30 @@ def finalize_prescription(
         )
 
     return PrescriptionRead.model_validate(presc)
+
+
+# Deletes ONLY draft prescriptions by their author; finalized/amended prescriptions are legally immutable (409).
+@router.delete("/prescriptions/{prescription_id}")
+def delete_prescription(
+    prescription_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor")),
+):
+    presc = db.get(Prescription, prescription_id)
+    if not presc:
+        raise HTTPException(status_code=404, detail="Prescription not found.")
+    if presc.doctor_id != user.doctor_id:
+        raise HTTPException(status_code=403, detail="You can only delete draft prescriptions you authored.")
+    if presc.status in {"finalized", "amended"} or presc.finalized_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Finalized prescriptions are legally immutable. Use cancel instead of delete.",
+        )
+    db.delete(presc)
+    record_audit(db, request, "records.prescriptions.delete_draft", actor=user, resource_type="prescription", resource_id=prescription_id)
+    db.commit()
+    return {"id": prescription_id, "deleted": True}
 
 
 # Cancels an active or draft prescription with audit trail recording.
@@ -1650,6 +1767,57 @@ def create_patient_allergy(
     return PatientAllergyRead.model_validate(allergy)
 
 
+class PatientAllergyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    allergen_or_condition: str | None = Field(default=None, min_length=1, max_length=180)
+    category: str | None = Field(default=None, max_length=40)
+    severity: str | None = Field(default=None, max_length=30)
+    reaction: str | None = Field(default=None, max_length=1000)
+
+
+# Updates an allergy/condition using partial PATCH semantics (omitted fields stay intact).
+@router.patch("/allergies/{allergy_id}", response_model=PatientAllergyRead)
+def update_patient_allergy(
+    allergy_id: int,
+    payload: PatientAllergyUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    allergy = db.get(PatientAllergy, allergy_id)
+    if allergy is None or not allergy.is_active:
+        raise HTTPException(status_code=404, detail="Allergy record not found.")
+    _check_doctor_or_patient_access(db, user, allergy.patient_user_id)
+    fields = payload.model_fields_set
+    for field in ("allergen_or_condition", "category", "severity", "reaction"):
+        if field in fields:
+            val = getattr(payload, field)
+            setattr(allergy, field, val.strip() if isinstance(val, str) else val)
+    record_audit(db, request, "records.allergies.update", actor=user, resource_type="patient_allergy", resource_id=allergy.id)
+    db.commit()
+    db.refresh(allergy)
+    return PatientAllergyRead.model_validate(allergy)
+
+
+# Soft-deactivates an allergy record (preserves historical clinical safety context).
+@router.delete("/allergies/{allergy_id}")
+def deactivate_patient_allergy(
+    allergy_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    allergy = db.get(PatientAllergy, allergy_id)
+    if allergy is None:
+        raise HTTPException(status_code=404, detail="Allergy record not found.")
+    _check_doctor_or_patient_access(db, user, allergy.patient_user_id)
+    allergy.is_active = False
+    record_audit(db, request, "records.allergies.deactivate", actor=user, resource_type="patient_allergy", resource_id=allergy.id)
+    db.commit()
+    return {"id": allergy_id, "deleted": False, "is_active": False, "status": "entered-in-error"}
+
+
 # Lists uploaded medical documents, lab results, and diagnostic files.
 @router.get("/documents", response_model=list[MedicalDocumentRead])
 def list_medical_documents(
@@ -1663,12 +1831,64 @@ def list_medical_documents(
 
     docs = db.scalars(
         select(MedicalDocument)
-        .where(MedicalDocument.patient_user_id == target_id)
+        .where(MedicalDocument.patient_user_id == target_id, MedicalDocument.is_active.is_(True))
         .order_by(MedicalDocument.created_at.desc())
     ).all()
     record_audit(db, request, "records.documents.list", actor=user, details={"count": len(docs)})
     db.commit()
     return [MedicalDocumentRead.model_validate(d) for d in docs]
+
+
+class MedicalDocumentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    document_type: str | None = Field(default=None, max_length=64)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+# Updates metadata for an uploaded medical document without re-uploading the binary.
+@router.patch("/documents/{doc_id}", response_model=MedicalDocumentRead)
+def update_medical_document(
+    doc_id: int,
+    payload: MedicalDocumentUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    doc = db.get(MedicalDocument, doc_id)
+    if doc is None or not doc.is_active:
+        raise HTTPException(status_code=404, detail="Medical document not found.")
+    _check_doctor_or_patient_access(db, user, doc.patient_user_id)
+    fields = payload.model_fields_set
+    if "title" in fields and payload.title is not None:
+        doc.title = payload.title.strip()
+    if "document_type" in fields and payload.document_type is not None:
+        doc.document_type = payload.document_type.strip().lower()[:64] or "other"
+    if "notes" in fields:
+        doc.notes = payload.notes.strip() if payload.notes else None
+    record_audit(db, request, "records.documents.update", actor=user, resource_type="medical_document", resource_id=doc.id)
+    db.commit()
+    db.refresh(doc)
+    return MedicalDocumentRead.model_validate(doc)
+
+
+# Soft-archives an uploaded medical document (preserves audit trail).
+@router.delete("/documents/{doc_id}")
+def archive_medical_document(
+    doc_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    doc = db.get(MedicalDocument, doc_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Medical document not found.")
+    _check_doctor_or_patient_access(db, user, doc.patient_user_id)
+    doc.is_active = False
+    record_audit(db, request, "records.documents.archive", actor=user, resource_type="medical_document", resource_id=doc.id)
+    db.commit()
+    return {"id": doc_id, "deleted": False, "is_active": False, "status": "archived"}
 
 
 # Analyzes longitudinal diagnostic laboratory trends and reference-range classifications for a patient.
@@ -1731,23 +1951,15 @@ async def upload_medical_document(
     if len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File size exceeds maximum allowed limit (10 MB).")
 
-    # Verify actual file magic bytes — never trust filename extension or Content-Type alone.
-    detected = detect_document_type(content)
-    if detected is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported or invalid file content. Only valid PDF, PNG, JPEG, and WebP files are allowed.",
-        )
-    verified_mime, verified_ext = detected
-
-    # Reject filenames containing path traversal markers (defense-in-depth; filename itself is discarded).
-    raw_name = file.filename or ""
-    if ".." in raw_name or "\x00" in raw_name or "/" in raw_name or "\\" in raw_name:
-        raise HTTPException(status_code=400, detail="Invalid filename supplied.")
+    # 4-layer disarm: extension allowlist, 10MB cap, Pillow >=13 EXIF/XMP/ICC strip, pypdf active-threat rejection.
+    disarmed = disarm_uploaded_document(file.filename or "", content)
+    clean_bytes = disarmed.content
+    verified_mime = disarmed.mime_type
+    verified_ext = disarmed.extension
 
     target_path = build_confined_document_path(DOCUMENTS_DIR, verified_ext)
     with open(target_path, "wb") as f:
-        f.write(content)
+        f.write(clean_bytes)
 
     doc = MedicalDocument(
         patient_user_id=target_id,
@@ -1755,9 +1967,10 @@ async def upload_medical_document(
         title=title.strip(),
         document_type=document_type.strip().lower()[:64] or "other",
         file_path=str(target_path),
-        file_size=len(content),
+        file_size=len(clean_bytes),
         mime_type=verified_mime,
         notes=notes.strip() if notes else None,
+        is_active=True,
     )
     db.add(doc)
     db.commit()
@@ -2039,6 +2252,31 @@ def get_doctor_workspace(
     )
 
 
+# Cross-hospital longitudinal pre-visit clinical brief gated by DPDP Rules 2025 standalone consents.
+@router.get("/patients/{patient_user_id}/doctor-brief")
+async def get_patient_doctor_brief(
+    patient_user_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor")),
+):
+    from app.services.doctor_brief_service import build_doctor_pre_visit_brief
+
+    if not user.doctor_id:
+        raise HTTPException(status_code=400, detail="Doctor profile not linked to user account.")
+    doctor = _check_doctor_or_patient_access(db, user, patient_user_id)
+    if doctor is None:
+        raise HTTPException(status_code=403, detail="Only the assigned doctor may access the pre-visit clinical brief.")
+    return await build_doctor_pre_visit_brief(
+        db,
+        doctor_user=user,
+        doctor=doctor,
+        patient_user_id=patient_user_id,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+
 # ============================================================================
 # 7. Ambient Clinical Scribe
 # ============================================================================
@@ -2251,7 +2489,7 @@ def list_patient_vitals(
     target_id = patient_user_id or user.id
     _check_doctor_or_patient_access(db, user, target_id)
 
-    query = select(PatientVital).where(PatientVital.patient_user_id == target_id)
+    query = select(PatientVital).where(PatientVital.patient_user_id == target_id, PatientVital.is_active.is_(True))
     if start_date:
         query = query.where(PatientVital.recorded_at >= start_date)
     if end_date:
@@ -2308,6 +2546,62 @@ def record_patient_vital(
     record_audit(db, request, "records.vitals.create", actor=user, details={"vital_id": vital.id, "status": vital.status})
     db.commit()
     return PatientVitalRead.model_validate(vital)
+
+
+class PatientVitalUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bp_systolic: int | None = Field(default=None, ge=50, le=280)
+    bp_diastolic: int | None = Field(default=None, ge=30, le=180)
+    heart_rate: int | None = Field(default=None, ge=30, le=240)
+    spo2: int | None = Field(default=None, ge=50, le=100)
+    temperature_f: float | None = Field(default=None, ge=90.0, le=110.0)
+    respiratory_rate: int | None = Field(default=None, ge=6, le=60)
+    blood_glucose: float | None = Field(default=None, ge=20.0, le=600.0)
+    weight_kg: float | None = Field(default=None, ge=1.0, le=300.0)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+# Updates a manually entered vital reading (wearable device reads remain immutable).
+@router.patch("/vitals/{vital_id}", response_model=PatientVitalRead)
+def update_patient_vital(
+    vital_id: int,
+    payload: PatientVitalUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    vital = db.get(PatientVital, vital_id)
+    if vital is None or not vital.is_active:
+        raise HTTPException(status_code=404, detail="Vital reading not found.")
+    _check_doctor_or_patient_access(db, user, vital.patient_user_id)
+    if vital.source in {"apple_health", "google_health_connect", "wearable_api"}:
+        raise HTTPException(status_code=409, detail="Wearable-synced vital readings are immutable.")
+    for field in payload.model_fields_set:
+        setattr(vital, field, getattr(payload, field))
+    record_audit(db, request, "records.vitals.update", actor=user, resource_type="patient_vital", resource_id=vital.id)
+    db.commit()
+    db.refresh(vital)
+    return PatientVitalRead.model_validate(vital)
+
+
+# Soft-marks a vital reading as entered-in-error (HL7 FHIR R4 safe delete governance).
+@router.delete("/vitals/{vital_id}")
+def mark_vital_entered_in_error(
+    vital_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    vital = db.get(PatientVital, vital_id)
+    if vital is None:
+        raise HTTPException(status_code=404, detail="Vital reading not found.")
+    _check_doctor_or_patient_access(db, user, vital.patient_user_id)
+    vital.is_active = False
+    vital.status = "entered-in-error"
+    record_audit(db, request, "records.vitals.entered_in_error", actor=user, resource_type="patient_vital", resource_id=vital.id)
+    db.commit()
+    return {"id": vital_id, "deleted": False, "is_active": False, "status": "entered-in-error"}
 
 
 # Idempotently syncs a batch (1-50) of wearable/manual vitals with deterministic threshold flagging.

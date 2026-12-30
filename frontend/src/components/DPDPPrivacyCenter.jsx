@@ -4,6 +4,7 @@ import { ScreenTitle } from "./PortalScreens";
 import { useToast } from "./ToastProvider";
 import { InlineSpinner, TopProgressBar } from "./Loaders";
 import CareIcon from "./CareIcons";
+import ModalPortal from "./ModalPortal";
 
 // Manages DPDP Act 2023 consent directives, 48-hour PIN-protected share links, FHIR exports, and data erasure.
 export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) {
@@ -57,6 +58,12 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
   const [voiceRecordingConsent, setVoiceRecordingConsent] = useState(false);
   const [billingCommsConsent, setBillingCommsConsent] = useState(false);
   const [clinicHandoffConsent, setClinicHandoffConsent] = useState(false);
+  const [crossHospitalConsent, setCrossHospitalConsent] = useState(false);
+  const [aiChatDoctorConsent, setAiChatDoctorConsent] = useState(false);
+  const [smsEmailAlertsConsent, setSmsEmailAlertsConsent] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewData, setPreviewData] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   // FHIR Export State
   const [exportingFHIR, setExportingFHIR] = useState(false);
@@ -74,6 +81,9 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
       if (latest.voice_recording) setVoiceRecordingConsent(Boolean(latest.voice_recording.granted));
       if (latest.billing_comms) setBillingCommsConsent(Boolean(latest.billing_comms.granted));
       if (latest.clinic_handoff) setClinicHandoffConsent(Boolean(latest.clinic_handoff.granted));
+      if (latest.cross_hospital_history_sharing) setCrossHospitalConsent(Boolean(latest.cross_hospital_history_sharing.granted));
+      if (latest.ai_chat_doctor_sharing) setAiChatDoctorConsent(Boolean(latest.ai_chat_doctor_sharing.granted));
+      if (latest.transactional_sms_email_alerts) setSmsEmailAlertsConsent(Boolean(latest.transactional_sms_email_alerts.granted));
     } catch {
       // Non-fatal fallback to local defaults
     } finally {
@@ -84,6 +94,46 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
   useEffect(() => {
     loadConsentLedger();
   }, [token]);
+
+  async function toggleStandaloneConsent(purpose, nextGranted) {
+    try {
+      await apiRequest("/privacy/consents", token, {
+        method: "POST",
+        body: JSON.stringify({
+          purpose,
+          granted: nextGranted,
+          policy_version: ledgerPolicyVersion,
+          channel: "web_portal",
+        }),
+      });
+      if (purpose === "cross_hospital_history_sharing") setCrossHospitalConsent(nextGranted);
+      if (purpose === "ai_chat_doctor_sharing") setAiChatDoctorConsent(nextGranted);
+      if (purpose === "transactional_sms_email_alerts") setSmsEmailAlertsConsent(nextGranted);
+      await loadConsentLedger();
+      toast(
+        nextGranted
+          ? (isHindi ? "सहमति प्रदान की गई।" : "Consent granted and logged in DPDP ledger.")
+          : (isHindi ? "सहमति तुरंत वापस ली गई और कैश साफ़ किया गया।" : "Consent withdrawn immediately; doctor brief caches invalidated."),
+        nextGranted ? "success" : "warning",
+        { language },
+      );
+    } catch (err) {
+      toast(err?.message || "Could not update consent.", "error", { language });
+    }
+  }
+
+  async function openDoctorPreview() {
+    setPreviewOpen(true);
+    setPreviewLoading(true);
+    try {
+      const data = await apiRequest("/privacy/doctor-preview", token);
+      setPreviewData(data);
+    } catch (err) {
+      toast(err?.message || "Could not load preview.", "error", { language });
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
 
   // Updates DPDP Act consent directives for data retention, clinical provider sharing, and research.
   async function handleSaveConsent() {
@@ -385,6 +435,95 @@ export function DPDPPrivacyCenter({ token, user, language = "en", onNavigate }) 
               </div>
             </label>
           </div>
+
+          {/* Standalone Unbundled DPDP Rules 2025 Sharing Consents (Instant 1-Click Withdrawal) */}
+          <div style={{ margin: "14px 0", padding: "12px", borderRadius: "10px", border: "1px solid var(--cv-border)", background: "var(--cv-surface-soft)", display: "grid", gap: "10px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+              <strong style={{ fontSize: "0.9rem" }}>
+                {isHindi ? "DPDP नियम 2025: पृथक साझाकरण सहमतियाँ" : "DPDP Rules 2025: Standalone Purpose-Specific Sharing"}
+              </strong>
+              <button type="button" className="cv-btn cv-btn-secondary" style={{ fontSize: "0.78rem", padding: "0.3rem 0.65rem" }} onClick={openDoctorPreview}>
+                {isHindi ? "देखें मेरा डॉक्टर क्या देख सकता है" : "Preview What My Doctor Sees"}
+              </button>
+            </div>
+            {[
+              {
+                purpose: "cross_hospital_history_sharing",
+                checked: crossHospitalConsent,
+                en: "Share cross-hospital visits, finalized Rx, labs, allergies & vitals with my booked doctor",
+                hi: "मेरे बुक डॉक्टर के साथ अन्य अस्पतालों की विज़िट, हस्ताक्षरित दवाएं, लैब, एलर्जी व वाइटल्स साझा करें",
+              },
+              {
+                purpose: "ai_chat_doctor_sharing",
+                checked: aiChatDoctorConsent,
+                en: "Share full CareVoice AI conversation transcript & pre-visit brief with my booked doctor",
+                hi: "मेरे बुक डॉक्टर के साथ पूर्ण CareVoice AI चैट ट्रांसक्रिप्ट व प्री-विज़िट सारांश साझा करें",
+              },
+              {
+                purpose: "transactional_sms_email_alerts",
+                checked: smsEmailAlertsConsent,
+                en: "Receive Zero-PHI appointment confirmations via Email & SIM SMS",
+                hi: "ईमेल और SIM SMS द्वारा जीरो-PHI अपॉइंटमेंट पुष्टि प्राप्त करें",
+              },
+            ].map((item) => (
+              <div key={item.purpose} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", flex: "1 1 240px", fontSize: "0.84rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    onChange={(e) => toggleStandaloneConsent(item.purpose, e.target.checked)}
+                  />
+                  <span>{isHindi ? item.hi : item.en}</span>
+                </label>
+                {item.checked && (
+                  <button
+                    type="button"
+                    className="cv-btn cv-btn-danger"
+                    style={{ fontSize: "0.74rem", padding: "0.2rem 0.55rem" }}
+                    onClick={() => toggleStandaloneConsent(item.purpose, false)}
+                  >
+                    {isHindi ? "तुरंत वापस लें" : "Withdraw"}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {previewOpen && (
+            <ModalPortal>
+              <div className="cv-dialog-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreviewOpen(false); }}>
+                <section className="cv-dialog" role="dialog" aria-modal="true" aria-label={isHindi ? "मेरा बुक डॉक्टर क्या देख सकता है" : "Doctor Visibility Preview"}>
+                  <div className="cv-dialog-header">
+                    <h3 style={{ margin: 0 }}>{isHindi ? "मेरा बुक डॉक्टर क्या देख सकता है" : "Preview What My Booked Doctor Sees"}</h3>
+                    <button className="cv-dialog-close" type="button" aria-label="Close" onClick={() => setPreviewOpen(false)}>×</button>
+                  </div>
+                  <div className="cv-dialog-body">
+                    {previewLoading && <p style={{ fontSize: "0.85rem" }}>{isHindi ? "लोड हो रहा है…" : "Loading preview…"}</p>}
+                    {!previewLoading && previewData?.sections && (
+                      <div style={{ display: "grid", gap: "0.6rem" }}>
+                        {previewData.sections.map((sec) => (
+                          <div key={sec.key} style={{ padding: "0.6rem", borderRadius: "8px", border: "1px solid var(--cv-border)", fontSize: "0.84rem" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 600 }}>
+                              <span>{isHindi ? sec.label_hi : sec.label_en}</span>
+                              <span style={{ color: sec.visible ? "var(--cv-accent, #0f766e)" : "#b91c1c" }}>
+                                {sec.visible ? (isHindi ? "साझा" : "Visible") : (isHindi ? "छिपा" : "Hidden")}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)", marginTop: "0.2rem" }}>{sec.reason}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="cv-dialog-footer">
+                    <button type="button" className="cv-button cv-button-primary" onClick={() => setPreviewOpen(false)}>
+                      {isHindi ? "बंद करें" : "Close"}
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </ModalPortal>
+          )}
 
           {consentNotice && (
             <div className="cv-alert cv-alert-success" style={{ margin: "10px 0", fontSize: "0.85rem" }}>

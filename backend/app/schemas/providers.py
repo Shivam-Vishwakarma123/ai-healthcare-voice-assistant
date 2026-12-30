@@ -14,11 +14,40 @@ def _valid_http_url(value: str | None) -> str | None:
     return value.strip()
 
 
+from app.core.country_registry import DEFAULT_COUNTRY_CODE, validate_postal_code
+from app.core.currency import format_minor_units
+
+
+def _valid_tz(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    try:
+        ZoneInfo(cleaned)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError("Timezone must be a valid IANA timezone.") from exc
+    return cleaned
+
+
 class HospitalRead(BaseModel):
     id: int
     name: str
     city: str
     state: str
+    country_code: str = DEFAULT_COUNTRY_CODE
+    postal_code: str | None = None
+    pin_code: str | None = None
+    digital_address_code: str | None = None
+    admin_area_1: str | None = None
+    admin_area_2: str | None = None
+    locality: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    geocode_source: str | None = None
+    geocode_precision: str | None = None
+    timezone: str = "Asia/Kolkata"
+    currency_code: str = "INR"
+    is_emergency_capable: bool = False
     departments: str
     description: str
     address: str | None = None
@@ -26,7 +55,18 @@ class HospitalRead(BaseModel):
     website: str | None = None
     verified: bool
     verification_status: str
+    distance_km: float | None = None
+    distance_note: str | None = None
+    postal_match_level: str | None = None
+    google_maps_directions_url: str | None = None
+    osm_directions_url: str | None = None
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def populate_pin_alias(self):
+        if self.pin_code is None and self.postal_code is not None:
+            self.pin_code = self.postal_code
+        return self
 
 
 class QualificationRead(BaseModel):
@@ -95,6 +135,20 @@ class HospitalProfileUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=180)
     city: str | None = Field(default=None, min_length=1, max_length=80)
     state: str | None = Field(default=None, min_length=1, max_length=80)
+    country_code: str | None = Field(default=None, min_length=2, max_length=2)
+    postal_code: str | None = Field(default=None, max_length=20)
+    pin_code: str | None = Field(default=None, max_length=20)
+    digital_address_code: str | None = Field(default=None, max_length=32)
+    admin_area_1: str | None = Field(default=None, max_length=100)
+    admin_area_2: str | None = Field(default=None, max_length=100)
+    locality: str | None = Field(default=None, max_length=100)
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    geocode_source: str | None = Field(default=None, max_length=40)
+    geocode_precision: str | None = Field(default=None, max_length=24)
+    timezone: str | None = Field(default=None, max_length=64)
+    currency_code: str | None = Field(default=None, min_length=3, max_length=3)
+    is_emergency_capable: bool | None = None
     departments: str | None = Field(default=None, max_length=1000)
     description: str | None = Field(default=None, max_length=2000)
     address: str | None = Field(default=None, max_length=255)
@@ -105,6 +159,25 @@ class HospitalProfileUpdate(BaseModel):
     @classmethod
     def validate_website(cls, value: str | None) -> str | None:
         return _valid_http_url(value)
+
+    @field_validator("timezone")
+    @classmethod
+    def check_timezone(cls, value: str | None) -> str | None:
+        return _valid_tz(value)
+
+    @model_validator(mode="after")
+    def sync_postal_alias(self):
+        if self.postal_code is None and self.pin_code is not None:
+            self.postal_code = self.pin_code
+        if self.country_code is not None:
+            self.country_code = self.country_code.strip().upper()
+        if self.currency_code is not None:
+            self.currency_code = self.currency_code.strip().upper()
+        if self.postal_code is not None and self.postal_code.strip():
+            cc = self.country_code or DEFAULT_COUNTRY_CODE
+            if not validate_postal_code(self.postal_code, cc, allow_aps=True):
+                raise ValueError(f"Invalid postal/PIN code for country {cc}.")
+        return self
 
 
 class VerificationUpdate(BaseModel):
@@ -131,20 +204,63 @@ class DoctorRead(BaseModel):
     experience_years: int
     consultation_mode: str
     hospital_name: str | None = None
+    country_code: str = DEFAULT_COUNTRY_CODE
+    postal_code: str | None = None
+    pin_code: str | None = None
+    timezone: str = "Asia/Kolkata"
+    currency_code: str = "INR"
+    fee_formatted: str | None = None
+    is_emergency_capable: bool = False
+    distance_km: float | None = None
+    distance_note: str | None = None
+    postal_match_level: str | None = None
+    google_maps_directions_url: str | None = None
+    osm_directions_url: str | None = None
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def populate_doctor_computed(self):
+        if self.pin_code is None and self.postal_code is not None:
+            self.pin_code = self.postal_code
+        if self.fee_formatted is None:
+            self.fee_formatted = format_minor_units(self.fee_minor, self.currency_code)
+        return self
 
 
 class DoctorRecommendation(BaseModel):
     doctor_id: int
     doctor_name: str
     specialty: str
+    hospital_id: int | None = None
     hospital_name: str | None = None
     score: float
     match_reasons: list[str]
     fee_minor: int
+    currency_code: str = "INR"
+    fee_formatted: str | None = None
+    country_code: str = DEFAULT_COUNTRY_CODE
+    postal_code: str | None = None
+    pin_code: str | None = None
+    timezone: str = "Asia/Kolkata"
+    is_emergency_capable: bool = False
+    distance_km: float | None = None
+    distance_note: str | None = None
+    postal_match_level: str | None = None
+    next_available_slot_iso: str | None = None
+    next_available_slot_local: str | None = None
+    google_maps_directions_url: str | None = None
+    osm_directions_url: str | None = None
     available_slots: list[str] = Field(default_factory=list)
     schedules: list[ScheduleRead] = Field(default_factory=list)
     availability_note: str = "Published recurring hours are not real-time appointment availability."
+
+    @model_validator(mode="after")
+    def populate_rec_computed(self):
+        if self.pin_code is None and self.postal_code is not None:
+            self.pin_code = self.postal_code
+        if self.fee_formatted is None:
+            self.fee_formatted = format_minor_units(self.fee_minor, self.currency_code)
+        return self
 
 
 class DoctorPage(BaseModel):
@@ -169,6 +285,20 @@ class RecommendationRequest(BaseModel):
     city: str | None = Field(default=None, max_length=80)
     language: str | None = Field(default=None, max_length=80)
     consultation_type: str | None = Field(default=None, pattern="^(in_person|online|phone)$")
+    country_code: str = Field(default=DEFAULT_COUNTRY_CODE, min_length=2, max_length=2)
+    postal_code: str | None = Field(default=None, max_length=20)
+    pin_code: str | None = Field(default=None, max_length=20)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    radius_km: float = Field(default=25.0, ge=1.0, le=500.0)
+    emergency_only: bool = False
+
+    @model_validator(mode="after")
+    def sync_postal_and_cc(self):
+        if self.postal_code is None and self.pin_code is not None:
+            self.postal_code = self.pin_code
+        self.country_code = self.country_code.strip().upper()
+        return self
 
 
 class HospitalCreate(BaseModel):
@@ -177,6 +307,20 @@ class HospitalCreate(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     city: str = Field(min_length=1, max_length=80)
     state: str = Field(min_length=1, max_length=80)
+    country_code: str = Field(default=DEFAULT_COUNTRY_CODE, min_length=2, max_length=2)
+    postal_code: str | None = Field(default=None, max_length=20)
+    pin_code: str | None = Field(default=None, max_length=20)
+    digital_address_code: str | None = Field(default=None, max_length=32)
+    admin_area_1: str | None = Field(default=None, max_length=100)
+    admin_area_2: str | None = Field(default=None, max_length=100)
+    locality: str | None = Field(default=None, max_length=100)
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    geocode_source: str | None = Field(default=None, max_length=40)
+    geocode_precision: str | None = Field(default=None, max_length=24)
+    timezone: str = Field(default="Asia/Kolkata", max_length=64)
+    currency_code: str = Field(default="INR", min_length=3, max_length=3)
+    is_emergency_capable: bool = False
     departments: str = Field(default="General Medicine", max_length=1000)
     description: str = Field(default="", max_length=2000)
     address: str | None = Field(default=None, max_length=255)
@@ -187,6 +331,22 @@ class HospitalCreate(BaseModel):
     @classmethod
     def validate_website(cls, value: str | None) -> str | None:
         return _valid_http_url(value)
+
+    @field_validator("timezone")
+    @classmethod
+    def check_timezone(cls, value: str) -> str:
+        return _valid_tz(value) or "Asia/Kolkata"
+
+    @model_validator(mode="after")
+    def sync_postal_fields(self):
+        self.country_code = self.country_code.strip().upper()
+        self.currency_code = self.currency_code.strip().upper()
+        if self.postal_code is None and self.pin_code is not None:
+            self.postal_code = self.pin_code
+        if self.postal_code and self.postal_code.strip():
+            if not validate_postal_code(self.postal_code, self.country_code, allow_aps=True):
+                raise ValueError(f"Invalid postal/PIN code for country {self.country_code}.")
+        return self
 
 
 class DoctorCreate(BaseModel):
@@ -206,12 +366,29 @@ class AppointmentCreate(BaseModel):
     scheduled_for: datetime
     notes: str | None = Field(default=None, max_length=500)
     consultation_type: str = Field(default="in_person", pattern="^(in_person|online|phone)$")
+    conversation_id: int | None = Field(default=None, gt=0)
+    assessment_report_id: int | None = Field(default=None, gt=0)
+    triage_urgency: str | None = Field(default=None, max_length=32)
+    specialty_hint: str | None = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
     def require_timezone(self):
         if self.scheduled_for.tzinfo is None or self.scheduled_for.utcoffset() is None:
             raise ValueError("Appointment time must include a timezone.")
         return self
+
+
+class AppointmentReject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class AppointmentReassign(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    new_doctor_id: int = Field(gt=0)
+    reason: str = Field(default="Reassigned by clinic desk after SLA timeout.", max_length=500)
 
 
 class AppointmentReschedule(BaseModel):
@@ -279,4 +456,22 @@ class AppointmentRead(BaseModel):
     payment_is_demo: bool = False
     can_start_payment: bool = False
     payment_block_reason: str | None = None
+    acceptance_status: str = "not_required"
+    acceptance_sla_deadline_at: datetime | None = None
+    doctor_decided_at: datetime | None = None
+    doctor_decision_reason: str | None = None
+    pre_visit_conversation_id: int | None = None
+    pre_visit_report_id: int | None = None
+    currency_code: str = "INR"
+    fee_formatted: str | None = None
+    timezone: str = "Asia/Kolkata"
+    google_maps_directions_url: str | None = None
+    osm_directions_url: str | None = None
+    notification_summary: dict[str, str] | None = None
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def populate_appt_fee_formatted(self):
+        if self.fee_formatted is None:
+            self.fee_formatted = format_minor_units(self.fee_minor, self.currency_code)
+        return self

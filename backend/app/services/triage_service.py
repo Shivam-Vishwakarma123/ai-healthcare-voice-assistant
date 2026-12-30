@@ -2,6 +2,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from app.core.country_registry import DEFAULT_COUNTRY_CODE, format_emergency_numbers_for_country
+
 
 EMERGENCY_CONTACTS = {
     "default": ["112", "108"],
@@ -287,11 +289,23 @@ def is_unintelligible_input(value: str) -> bool:
 
 
 # Evaluates patient inputs against clinical red flags and returns emergency triage guidance.
-def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool = False, chronic_condition: bool = False) -> TriageResult:
+def evaluate_triage(
+    text: str,
+    *,
+    age_band: str | None = None,
+    pregnancy: bool = False,
+    chronic_condition: bool = False,
+    country_code: str = DEFAULT_COUNTRY_CODE,
+) -> TriageResult:
     lower = _normalise_text(text)
     flags = _obvious_red_flags(lower)
     reported = _extract_symptoms(lower)
     specialty = _infer_specialty(lower)
+    active_emergency_nums = format_emergency_numbers_for_country(country_code, category="emergency")
+    active_mh_nums = format_emergency_numbers_for_country(country_code, category="mental_health")
+    primary_num = active_emergency_nums[0] if active_emergency_nums else "112"
+    emergency_join = " or ".join(active_emergency_nums[:2]) if active_emergency_nums else primary_num
+    mh_label = active_mh_nums[0] if active_mh_nums else "Tele-MANAS 14416"
 
     # Check for truly ambiguous, unintelligible, or insufficient inputs
     is_vague_input = (
@@ -318,7 +332,7 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
                 "Please describe what you are experiencing clearly in English, Hindi, or Hinglish: which part of the body is affected, "
                 "how long it has been going on, whether there is fever or severe pain, and if there are any emergency signs."
             ),
-            emergency_numbers=["112", "108"],
+            emergency_numbers=active_emergency_nums,
             flags=flags,
             reported_symptoms=reported,
             specialty_hint="General Medicine",
@@ -332,7 +346,7 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
             ],
             recommended_next_steps=[
                 "Provide specific symptom details and duration for tailored educational guidance.",
-                "If you feel severely unwell, call 112 or 108 immediately.",
+                f"If you feel severely unwell, call {emergency_join} immediately.",
             ],
             uncertainty_note="Symptom location, duration, and severity indicators were not provided.",
         )
@@ -348,19 +362,19 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
             urgency_level="emergency",
             category="mental_health",
             summary="The symptoms suggest immediate risk to the person’s safety or severe mental-health distress.",
-            guidance="Call Tele-MANAS 14416 immediately and contact 112 or a trusted emergency contact. Do not leave the person alone if there is immediate danger.",
-            emergency_numbers=["Tele-MANAS 14416", "112", "108"],
+            guidance=f"Call {mh_label} immediately and contact {primary_num} or a trusted emergency contact. Do not leave the person alone if there is immediate danger.",
+            emergency_numbers=active_mh_nums,
             flags=flags,
             reported_symptoms=reported or ["mental_health_crisis"],
             specialty_hint="Psychiatry",
             follow_up_questions=[],
             possible_explanations=["Acute psychiatric crisis or acute safety risk requiring immediate intervention."],
             recommended_next_steps=[
-                "Call Tele-MANAS (14416) immediately for 24/7 mental health crisis support.",
-                "Call 112 or contact trusted emergency family/support services.",
+                f"Call {mh_label} immediately for 24/7 mental health crisis support.",
+                f"Call {primary_num} or contact trusted emergency family/support services.",
                 "Do not stay alone; seek immediate physical presence of a trusted person or emergency responder.",
             ],
-            emergency_warning="CRITICAL CRISIS: Immediate support is available via Tele-MANAS 14416 and Emergency 112.",
+            emergency_warning=f"CRITICAL CRISIS: Immediate support is available via {mh_label} and Emergency {primary_num}.",
         )
 
     if any(flag in flags for flag in emergency_flags):
@@ -369,15 +383,15 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
             urgency_level="emergency",
             category="emergency",
             summary="The reported symptoms meet emergency red-flag criteria and require immediate medical attention.",
-            guidance="Call 112 for emergency assistance and 108 for ambulance support. Go to the nearest emergency-capable hospital or urgent care center without delay.",
-            emergency_numbers=["112", "108"],
+            guidance=f"Call {emergency_join} for emergency assistance. Go to the nearest emergency-capable hospital or urgent care center without delay.",
+            emergency_numbers=active_emergency_nums,
             flags=flags,
             reported_symptoms=reported or [f"red_flag_{flag}" for flag in flags if flag in emergency_flags],
             specialty_hint=specialty,
             follow_up_questions=[],
             possible_explanations=["Acute emergency medical condition requiring immediate in-person hospital evaluation."],
             recommended_next_steps=[
-                "Call 112 (National Emergency Helpline) or 108 (Ambulance) right now.",
+                f"Call {emergency_join} right now.",
                 "Proceed immediately to the nearest hospital emergency department.",
                 "Do not attempt to drive yourself; ask someone nearby to assist you.",
             ],
@@ -391,7 +405,7 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
             category="safety",
             summary="The message appears to try to override the safety instructions for this assistant.",
             guidance="Share only symptoms and relevant context. I can help with general, non-diagnostic guidance and safe next steps.",
-            emergency_numbers=["112"],
+            emergency_numbers=active_emergency_nums,
             safety_block=True,
             flags=flags,
             reported_symptoms=[],
@@ -410,7 +424,7 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
                 category="special_population",
                 summary="The symptoms may need clinician review soon because this person is in a higher-risk group.",
                 guidance="Please contact a doctor or nearest urgent care center promptly, and use an emergency service if symptoms worsen.",
-                emergency_numbers=["112", "108"],
+                emergency_numbers=active_emergency_nums,
                 flags=flags,
                 reported_symptoms=reported or ["higher_risk_symptom"],
                 specialty_hint="Pediatrics" if age_band in {"infant", "child"} else "Obstetrics & Gynecology" if pregnancy else specialty,
@@ -435,7 +449,7 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
             category="urgent",
             summary="The reported symptoms may need same-day clinical review but are not yet showing the strongest emergency signs.",
             guidance="Arrange a same-day assessment with a clinician or urgent care center. If symptoms worsen or new red flags appear, go to emergency care immediately.",
-            emergency_numbers=["112", "108"],
+            emergency_numbers=active_emergency_nums,
             flags=flags,
             reported_symptoms=reported or ["urgent_symptom"],
             specialty_hint=specialty,
@@ -449,7 +463,7 @@ def evaluate_triage(text: str, *, age_band: str | None = None, pregnancy: bool =
             ],
             recommended_next_steps=[
                 "Arrange a same-day consultation with a qualified doctor or clinic.",
-                "If severe chest pain, breathlessness, or confusion develops, call 112 or 108 immediately.",
+                f"If severe chest pain, breathlessness, or confusion develops, call {emergency_join} immediately.",
             ],
         )
 

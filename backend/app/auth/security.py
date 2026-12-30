@@ -25,7 +25,11 @@ ALGORITHM = "HS256"
 ROLE_NAMES = {"patient", "doctor", "hospital_staff", "hospital_admin", "platform_admin"}
 password_hash = PasswordHash.recommended()
 dummy_password_hash = password_hash.hash("not-a-real-user-password")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+ACCESS_COOKIE_NAME = "cv_access_token"
+CSRF_COOKIE_NAME = "cv_csrf"
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 # Lightweight in-memory session context binding (IP + User-Agent digest) keyed by jti.
 # Avoids unmigrated DB column drift while detecting anomalous session replay across networks.
@@ -174,10 +178,10 @@ def revoke_user_sessions(db: Session, user_id: int, now: datetime | None = None)
         _drop_session_fingerprint(session.id)
 
 
-# Validates the bearer token, strict JWT algorithm header, session revocation status, and user authorization.
+# Validates bearer header (preferred) or HttpOnly cookie + Double-Submit CSRF token.
 def get_current_user(
     request: Request,
-    token: str = Depends(oauth2_scheme),
+    token: str | None = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
 ) -> User:
     unauthorized = HTTPException(
@@ -185,6 +189,22 @@ def get_current_user(
         detail="Invalid or expired access token",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    using_cookie = False
+    if not token:
+        cookie_tok = request.cookies.get(ACCESS_COOKIE_NAME)
+        if cookie_tok:
+            token = cookie_tok
+            using_cookie = True
+    if not token:
+        raise unauthorized
+    if using_cookie and settings.csrf_cookie_enabled and request.method.upper() in _UNSAFE_METHODS:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME) or ""
+        csrf_header = request.headers.get("x-csrf-token") or ""
+        if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="CSRF verification failed. Refresh the page and retry.",
+            )
     try:
         header = jwt.get_unverified_header(token)
         if not isinstance(header, dict) or header.get("alg") != ALGORITHM:

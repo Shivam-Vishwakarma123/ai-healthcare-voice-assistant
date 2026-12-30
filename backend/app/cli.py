@@ -143,6 +143,19 @@ def run_seed_demo() -> int:
     return 0
 
 
+def run_load_postal_centroids(file_path: Path | None, country_code: str | None) -> int:
+    from app.services.geolocation_service import load_postal_centroids_file
+
+    target = file_path or (Path(__file__).resolve().parents[1] / "data" / "geo" / "starter_postal_centroids_in.csv")
+    if not target.is_file():
+        print(f"Postal centroid file not found: {target}", file=sys.stderr)
+        return 2
+    with SessionLocal.begin() as db:
+        result = load_postal_centroids_file(db, target, country_code=country_code)
+    print(f"Postal centroids loaded from {target.name}: {result}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="CareVoice account administration")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -161,6 +174,13 @@ def main() -> int:
 
     subparsers.add_parser("seed-demo", help="Seed realistic synthetic demo data for patient and clinician demonstration")
 
+    centroids_parser = subparsers.add_parser(
+        "load-postal-centroids",
+        help="Idempotently import GeoNames (CC BY 4.0) TSV or GODL-India CSV postal centroids",
+    )
+    centroids_parser.add_argument("--file", type=Path, default=None, help="Path to GeoNames TSV or CSV file")
+    centroids_parser.add_argument("--country", type=str, default=None, help="Optional ISO 3166-1 alpha-2 filter (e.g. IN)")
+
     args = parser.parse_args()
     if args.command == "create-account":
         return create_account(args.email, args.role, args.hospital_id, args.doctor_id)
@@ -168,6 +188,8 @@ def main() -> int:
         return ingest_knowledge_manifest(args.manifest)
     if args.command == "seed-demo":
         return run_seed_demo()
+    if args.command == "load-postal-centroids":
+        return run_load_postal_centroids(args.file, args.country)
     return 2
 
 

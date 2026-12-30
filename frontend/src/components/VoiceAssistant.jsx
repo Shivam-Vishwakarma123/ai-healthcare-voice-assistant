@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { apiRequest } from "../services/api";
+import { apiRequest, openAssistantStream } from "../services/api";
+import { formatDoctorName } from "../utils/formatters";
+import { createTtsQueue } from "../utils/ttsQueue";
 import { safeHttpUrl } from "../services/roleAccess";
 import { useToast } from "./ToastProvider";
 import Modal from "./Modal";
 import CareIcon from "./CareIcons";
+import LocationSearchBar from "./LocationSearchBar";
 import { InlineSpinner, ThinkingIndicator, TopProgressBar } from "./Loaders";
 
 const WORKFLOW_LAUNCHERS = [
@@ -64,11 +67,7 @@ const WORKFLOW_LAUNCHERS = [
 ];
 
 function displayDoctorName(name, hi = false) {
-  const clean = String(name || "").trim();
-  if (!clean) return hi ? "चिकित्सक" : "Clinician";
-  const bare = clean.replace(/^(?:(?:dr|डॉ)(?:\.\s*|\s+))+/i, "").trim();
-  if (!bare) return clean;
-  return hi ? `डॉ. ${bare}` : `Dr. ${bare}`;
+  return formatDoctorName(name, { hi, fallback: hi ? "चिकित्सक" : "Clinician" });
 }
 
 function makeIdempotencyKey() {
@@ -132,6 +131,7 @@ export default function VoiceAssistant({
   const [draft, setDraft] = useState("");
   const [voiceLang, setVoiceLang] = useState(language === "hi" ? "hi" : "en");
   const [selectedIntentHint, setSelectedIntentHint] = useState(null);
+  const [locationFilter, setLocationFilter] = useState({ country_code: "IN", postal_code: "", lat: null, lng: null, radius_km: 25 });
   const [handoffNotice, setHandoffNotice] = useState(false);
   const [busy, setBusy] = useState(false);
   const [agentPhase, setAgentPhase] = useState("idle"); // idle | listening | safety_check | lookup | thinking | speaking
@@ -654,24 +654,103 @@ export default function VoiceAssistant({
       setAgentPhase((cur) => (cur === "safety_check" ? "lookup" : cur));
     }, 350);
 
+    const payloadBody = {
+      messages: nextMessages.slice(-20).map(({ role, content: text }) => ({ role, content: text })),
+      conversation_id: activeConversationId,
+      consent_to_store: consentToStore,
+      intent_hint: intentHintOverride || selectedIntentHint || null,
+      hospital_id: selectedHospitalId ? Number(selectedHospitalId) : null,
+      language: voiceLang,
+      specialist_id: selectedSpecialistId || null,
+      allow_offline_fallback: true,
+      include_appointment_context: shouldIncludeApptCtx,
+      country_code: locationFilter.country_code || "IN",
+      ...(locationFilter.postal_code?.trim() ? { postal_code: locationFilter.postal_code.trim() } : {}),
+      ...(locationFilter.lat != null && locationFilter.lng != null ? { lat: locationFilter.lat, lng: locationFilter.lng } : {}),
+      radius_km: Number(locationFilter.radius_km) || 25,
+      ...(shouldIncludeApptCtx
+        ? { appointment_context_id: Number(preChatContext.appointment.appointment_id) }
+        : {}),
+    };
+
+    const ttsQueue = createTtsQueue({ lang: effectiveVoiceHi ? "hi-IN" : "en-IN" });
     try {
-      const result = await apiRequest("/assistant/chat", token, {
-        method: "POST",
-        body: JSON.stringify({
-          messages: nextMessages.slice(-20).map(({ role, content: text }) => ({ role, content: text })),
-          conversation_id: activeConversationId,
-          consent_to_store: consentToStore,
-          intent_hint: intentHintOverride || selectedIntentHint || null,
-          hospital_id: selectedHospitalId ? Number(selectedHospitalId) : null,
-          language: voiceLang,
-          specialist_id: selectedSpecialistId || null,
-          allow_offline_fallback: true,
-          include_appointment_context: shouldIncludeApptCtx,
-          ...(shouldIncludeApptCtx
-            ? { appointment_context_id: Number(preChatContext.appointment.appointment_id) }
-            : {}),
-        }),
-      });
+      let result = null;
+      // Prefer unbuffered SSE token streaming for low TTFA; seamlessly fall back to JSON /chat if needed.
+      try {
+        const streamResp = await openAssistantStream(payloadBody, token);
+        const contentType = streamResp.headers.get("content-type") || "";
+        if (streamResp.ok && contentType.includes("text/event-stream") && streamResp.body) {
+          const reader = streamResp.body.getReader();
+          const decoder = new TextDecoder("utf-8");
+          let rawBuf = "";
+          let streamedText = "";
+          let bubbleCreated = false;
+          let currentEvent = "message";
+
+          const handleEvent = (evtName, dataObj) => {
+            if (evtName === "stage") {
+              if (dataObj?.stage === "emergency_gate") setAgentPhase("safety_check");
+              else if (dataObj?.stage === "retrieval_complete") setAgentPhase("compose");
+            } else if (evtName === "token" && typeof dataObj?.delta === "string") {
+              streamedText += dataObj.delta;
+              if (!bubbleCreated) {
+                bubbleCreated = true;
+                setMessages((cur) => [...cur, { role: "assistant", content: streamedText, urgency: "routine" }]);
+              } else {
+                setMessages((cur) => {
+                  const copy = [...cur];
+                  const last = copy[copy.length - 1];
+                  if (last && last.role === "assistant") {
+                    copy[copy.length - 1] = { ...last, content: streamedText };
+                  }
+                  return copy;
+                });
+              }
+            } else if (evtName === "done") {
+              result = dataObj;
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            rawBuf += decoder.decode(value, { stream: true });
+            const blocks = rawBuf.split(/\n\n/);
+            rawBuf = blocks.pop() || "";
+            for (const block of blocks) {
+              const lines = block.split(/\r?\n/);
+              let evt = currentEvent;
+              const dataLines = [];
+              for (const line of lines) {
+                if (line.startsWith("event:")) evt = line.slice(6).trim();
+                else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+              }
+              if (dataLines.length > 0) {
+                try {
+                  handleEvent(evt, JSON.parse(dataLines.join("\n")));
+                } catch {
+                  // Ignore malformed keepalive comment frame
+                }
+              }
+            }
+          }
+          ttsQueue.flush();
+          if (bubbleCreated && result) {
+            setMessages((cur) => cur.slice(0, -1));
+          }
+        }
+      } catch {
+        ttsQueue.cancel();
+        result = null;
+      }
+
+      if (!result) {
+        result = await apiRequest("/assistant/chat", token, {
+          method: "POST",
+          body: JSON.stringify(payloadBody),
+        });
+      }
       setSelectedIntentHint(null);
 
       if (result.conversation_id) {
@@ -713,6 +792,7 @@ export default function VoiceAssistant({
       };
       setMessages((current) => [...current, answer]);
     } catch (requestError) {
+      ttsQueue.cancel();
       setError(assistantErrorMessage(requestError.message, hi));
       setMessages((current) => current.slice(0, -1));
       setDraft(content);
@@ -1240,6 +1320,7 @@ export default function VoiceAssistant({
                 ))}
               </div>
 
+              <LocationSearchBar value={locationFilter} onChange={setLocationFilter} language={voiceLang} compact />
               {/* Show contextual navigator starter prompts only when user switches away from default */}
               {activeSpecialist && activeSpecialist.id !== "general_health" && (
                 <div className="cv-contextual-prompts" aria-label={hi ? "सुझाए गए प्रश्न" : "Suggested prompts"}>
@@ -1440,15 +1521,17 @@ export default function VoiceAssistant({
                         <div className="cv-inline-actions">
                           <button
                             type="button"
-                            className="cv-doctor-book-btn"
+                            className={`cv-doctor-book-btn ${sentHandoffKeys.has(`refill-${index}`) ? "is-completed" : ""}`}
                             disabled={sentHandoffKeys.has(`refill-${index}`) || sendingHandoffKey === `refill-${index}`}
                             onClick={() => sendStructuredEscalation(message.refill_request, `refill-${index}`)}
                           >
                             {sendingHandoffKey === `refill-${index}` && <InlineSpinner />}
                             {sentHandoffKeys.has(`refill-${index}`) && <CareIcon name="check" size={13} />}
-                            {sentHandoffKeys.has(`refill-${index}`)
-                              ? (hi ? "क्लिनिक को भेजा गया" : "Routed to Clinic")
-                              : (hi ? "क्लिनिक को रिफिल अनुरोध भेजें →" : "Route Refill Request to Clinic →")}
+                            <span>
+                              {sentHandoffKeys.has(`refill-${index}`)
+                                ? (hi ? "क्लिनिक को भेजा गया" : "Routed to Clinic")
+                                : (hi ? "क्लिनिक को रिफिल अनुरोध भेजें →" : "Route Refill Request to Clinic →")}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -1483,15 +1566,17 @@ export default function VoiceAssistant({
                         <div className="cv-inline-actions">
                           <button
                             type="button"
-                            className="cv-doctor-book-btn"
+                            className={`cv-doctor-book-btn ${sentHandoffKeys.has(`handoff-${index}`) ? "is-completed" : ""}`}
                             disabled={sentHandoffKeys.has(`handoff-${index}`) || sendingHandoffKey === `handoff-${index}`}
                             onClick={() => sendStructuredEscalation(message.handoff_summary, `handoff-${index}`)}
                           >
                             {sendingHandoffKey === `handoff-${index}` && <InlineSpinner />}
                             {sentHandoffKeys.has(`handoff-${index}`) && <CareIcon name="check" size={13} />}
-                            {sentHandoffKeys.has(`handoff-${index}`)
-                              ? (hi ? "स्टाफ को भेजा गया" : "Sent to Clinic Desk")
-                              : (hi ? "सारांश सहित एस्केलेट करें →" : "Escalate with Summary →")}
+                            <span>
+                              {sentHandoffKeys.has(`handoff-${index}`)
+                                ? (hi ? "स्टाफ को भेजा गया" : "Sent to Clinic Desk")
+                                : (hi ? "सारांश सहित एस्केलेट करें →" : "Escalate with Summary →")}
+                            </span>
                           </button>
                           <button
                             type="button"

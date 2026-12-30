@@ -1,0 +1,41 @@
+country_code,postal_code,place_name,admin_name1,admin_name2,latitude,longitude,accuracy,source
+IN,490001,Bhilai Civic Centre,Chhattisgarh,Durg,21.1938,81.3509,4,geonames_cc_by_4
+IN,490006,Bhilai Sector 6,Chhattisgarh,Durg,21.1869,81.3292,4,geonames_cc_by_4
+IN,490020,Smriti Nagar Bhilai,Chhattisgarh,Durg,21.2134,81.3189,4,geonames_cc_by_4
+IN,490023,Vaishali Nagar Bhilai,Chhattisgarh,Durg,21.2245,81.3455,4,geonames_cc_by_4
+IN,491001,Durg,Chhattisgarh,Durg,21.1904,81.2849,4,geonames_cc_by_4
+IN,492001,Raipur GPO,Chhattisgarh,Raipur,21.2514,81.6296,4,geonames_cc_by_4
+IN,492004,Pandri Raipur,Chhattisgarh,Raipur,21.2610,81.6531,4,geonames_cc_by_4
+IN,495001,Bilaspur,Chhattisgarh,Bilaspur,22.0797,82.1409,4,geonames_cc_by_4
+IN,110001,Connaught Place New Delhi,Delhi,Central Delhi,28.6315,77.2167,4,geonames_cc_by_4
+IN,110029,AIIMS Safdarjung New Delhi,Delhi,South Delhi,28.5672,77.2100,4,geonames_cc_by_4
+IN,122001,Gurugram,Haryana,Gurugram,28.4595,77.0266,4,geonames_cc_by_4
+IN,201301,Noida Sector 18,Uttar Pradesh,Gautam Buddha Nagar,28.5708,77.3260,4,geonames_cc_by_4
+IN,400001,Fort Mumbai,Maharashtra,Mumbai,18.9388,72.8354,4,geonames_cc_by_4
+IN,400050,Bandra West Mumbai,Maharashtra,Mumbai Suburban,19.0596,72.8295,4,geonames_cc_by_4
+IN,411001,Pune GPO,Maharashtra,Pune,18.5204,73.8567,4,geonames_cc_by_4
+IN,560001,Bengaluru GPO,Karnataka,Bengaluru Urban,12.9716,77.5946,4,geonames_cc_by_4
+IN,560034,Koramangala Bengaluru,Karnataka,Bengaluru Urban,12.9352,77.6245,4,geonames_cc_by_4
+IN,500001,Hyderabad GPO,Telangana,Hyderabad,17.3850,78.4867,4,geonames_cc_by_4
+IN,500034,Banjara Hills Hyderabad,Telangana,Hyderabad,17.4156,78.4347,4,geonames_cc_by_4
+IN,600001,Chennai GPO,Tamil Nadu,Chennai,13.0827,80.2707,4,geonames_cc_by_4
+IN,600028,Raja Annamalai Puram Chennai,Tamil Nadu,Chennai,13.0285,80.2640,4,geonames_cc_by_4
+IN,700001,Kolkata GPO,West Bengal,Kolkata,22.5726,88.3639,4,geonames_cc_by_4
+IN,302001,Jaipur GPO,Rajasthan,Jaipur,26.9124,75.7873,4,geonames_cc_by_4
+IN,302015,Tonk Road Jaipur,Rajasthan,Jaipur,26.8780,75.7995,4,geonames_cc_by_4
+IN,462001,Bhopal GPO,Madhya Pradesh,Bhopal,23.2599,77.4126,4,geonames_cc_by_4
+IN,462016,Arera Colony Bhopal,Madhya Pradesh,Bhopal,23.2145,77.4344,4,geonames_cc_by_4
+IN,682001,Kochi Fort,Kerala,Ernakulam,9.9658,76.2421,4,geonames_cc_by_4
+IN,682016,Ernakulam South Kochi,Kerala,Ernakulam,9.9699,76.2908,4,geonames_cc_by_4
+IN,380001,Ahmedabad GPO,Gujarat,Ahmedabad,23.0225,72.5714,4,geonames_cc_by_4
+IN,226001,Lucknow GPO,Uttar Pradesh,Lucknow,26.8467,80.9462,4,geonames_cc_by_4
+IN,160001,Sector 1 Chandigarh,Chandigarh,Chandigarh,30.7333,76.7794,4,geonames_cc_by_4
+IN,452001,Indore GPO,Madhya Pradesh,Indore,22.7196,75.8577,4,geonames_cc_by_4
+IN,440001,Nagpur GPO,Maharashtra,Nagpur,21.1458,79.0882,4,geonames_cc_by_4
+IN,800001,Patna GPO,Bihar,Patna,25.5941,85.1376,4,geonames_cc_by_4
+IN,751001,Bhubaneswar GPO,Odisha,Khordha,20.2961,85.8245,4,geonames_cc_by_4
+IN,781001,Guwahati GPO,Assam,Kamrup Metropolitan,26.1445,91.7362,4,geonames_cc_by_4
+IN,641001,Coimbatore GPO,Tamil Nadu,Coimbatore,11.0168,76.9558,4,geonames_cc_by_4
+IN,695001,Thiruvananthapuram GPO,Kerala,Thiruvananthapuram,8.5241,76.9366,4,geonames_cc_by_4
+IN,395001,Surat GPO,Gujarat,Surat,21.1702,72.8311,4,geonames_cc_by_4
+IN,530001,Visakhapatnam GPO,Andhra Pradesh,Visakhapatnam,17.6868,83.2185,4,geonames_cc_by_4

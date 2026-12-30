@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.email_validation import normalize_email
@@ -20,8 +20,15 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth.rate_limit import enforce_auth_rate_limit
+from app.auth.rate_limit import (
+    check_account_lockout,
+    clear_failed_logins,
+    enforce_auth_rate_limit,
+    record_failed_login,
+)
 from app.auth.security import (
+    ACCESS_COOKIE_NAME,
+    CSRF_COOKIE_NAME,
     _as_utc,
     _drop_session_fingerprint,
     dummy_password_hash,
@@ -258,7 +265,7 @@ def bootstrap_platform_admin(
 
 # Self-registers a new patient user account and issues an authenticated session token.
 @router.post("/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterIn, request: Request, db: Session = Depends(get_db)):
+def register(payload: RegisterIn, request: Request, response: Response, db: Session = Depends(get_db)):
     email = str(payload.email).lower()
     enforce_auth_rate_limit(request, email)
     user = User(
@@ -277,17 +284,20 @@ def register(payload: RegisterIn, request: Request, db: Session = Depends(get_db
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered.") from exc
     db.refresh(user)
+    _set_auth_cookies(response, access_token)
     return _token_response(user, access_token)
 
 
-# Authenticates user credentials with timing-safe hash comparison and role validation.
+# Authenticates user credentials with timing-safe hash comparison, lockout protection, and role validation.
 @router.post("/login", response_model=TokenOut)
-def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
+def login(payload: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     identifier = payload.login_identifier
     try:
         enforce_auth_rate_limit(request, identifier)
-    except HTTPException:
-        record_audit(db, request, "auth.rate_limited", details={"reason": "too_many_login_attempts"})
+        check_account_lockout(identifier)
+    except HTTPException as exc:
+        action = "auth.account_locked" if exc.status_code == status.HTTP_423_LOCKED else "auth.rate_limited"
+        record_audit(db, request, action, details={"reason": action})
         db.commit()
         raise
     user = db.scalar(
@@ -296,7 +306,14 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     stored_hash = user.password_hash if user else dummy_password_hash
     password_valid = verify_password(payload.password, stored_hash)
     if not user or not password_valid or not user.is_active:
-        record_audit(db, request, "auth.login_failed", actor=user, details={"reason": "invalid_credentials"})
+        locked_now = record_failed_login(identifier)
+        record_audit(
+            db,
+            request,
+            "auth.account_locked" if locked_now else "auth.login_failed",
+            actor=user,
+            details={"reason": "invalid_credentials", "lockout_triggered": locked_now},
+        )
         db.commit()
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -353,9 +370,11 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
                 details={"remaining_codes": len(remaining_hashes)},
             )
 
+    clear_failed_logins(identifier)
     access_token = issue_access_token(db, user, request)
     record_audit(db, request, "auth.login", actor=user, resource_type="session")
     db.commit()
+    _set_auth_cookies(response, access_token)
     return _token_response(user, access_token)
 
 
@@ -363,6 +382,7 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
     request: Request,
+    response: Response,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -373,6 +393,7 @@ def logout(
         _drop_session_fingerprint(session_id)
     record_audit(db, request, "auth.logout", actor=user, resource_type="session", resource_id=session_id)
     db.commit()
+    _clear_auth_cookies(response)
     return None
 
 
@@ -995,6 +1016,41 @@ def passkey_login_verify(
     return _token_response(user, access_token)
 
 
+class PasskeyRenameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_label: str = Field(min_length=1, max_length=120)
+
+
+# Updates an owned passkey's human-readable device label without altering its cryptographic material.
+@router.patch("/passkeys/{passkey_id}", response_model=PasskeyItemOut)
+def rename_my_passkey(
+    passkey_id: int,
+    payload: PasskeyRenameIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    passkey = db.get(UserPasskey, passkey_id)
+    if passkey is None or passkey.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Passkey not found.")
+    if passkey.revoked_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Revoked passkeys cannot be renamed.")
+    passkey.device_label = wa.sanitize_device_label(payload.device_label)
+    record_audit(
+        db,
+        request,
+        "auth.passkey.renamed",
+        actor=user,
+        resource_type="passkey",
+        resource_id=passkey.id,
+        details={"device_label": passkey.device_label},
+    )
+    db.commit()
+    db.refresh(passkey)
+    return _serialize_passkey(passkey)
+
+
 # Revokes an owned passkey after confirming the account retains active password login.
 @router.delete("/passkeys/{passkey_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_my_passkey(
@@ -1396,6 +1452,36 @@ def update_my_contact(
     db.commit()
     db.refresh(user)
     return user
+
+
+def _set_auth_cookies(response: Response, access_token: str) -> None:
+    if not getattr(settings, "csrf_cookie_enabled", True):
+        return
+    is_prod = str(settings.app_env).lower() in {"prod", "production", "staging"}
+    max_age = int(settings.access_token_minutes) * 60
+    response.set_cookie(
+        key=ACCESS_COOKIE_NAME,
+        value=access_token,
+        max_age=max_age,
+        httponly=True,
+        secure=is_prod,
+        samesite="lax",
+        path="/",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=secrets.token_urlsafe(24),
+        max_age=max_age,
+        httponly=False,
+        secure=is_prod,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    response.delete_cookie(key=ACCESS_COOKIE_NAME, path="/")
+    response.delete_cookie(key=CSRF_COOKIE_NAME, path="/")
 
 
 # Constructs a formatted dictionary response containing bearer access token and user metadata.

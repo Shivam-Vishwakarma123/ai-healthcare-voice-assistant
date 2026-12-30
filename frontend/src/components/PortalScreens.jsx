@@ -10,10 +10,13 @@ import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useAnimatedNumber } from "../hooks/useAnimatedNumber";
 import { AlertIcon, PhoneIcon, RefreshIcon, SparklesIcon } from "./NavIcons";
 import { apiDownloadBlob, apiRequest, formatMoney } from "../services/api";
+import { formatDoctorName } from "../utils/formatters";
 import { safeDownloadName, safeHttpUrl } from "../services/roleAccess";
 import { createIdempotencyKey, formatAppointmentDatePart, formatAppointmentDateTime, getISTDate } from "../services/appointments";
 import { getAppointmentPaymentAction, getAppointmentPaymentState } from "../services/appointmentPayments";
 import NotificationContactForm from "./NotificationContactForm";
+import LocationSearchBar from "./LocationSearchBar";
+import HospitalGeoEditor from "./HospitalGeoEditor";
 import { useToast } from "./ToastProvider";
 import {
   InlineSpinner,
@@ -897,7 +900,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
         body: JSON.stringify({
           patient_user_id: appointment.patient_user_id,
           appointment_id: appointment.id,
-          description: `Consultation fee for Dr. ${appointment.doctor_name || "Doctor"} (${appointment.specialty || "Clinic"})`,
+          description: `Consultation fee for ${formatDoctorName(appointment.doctor_name, { fallback: "Doctor" })} (${appointment.specialty || "Clinic"})`,
           amount_minor: appointment.fee_minor,
         }),
       }),
@@ -1315,6 +1318,44 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                       </div>
                     </div>
 
+                    {/* SLA Timeout Escalation & Reassign Queue (hospital_staff) */}
+                    {appointments.some((a) => a.acceptance_status === "sla_escalated" && a.status !== "cancelled" && a.status !== "completed") && (
+                      <div style={{ marginBottom: "1rem", padding: "0.85rem", borderRadius: "10px", border: "1px solid #d97706", background: "rgba(217,119,6,0.08)", display: "grid", gap: "0.6rem" }}>
+                        <strong style={{ fontSize: "0.9rem" }}>
+                          {hi ? "SLA समयसीमा से बाहर भुगतान बुकिंग (पुनः सौंपें)" : "SLA Timeout Escalations — Paid Bookings Needing Reassignment"}
+                        </strong>
+                        {appointments
+                          .filter((a) => a.acceptance_status === "sla_escalated" && a.status !== "cancelled" && a.status !== "completed")
+                          .map((escAppt) => {
+                            const candidates = (dashboard.doctors || []).filter(
+                              (d) => d.id !== escAppt.doctor_id && d.verification_status === "verified" && d.is_active,
+                            );
+                            return (
+                              <div key={escAppt.id} style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                                <span style={{ fontSize: "0.84rem" }}>
+                                  CV-{escAppt.id} · {escAppt.doctor_name} ({escAppt.specialty}) · {new Date(escAppt.scheduled_for).toLocaleString(hi ? "hi-IN" : "en-IN")}
+                                </span>
+                                {candidates.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="cv-button cv-button-secondary"
+                                    onClick={() => perform(
+                                      () => apiRequest(`/providers/appointments/${escAppt.id}/reassign`, token, {
+                                        method: "POST",
+                                        body: JSON.stringify({ new_doctor_id: candidates[0].id, reason: "Reassigned by clinic desk after SLA timeout." }),
+                                      }),
+                                      hi ? `डॉ. ${candidates[0].full_name} को सौंपा गया।` : `Reassigned to ${candidates[0].full_name}.`,
+                                    )}
+                                  >
+                                    {hi ? `${candidates[0].full_name} को सौंपें` : `Reassign → ${candidates[0].full_name}`}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
+
                     {/* Search Bar */}
                     <div style={{ marginBottom: "1rem" }}>
                       <input
@@ -1404,7 +1445,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                                   <div style={{ marginTop: "0.3rem", fontSize: "0.88rem" }}>
                                     <span><b>{hi ? "रोगी:" : "Patient:"}</b> {hi ? `रोगी #${appt.patient_user_id}` : `Patient #${appt.patient_user_id}`}</span>
                                     <span style={{ margin: "0 0.5rem", color: "var(--cv-border-soft)" }}>|</span>
-                                    <span><b>{hi ? "डॉक्टर:" : "Doctor:"}</b> {appt.doctor_name ? (/^dr\.?\s/i.test(appt.doctor_name) ? appt.doctor_name : `Dr. ${appt.doctor_name}`) : (hi ? "नियुक्त डॉक्टर" : "Assigned Doctor")} ({appt.specialty || (hi ? "क्लिनिक" : "Clinic")})</span>
+                                    <span><b>{hi ? "डॉक्टर:" : "Doctor:"}</b> {appt.doctor_name ? formatDoctorName(appt.doctor_name) : (hi ? "नियुक्त डॉक्टर" : "Assigned Doctor")} ({appt.specialty || (hi ? "क्लिनिक" : "Clinic")})</span>
                                     <span style={{ margin: "0 0.5rem", color: "var(--cv-border-soft)" }}>|</span>
                                     <span><b>{hi ? "शुल्क:" : "Fee:"}</b> {formatMoney(appt.fee_minor || 0)}</span>
                                   </div>
@@ -1576,7 +1617,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                     {dashboard.doctors?.length ? dashboard.doctors.map((doctor) => (
                       <div className="cv-review-row" key={doctor.id}>
                         <span>
-                          <strong>Dr. {doctor.full_name}</strong><br />
+                          <strong>{formatDoctorName(doctor.full_name)}</strong><br />
                           {doctor.specialties.join(", ")} · Status: {doctor.verification_status} · Fee: {formatMoney(doctor.fee_minor || 0)} · {doctor.schedules.length} {hi ? "समय-सारणी" : "schedule entries"}
                         </span>
                       </div>
@@ -1626,6 +1667,12 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                           {hi ? "बदलाव सेव करें" : "Save hospital details"}
                         </button>
                       </form>
+                      <HospitalGeoEditor
+                        hospital={dashboard.hospital}
+                        token={token}
+                        language={language}
+                        onUpdated={() => loadDashboard()}
+                      />
                       <form className="cv-card cv-form" onSubmit={addDoctor}>
                         <h2>{hi ? "डॉक्टर प्रोफ़ाइल जोड़ें" : "Step 1: Add a clinician profile"}</h2>
                         <label>{hi ? "पूरा नाम" : "Full name"}<input required minLength={2} value={newDoctor.full_name} onChange={(event) => setNewDoctor({ ...newDoctor, full_name: event.target.value })} /></label>
@@ -1917,7 +1964,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
           <p className="cv-subtle">
             {hi
               ? `अपॉइंटमेंट #${cancelTarget?.id} (${cancelTarget?.doctor_name || "Doctor"}) रद्द किया जा रहा है।`
-              : `Cancelling Visit #${cancelTarget?.id} with Dr. ${cancelTarget?.doctor_name || "Assigned Doctor"}.`}
+              : `Cancelling Visit #${cancelTarget?.id} with ${formatDoctorName(cancelTarget?.doctor_name, { fallback: "Assigned Doctor" })}.`}
           </p>
           <label>
             {hi ? "रद्द करने का कारण (वैकल्पिक)" : "Cancellation reason (optional)"}
@@ -1955,7 +2002,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
               : `Patient #${invoiceTarget?.patient_user_id} · Visit #${invoiceTarget?.id}`}
           </p>
           <div className="cv-dialog-summary-box">
-            <div><span>{hi ? "चिकित्सक" : "Clinician"}</span><strong>Dr. {invoiceTarget?.doctor_name || "Doctor"}</strong></div>
+            <div><span>{hi ? "चिकित्सक" : "Clinician"}</span><strong>{formatDoctorName(invoiceTarget?.doctor_name, { fallback: "Doctor" })}</strong></div>
             <div><span>{hi ? "विशेषज्ञता" : "Specialty"}</span><strong>{invoiceTarget?.specialty || "Clinic"}</strong></div>
             <div><span>{hi ? "आधिकारिक परामर्श शुल्क" : "Authoritative Fee"}</span><strong>{formatMoney(invoiceTarget?.fee_minor || 0)}</strong></div>
           </div>
@@ -1995,6 +2042,8 @@ export function CareDirectoryPage({
   const [bookingError, setBookingError] = useState("");
   const [activeModalProfile, setActiveModalProfile] = useState(null); // { type: "doctors" | "hospitals", id: string | number }
   const [query, setQuery] = useState("");
+  const [locationFilter, setLocationFilter] = useState({ country_code: "IN", postal_code: "", lat: null, lng: null, radius_km: 25 });
+  const [handoffContext, setHandoffContext] = useState(null);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [scheduledFor, setScheduledFor] = useState("");
   const bookingCommandRef = useRef(null);
@@ -2028,6 +2077,13 @@ export function CareDirectoryPage({
       const createParams = (offset) => {
         const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
         if (query.trim()) params.set("search", query.trim());
+        if (locationFilter.country_code) params.set("country_code", locationFilter.country_code);
+        if (locationFilter.postal_code?.trim()) params.set("postal_code", locationFilter.postal_code.trim());
+        if (locationFilter.lat != null && locationFilter.lng != null) {
+          params.set("lat", String(locationFilter.lat));
+          params.set("lng", String(locationFilter.lng));
+          params.set("radius_km", String(locationFilter.radius_km || 25));
+        }
         return params;
       };
       const [doctorPage, hospitalPage] = await Promise.all([
@@ -2058,7 +2114,7 @@ export function CareDirectoryPage({
     const controller = new AbortController();
     loadDirectory(controller.signal);
     return () => controller.abort();
-  }, [token, query, doctorOffset, hospitalOffset]);
+  }, [token, query, doctorOffset, hospitalOffset, locationFilter.country_code, locationFilter.postal_code, locationFilter.lat, locationFilter.lng, locationFilter.radius_km]);
 
   useEffect(() => {
     if (!preselectedDoctor || !canBook) return undefined;
@@ -2071,6 +2127,12 @@ export function CareDirectoryPage({
         setSelectedDoctor(full);
         setScheduledFor(preselectedDoctor.slotIso || "");
         setConsultationType(preselectedDoctor.consultationType || full?.consultation_types?.[0] || "in_person");
+        setHandoffContext({
+          conversation_id: preselectedDoctor.conversationId || preselectedDoctor.conversation_id || null,
+          assessment_report_id: preselectedDoctor.assessmentReportId || preselectedDoctor.assessment_report_id || null,
+          triage_urgency: preselectedDoctor.triageUrgency || preselectedDoctor.triage_urgency || null,
+          specialty_hint: preselectedDoctor.specialtyHint || preselectedDoctor.specialty_hint || full?.specialty || null,
+        });
         setBookingError("");
         setNotice("");
       } catch {
@@ -2207,6 +2269,10 @@ export function CareDirectoryPage({
         scheduled_for: scheduledFor,
         consultation_type: consultationType,
         notes: notes.trim() || null,
+        ...(handoffContext?.conversation_id ? { conversation_id: Number(handoffContext.conversation_id) } : {}),
+        ...(handoffContext?.assessment_report_id ? { assessment_report_id: Number(handoffContext.assessment_report_id) } : {}),
+        ...(handoffContext?.triage_urgency ? { triage_urgency: handoffContext.triage_urgency } : {}),
+        ...(handoffContext?.specialty_hint ? { specialty_hint: handoffContext.specialty_hint } : {}),
       };
       const fingerprint = JSON.stringify(booking);
       if (bookingCommandRef.current?.fingerprint !== fingerprint) {
@@ -2255,6 +2321,11 @@ export function CareDirectoryPage({
       {directoryError && <InlineError message={directoryError} onRetry={() => loadDirectory()} />}
       {bookingError && !selectedDoctor && <InlineError message={bookingError} />}
       {notice && <div className="cv-success" role="status">{notice}</div>}
+      <LocationSearchBar
+        value={locationFilter}
+        onChange={(next) => { setLocationFilter(next); setDoctorOffset(0); setHospitalOffset(0); }}
+        language={language}
+      />
       <label className="cv-search">
         <span aria-hidden="true">⌕</span>
         <span className="cv-sr-only">{hi ? "नाम, विशेषज्ञता या शहर से खोजें" : "Search by name, specialty, or location"}</span>
@@ -2301,9 +2372,25 @@ export function CareDirectoryPage({
                 <div className="cv-doctor-name"><h3>{doctor.full_name}</h3><span className={`cv-verification ${doctor.verified ? "" : "unverified"}`}>{doctor.verified ? (hi ? "सत्यापित" : "Verified") : (hi ? "असत्यापित" : "Not verified")}</span></div>
                 <p className="cv-specialty">{(doctor.specialties || [doctor.specialty]).join(" · ")}</p>
                 <p className="cv-location">{doctor.hospital_name || (hi ? "स्वतंत्र प्रदाता" : "Independent provider")}</p>
-                <div className="cv-doctor-meta"><span>{doctor.languages?.join(", ") || (hi ? "भाषाएँ सूचीबद्ध नहीं" : "Languages not listed")}</span><strong>{formatMoney(doctor.fee_minor)}</strong></div>
+                <div className="cv-doctor-meta">
+                  <span>{doctor.languages?.join(", ") || (hi ? "भाषाएँ सूचीबद्ध नहीं" : "Languages not listed")}</span>
+                  <strong>{doctor.fee_formatted || formatMoney(doctor.fee_minor, doctor.currency_code || "INR")}</strong>
+                </div>
+                {(doctor.distance_km != null || doctor.postal_match_level) && (
+                  <p className="cv-subtle" style={{ margin: "2px 0", fontSize: "0.78rem" }}>
+                    {doctor.distance_km != null ? `~${doctor.distance_km} km (straight-line)` : `Postal match: ${doctor.postal_code}`}
+                  </p>
+                )}
                 <p className="cv-subtle">{doctor.consultation_types?.map((item) => item.replaceAll("_", " ")).join(" · ")}</p>
                 <div className="cv-card-actions">
+                  {doctor.google_maps_directions_url && (
+                    <a
+                      className="cv-button cv-button-quiet"
+                      href={doctor.google_maps_directions_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >{hi ? "मैप" : "Directions"}</a>
+                  )}
                   <button
                     className="cv-button cv-button-quiet"
                     type="button"
@@ -2322,9 +2409,21 @@ export function CareDirectoryPage({
               <article className="cv-hospital-card" key={hospital.id}>
                 <span className="cv-hospital-icon" aria-hidden="true">⌂</span>
                 <div><div className="cv-doctor-name"><h3>{hospital.name}</h3><span className={`cv-verification ${hospital.verified ? "" : "unverified"}`}>{hospital.verified ? (hi ? "सत्यापित" : "Verified") : (hi ? "असत्यापित" : "Not verified")}</span></div>
-                  <p className="cv-location">{hospital.city}, {hospital.state}</p><p className="cv-specialty">{hospital.departments}</p>
+                  <p className="cv-location">
+                    {hospital.city}, {hospital.state}{hospital.postal_code ? ` · ${hospital.postal_code}` : ""}
+                    {hospital.distance_km != null ? ` · ~${hospital.distance_km} km` : ""}
+                  </p>
+                  <p className="cv-specialty">{hospital.departments}</p>
                   {hospital.description && <p className="cv-subtle">{hospital.description}</p>}
                   <div className="cv-card-actions">
+                    {hospital.google_maps_directions_url && (
+                      <a
+                        className="cv-button cv-button-quiet"
+                        href={hospital.google_maps_directions_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >{hi ? "दिशा-निर्देश" : "Directions"}</a>
+                    )}
                     <button
                       className="cv-button cv-button-quiet"
                       type="button"
@@ -2627,11 +2726,29 @@ export function AppointmentsPage({ token, language = "en", user, patient, recent
           })()}
         </div>
         <span className={`cv-status cv-status-${appointment.status}`}>{statusLabel(appointment.status)}</span>
+        {appointment.acceptance_status && appointment.acceptance_status !== "not_required" && (
+          <span className="cv-status" style={{ fontSize: "0.72rem", marginLeft: "0.25rem" }}>
+            {appointment.acceptance_status === "pending_acceptance"
+              ? (hi ? "डॉक्टर की स्वीकृति प्रतीक्षित" : "Awaiting Doctor Acceptance")
+              : appointment.acceptance_status === "sla_escalated"
+              ? (hi ? "क्लिनिक डेस्क समीक्षा में" : "Escalated to Clinic Desk")
+              : appointment.acceptance_status === "refund_initiated"
+              ? (hi ? "रिफंड शुरू" : "Refund Initiated")
+              : appointment.acceptance_status === "accepted"
+              ? (hi ? "डॉक्टर द्वारा स्वीकृत" : "Doctor Accepted")
+              : appointment.acceptance_status}
+          </span>
+        )}
         {user?.role === "patient" && <div className="cv-appointment-payment" aria-label={hi ? "भुगतान स्थिति" : "Payment status"}>
-          <span className="cv-appointment-fee">{hi ? "परामर्श शुल्क" : "Consultation fee"}: {formatMoney(appointment.fee_minor)}</span>
+          <span className="cv-appointment-fee">{hi ? "परामर्श शुल्क" : "Consultation fee"}: {appointment.fee_formatted || formatMoney(appointment.fee_minor, appointment.currency_code || "INR")}</span>
           {paymentState === "paid" ? <span className="cv-status cv-status-paid">{appointment.payment_is_demo ? (hi ? "डेमो भुगतान · वास्तविक भुगतान नहीं" : "DEMO paid · not a real payment") : (hi ? "भुगतान हुआ" : "Paid")}</span> : ["refunded", "partially_refunded"].includes(paymentState) ? <span className="cv-status">{paymentState === "refunded" ? (hi ? "रिफंड हुआ" : "Refunded") : (hi ? "आंशिक रिफंड" : "Partially refunded")}</span> : paymentState === "invoice_cancelled" ? <span className="cv-subtle">{hi ? "इनवॉइस रद्द" : "Invoice cancelled"}</span> : paymentAction ? <><span className="cv-subtle">{paymentState === "pending" ? (hi ? "भुगतान लंबित" : "Payment pending") : paymentState === "failed" ? (hi ? "भुगतान विफल" : "Payment failed") : paymentState === "cancelled" ? (hi ? "भुगतान रद्द" : "Payment cancelled") : (hi ? "भुगतान बाकी" : "Payment due")}</span><button className={`cv-button ${paymentAction === "pay" ? "cv-button-primary" : "cv-button-quiet"}`} type="button" disabled={paymentAction === "check_status" ? loading : paymentStartId !== null} onClick={() => paymentAction === "check_status" ? loadAppointments() : startAppointmentPayment(appointment)}>{paymentAction === "check_status" ? (loading ? (hi ? "जाँच रहे हैं…" : "Checking…") : (hi ? "भुगतान स्थिति जाँचें" : "Check payment status")) : paymentStartId === appointment.id ? (hi ? "तैयार हो रहा है…" : "Preparing…") : paymentAction === "retry" ? (hi ? "फिर भुगतान करें" : "Retry payment") : (hi ? "अभी भुगतान करें" : "Pay now")}</button></> : <span className="cv-subtle">{paymentState === "not_due" ? (appointment.payment_block_reason === "past" ? (hi ? "बीते हुए अपॉइंटमेंट के लिए भुगतान उपलब्ध नहीं है" : "Payment unavailable for a past appointment") : appointment.payment_block_reason === "cancelled" ? (hi ? "रद्द अपॉइंटमेंट के लिए भुगतान उपलब्ध नहीं है" : "Payment unavailable for a cancelled appointment") : (hi ? "इस अपॉइंटमेंट के लिए नया भुगतान उपलब्ध नहीं है" : "New payment is unavailable for this appointment")) : (hi ? "क्लिनिक का इनवॉइस अभी जारी नहीं हुआ" : "Clinic invoice not issued yet")}</span>}
         </div>}
         <div className="cv-appointment-actions">
+          {appointment.google_maps_directions_url && (
+            <a className="cv-button cv-button-quiet" href={appointment.google_maps_directions_url} target="_blank" rel="noopener noreferrer">
+              {hi ? "मैप" : "Directions"}
+            </a>
+          )}
           <button className="cv-button cv-button-quiet cv-button-download" type="button" onClick={() => downloadAppointmentSlip(appointment.id)} title="Download appointment confirmation slip PDF">
             📄 {hi ? "स्लिप (PDF)" : "Slip (PDF)"}
           </button>

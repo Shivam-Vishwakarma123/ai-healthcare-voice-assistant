@@ -34,6 +34,12 @@ from app.models.clinical import (
     Prescription,
     PrescriptionItem,
 )
+from app.models.platform_geo_ops import (
+    ClinicalAccessLog,
+    NotificationOutbox,
+    PostalCentroid,
+    PreVisitIntakePacket,
+)
 
 __all__ = [
     "Appointment",
@@ -48,6 +54,7 @@ __all__ = [
     "AuthSession",
     "CareEscalation",
     "CareReminder",
+    "ClinicalAccessLog",
     "ClinicPilotConfig",
     "ClinicalNote",
     "ConsentLedgerEntry",
@@ -62,14 +69,17 @@ __all__ = [
     "MedicalDocument",
     "MedicalReport",
     "NotificationDelivery",
+    "NotificationOutbox",
     "Patient",
     "PatientAllergy",
     "PatientVital",
     "PasswordResetToken",
     "Payment",
     "PaymentWebhookEvent",
+    "PostalCentroid",
     "Prescription",
     "PrescriptionItem",
+    "PreVisitIntakePacket",
     "Refund",
     "User",
     "UserPasskey",

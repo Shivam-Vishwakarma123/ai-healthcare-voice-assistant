@@ -23,6 +23,32 @@ class Settings(BaseSettings):
     smtp_starttls: bool = True
     sms_api_url: str = ""
     sms_api_token: str = ""
+    # India-first & globally extensible country policy, HTTPS email API, and TRAI DLT / global SMS
+    default_country_code: str = "IN"
+    enabled_countries: str = "IN"
+    geo_lookup_timeout_ms: int = 400
+    email_provider: str = "none"  # none | resend | brevo | zeptomail | ses | smtp
+    email_api_key: str = ""
+    email_api_base_url: str = ""
+    email_from: str = ""
+    sms_provider: str = "none"  # none | msg91 | fast2sms | twilio | webhook
+    msg91_authkey: str = ""
+    msg91_flow_url: str = "https://control.msg91.com/api/v5/flow"
+    fast2sms_api_key: str = ""
+    fast2sms_sender_id: str = ""
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_messaging_service_sid: str = ""
+    twilio_from_number: str = ""
+    dlt_entity_id: str = ""
+    dlt_sender_id: str = ""
+    dlt_template_id_appt_paid_doctor: str = ""
+    dlt_template_id_appt_confirmed: str = ""
+    dlt_template_id_appt_rejected: str = ""
+    dlt_template_id_appt_rescheduled: str = ""
+    dlt_template_id_sla_escalated: str = ""
+    sms_dlr_webhook_secret: str = ""
+    maintenance_sweep_token: str = ""
     app_public_url: str = "http://localhost:3000"
     webauthn_rp_id: str = "localhost"
     webauthn_rp_name: str = "CareVoice Health"
@@ -36,6 +62,8 @@ class Settings(BaseSettings):
     ai_enabled: bool = True
     ai_provider: str | None = None
     ai_model: str | None = None
+    ai_fast_model: str = ""
+    ai_reasoning_effort: str = "low"
     ai_api_key: str | None = None
     ai_base_url: str | None = None
     ai_timeout_seconds: float | None = None
@@ -43,6 +71,13 @@ class Settings(BaseSettings):
     ai_temperature: float | None = None
     ai_embedding_provider: str | None = None
     ai_embedding_model: str | None = None
+    valkey_url: str = ""
+    semantic_cache_ttl_seconds: int = 300
+    csrf_cookie_enabled: bool = True
+    auth_lockout_threshold: int = 5
+    auth_lockout_seconds: int = 900
+    llm_max_concurrent_streams: int = 4
+    llm_user_requests_per_min: int = 25
 
     llm_provider: str = "ollama"
     llm_api_key: str = ""
@@ -221,6 +256,14 @@ class Settings(BaseSettings):
             sms_url = urlsplit(self.sms_api_url)
             if sms_url.scheme != "https" or not sms_url.netloc or sms_url.username or sms_url.password:
                 raise ValueError("SMS_API_URL must be an HTTPS URL without embedded credentials.")
+        self.email_provider = (self.email_provider or "none").strip().lower()
+        if self.email_provider not in {"none", "resend", "brevo", "zeptomail", "ses", "smtp"}:
+            raise ValueError("EMAIL_PROVIDER must be none, resend, brevo, zeptomail, ses, or smtp.")
+        self.sms_provider = (self.sms_provider or "none").strip().lower()
+        if self.sms_provider not in {"none", "msg91", "fast2sms", "twilio", "webhook"}:
+            raise ValueError("SMS_PROVIDER must be none, msg91, fast2sms, twilio, or webhook.")
+        if not 50 <= self.geo_lookup_timeout_ms <= 5000:
+            raise ValueError("GEO_LOOKUP_TIMEOUT_MS must be between 50 and 5000.")
         return self
 
     # Ensures provider recommendation scoring weights fall within normalized boundaries.

@@ -96,6 +96,15 @@ class ClinicPilotConfig(Base):
     onboarding_checklist_json: Mapped[dict[str, bool]] = mapped_column(
         JSON, nullable=False, default=lambda: dict(DEFAULT_ONBOARDING_CHECKLIST)
     )
+    doctor_acceptance_sla_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=60, server_default="60"
+    )
+    urgent_acceptance_sla_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default="30"
+    )
+    auto_refund_grace_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=60, server_default="60"
+    )
     updated_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -177,12 +186,14 @@ class ConsentLedgerEntry(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    purpose: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    purpose: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     policy_version: Mapped[str] = mapped_column(String(32), nullable=False, default="2026-12-v1")
     granted: Mapped[bool] = mapped_column(Boolean, nullable=False)
     channel: Mapped[str] = mapped_column(String(32), nullable=False, default="web_portal")
     ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     notes: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    hi_types_json: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

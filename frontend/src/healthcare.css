@@ -188,7 +188,7 @@
     --primary-color-hover: #34d399;
     --primary-color-light: rgb(16 185 129 / 16%);
     --primary-color-faint: rgb(16 185 129 / 10%);
-    --primary-color-contrast: #042318;
+    --primary-color-contrast: #021714;
 
     --secondary-color: #6ee7b7;
     --secondary-color-dark: #064e3b;
@@ -238,8 +238,8 @@
     --color-warning-border: #78350f;
 
     --color-success: #10b981;
-    --color-success-text: #86efac;
-    --color-success-surface: #123128;
+    --color-success-text: #6ee7b7;
+    --color-success-surface: #0d312a;
     --color-success-border: #1e604c;
 
     --color-info: #38bdf8;
@@ -4641,19 +4641,64 @@ html[lang="hi"] .cv-sidebar .cv-nav-label {
 }
 
 .cv-doctor-book-btn {
-  padding: 5px 10px;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0.5rem 0.9rem;
+  font-size: 13px;
   font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
   background: var(--cv-accent);
   color: var(--cv-accent-fg);
-  border: none;
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, transform 0.12s ease, background-color 0.15s ease;
 }
 
-.cv-doctor-book-btn:hover {
-  opacity: 0.9;
+.cv-doctor-book-btn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.cv-doctor-book-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.cv-doctor-book-btn:disabled,
+.cv-doctor-book-btn.is-completed {
+  background: var(--color-success-surface);
+  color: var(--color-success-text);
+  border-color: var(--color-success-border);
+  opacity: 1;
+  cursor: default;
+}
+
+.cv-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cv-inline-actions .cv-button,
+.cv-inline-actions .cv-btn,
+.cv-inline-actions .cv-doctor-book-btn {
+  min-height: 40px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .cv-source-licence {

@@ -1,11 +1,15 @@
+import hmac
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.auth.security import get_current_user
+from app.core.config import settings
 from app.core.database import get_db
+from app.models.platform_geo_ops import NotificationOutbox
 from app.models.security import NotificationDelivery
 from app.models.user import User
 from app.schemas.patient import PatientNotificationPage, PatientNotificationRead
@@ -99,3 +103,42 @@ def mark_all_notifications_read(
     )
     db.commit()
     return {"updated": int(result.rowcount or 0), "unread_count": 0}
+
+
+class SmsDlrPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    provider_message_id: str = Field(min_length=1, max_length=128)
+    delivery_status: str = Field(min_length=2, max_length=32)  # delivered | failed | undelivered
+    error_code: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/webhooks/sms-dlr")
+def sms_dlr_webhook(
+    payload: SmsDlrPayload,
+    dlr_secret: str | None = Header(default=None, alias="X-SMS-DLR-Secret"),
+    db: Session = Depends(get_db),
+):
+    """Idempotent Delivery Report (DLR) webhook receiver (persists status beyond MSG91 3-day logs)."""
+    configured_secret = (settings.sms_dlr_webhook_secret or "").strip()
+    if configured_secret:
+        if not dlr_secret or not hmac.compare_digest(configured_secret, dlr_secret):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid DLR webhook secret.")
+    row = db.scalar(
+        select(NotificationOutbox).where(
+            NotificationOutbox.provider_message_id == payload.provider_message_id.strip()
+        )
+    )
+    if row is None:
+        return {"matched": False}
+    norm = payload.delivery_status.strip().lower()
+    if norm in {"delivered", "sent"}:
+        row.status = "sent"
+        row.last_error_code = None
+        if row.sent_at is None:
+            row.sent_at = datetime.now(timezone.utc)
+    elif norm in {"failed", "undelivered", "rejected", "expired"}:
+        row.status = "failed_permanent"
+        row.last_error_code = (payload.error_code or norm)[:128]
+    db.commit()
+    return {"matched": True, "outbox_id": row.id, "status": row.status}

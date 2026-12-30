@@ -2573,9 +2573,16 @@
   color: var(--cv-accent-fg);
 }
 
-.cv-assistant-slot-pill.is-booked,
-.cv-assistant-slot-pill:disabled {
-  opacity: 0.65;
+.cv-assistant-slot-pill.is-booked {
+  opacity: 1;
+  cursor: default;
+  border-color: var(--color-success-border);
+  background: var(--color-success-surface);
+  color: var(--color-success-text);
+}
+
+.cv-assistant-slot-pill:disabled:not(.is-booked) {
+  opacity: 0.72;
   cursor: not-allowed;
   border-color: var(--cv-border-control);
   background: var(--cv-surface-soft);

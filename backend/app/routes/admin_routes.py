@@ -1,8 +1,11 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+import hmac
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.config import settings
+from app.core.country_registry import DEFAULT_COUNTRY_CODE, get_enabled_country_codes, list_country_profiles
 from app.core.email_validation import normalize_email
 from app.core.validators import (
     strip_full_name as normalize_full_name,
@@ -666,3 +669,198 @@ async def create_faq_gap_draft(
     )
     db.commit()
     return draft
+
+
+# ---------------- Global Geo, TRAI DLT, Outbox & DPDP 2025 Readiness Diagnostics ----------------
+
+@router.get("/readiness/geo-messaging")
+def get_geo_messaging_readiness(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Non-secret readiness scorecard for geolocation, country registry, HTTPS email, TRAI DLT, outbox, and DPDP logs.
+
+    STRICT SECURITY INVARIANT: ZERO API keys, auth tokens, passwords, raw recipient emails/phones, or DB URLs.
+    """
+    from app.models.platform_geo_ops import ClinicalAccessLog, NotificationOutbox, PostalCentroid
+    from app.services.messaging_service import DLT_TEMPLATE_SPECS
+
+    hospital_id = _admin_hospital(user)
+
+    centroid_rows = db.execute(
+        select(PostalCentroid.country_code, func.count(PostalCentroid.id)).group_by(PostalCentroid.country_code)
+    ).all()
+    centroids_by_country = {cc: int(cnt) for cc, cnt in centroid_rows}
+
+    hosp_q = select(Hospital)
+    if hospital_id is not None:
+        hosp_q = hosp_q.where(Hospital.id == hospital_id)
+    hospitals = list(db.scalars(hosp_q).all())
+    geocoded_hospitals = sum(1 for h in hospitals if h.latitude is not None and h.longitude is not None)
+    missing_postal_hospitals = sum(1 for h in hospitals if not h.postal_code)
+
+    outbox_q = select(NotificationOutbox.status, func.count(NotificationOutbox.id))
+    if hospital_id is not None:
+        outbox_q = outbox_q.where(NotificationOutbox.hospital_id == hospital_id)
+    outbox_counts = {st: int(cnt) for st, cnt in db.execute(outbox_q.group_by(NotificationOutbox.status)).all()}
+
+    dlq_q = select(NotificationOutbox).where(NotificationOutbox.status.in_(["failed_permanent", "retry_scheduled"]))
+    if hospital_id is not None:
+        dlq_q = dlq_q.where(NotificationOutbox.hospital_id == hospital_id)
+    dlq_rows = list(db.scalars(dlq_q.order_by(NotificationOutbox.updated_at.desc()).limit(25)).all())
+
+    sla_q = select(Appointment.acceptance_status, func.count(Appointment.id))
+    if hospital_id is not None:
+        sla_q = sla_q.where(Appointment.hospital_id == hospital_id)
+    sla_counts = {st: int(cnt) for st, cnt in db.execute(sla_q.group_by(Appointment.acceptance_status)).all()}
+
+    access_log_q = select(func.count(ClinicalAccessLog.id))
+    if hospital_id is not None:
+        access_log_q = access_log_q.where(ClinicalAccessLog.hospital_id == hospital_id)
+    access_log_count = int(db.scalar(access_log_q) or 0)
+
+    email_provider = (settings.email_provider or "none").strip().lower()
+    effective_email_provider = "smtp" if (email_provider == "none" and settings.smtp_host and settings.smtp_from_email) else email_provider
+    email_api_configured = (
+        bool(settings.email_api_key and settings.email_from)
+        if effective_email_provider in {"resend", "brevo", "zeptomail", "ses"}
+        else bool(settings.smtp_host and settings.smtp_from_email)
+    )
+    smtp_cloud_warning = effective_email_provider == "smtp"
+
+    dlt_templates_configured = {
+        "appt_paid_doctor": bool(settings.dlt_template_id_appt_paid_doctor),
+        "appt_confirmed": bool(settings.dlt_template_id_appt_confirmed),
+        "appt_rejected": bool(settings.dlt_template_id_appt_rejected),
+        "appt_rescheduled": bool(settings.dlt_template_id_appt_rescheduled),
+        "sla_escalated": bool(settings.dlt_template_id_sla_escalated),
+    }
+
+    return {
+        "country_registry": {
+            "default_country_code": DEFAULT_COUNTRY_CODE,
+            "enabled_countries": list(get_enabled_country_codes()),
+            "profiles": list_country_profiles(include_disabled=True),
+        },
+        "geolocation": {
+            "centroids_by_country": centroids_by_country,
+            "total_centroids": sum(centroids_by_country.values()),
+            "total_hospitals_in_scope": len(hospitals),
+            "geocoded_hospitals": geocoded_hospitals,
+            "missing_coordinates_count": len(hospitals) - geocoded_hospitals,
+            "missing_postal_count": missing_postal_hospitals,
+            "spatial_engine": "composite_btree_bbox_plus_haversine_zero_postgis",
+            "attribution": "GeoNames (www.geonames.org, CC BY 4.0)",
+        },
+        "email_delivery": {
+            "provider": effective_email_provider,
+            "configured": email_api_configured,
+            "https_port_443_safe": effective_email_provider in {"resend", "brevo", "zeptomail", "ses"},
+            "render_smtp_block_warning": smtp_cloud_warning,
+        },
+        "sms_dlt": {
+            "provider": settings.sms_provider,
+            "entity_id_set": bool(settings.dlt_entity_id),
+            "sender_id_set": bool(settings.dlt_sender_id or settings.fast2sms_sender_id),
+            "msg91_authkey_set": bool(settings.msg91_authkey),
+            "fast2sms_key_set": bool(settings.fast2sms_api_key),
+            "twilio_configured": bool(settings.twilio_account_sid and settings.twilio_auth_token),
+            "templates_configured": dlt_templates_configured,
+            "dlr_webhook_secret_set": bool(settings.sms_dlr_webhook_secret),
+            "reference_templates": DLT_TEMPLATE_SPECS,
+        },
+        "outbox": {
+            "counts_by_status": outbox_counts,
+            "dlq_items": [
+                {
+                    "id": row.id,
+                    "channel": row.channel,
+                    "event_type": row.event_type,
+                    "country_code": row.country_code,
+                    "recipient_masked": row.recipient_masked,
+                    "status": row.status,
+                    "attempt_count": row.attempt_count,
+                    "provider_name": row.provider_name,
+                    "last_error_code": row.last_error_code,
+                    "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+                }
+                for row in dlq_rows
+            ],
+        },
+        "sla_protection": {
+            "appointments_by_acceptance_status": sla_counts,
+        },
+        "dpdp_2025": {
+            "clinical_access_logs_count": access_log_count,
+            "minimum_retention_days_in": 365,
+            "standalone_consent_purposes": [
+                "cross_hospital_history_sharing",
+                "ai_chat_doctor_sharing",
+                "transactional_sms_email_alerts",
+            ],
+        },
+    }
+
+
+@router.post("/outbox/{outbox_id}/retry")
+def admin_retry_outbox_item(
+    outbox_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if user.role != "platform_admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Platform administrator access is required.")
+    from app.services.outbox_service import drain_notification_outbox, retry_outbox_row
+
+    row = retry_outbox_row(db, outbox_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Outbox entry not found.")
+    drain_summary = drain_notification_outbox(db, limit=10)
+    record_audit(
+        db,
+        request,
+        "admin.outbox.retry",
+        actor=user,
+        resource_type="notification_outbox",
+        resource_id=outbox_id,
+    )
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "status": row.status, "drain_summary": drain_summary}
+
+
+@router.post("/maintenance/run-sweeps")
+def run_maintenance_sweeps(
+    request: Request,
+    maintenance_token: str | None = Header(default=None, alias="X-Maintenance-Token"),
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """Runs cold-start-proof SLA timeout sweep & transactional outbox drain.
+
+    Authorized via either matching X-Maintenance-Token (Render Cron) or platform_admin Bearer token.
+    """
+    from app.auth.security import get_current_user
+    from app.services.outbox_service import drain_notification_outbox
+    from app.services.sla_service import run_sla_timeout_sweep
+
+    authorized = False
+    configured_token = (settings.maintenance_sweep_token or "").strip()
+    if configured_token and maintenance_token and hmac.compare_digest(configured_token, maintenance_token):
+        authorized = True
+    elif authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        try:
+            actor = get_current_user(request=request, token=token, db=db)
+            if actor is not None and actor.is_active and actor.role == "platform_admin":
+                authorized = True
+        except Exception:
+            authorized = False
+    if not authorized:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Platform admin auth or valid X-Maintenance-Token required.")
+
+    sla_summary = run_sla_timeout_sweep(db, limit=50)
+    outbox_summary = drain_notification_outbox(db, limit=50)
+    db.commit()
+    return {"sla": sla_summary, "outbox": outbox_summary}

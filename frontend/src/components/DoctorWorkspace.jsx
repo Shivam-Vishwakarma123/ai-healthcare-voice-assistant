@@ -5,6 +5,7 @@ import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState, ScreenTitle } from "./PortalScreens";
 import { AmbientScribe } from "./AmbientScribe";
+import DoctorPreVisitBriefPanel from "./DoctorPreVisitBriefPanel";
 import Modal from "./Modal";
 import CareIcon from "./CareIcons";
 import { useToast } from "./ToastProvider";
@@ -666,6 +667,14 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                   </div>
                 </div>
               </div>
+
+              {/* Paid-Booking Acceptance Queue + Cross-Hospital Longitudinal Pre-Visit Brief */}
+              <DoctorPreVisitBriefPanel
+                token={token}
+                patientUserId={selectedPatientId}
+                language={language}
+                onAppointmentsChanged={loadWorkspace}
+              />
 
               {/* Today's Consultation Schedule & Intake Queue */}
               <div className="cv-card" style={{ padding: "1rem 1.125rem", marginBottom: 0 }}>
