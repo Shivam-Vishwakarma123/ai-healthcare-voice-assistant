@@ -103,7 +103,7 @@ button {
 }
 
 .card h3 {
-  font: 800 17px Manrope, sans-serif;
+  font: 800 17px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
   margin: 8px 0 10px;
   letter-spacing: -0.3px;
 }
@@ -153,7 +153,7 @@ button {
 }
 
 .metric > b {
-  font: 800 25px Manrope, sans-serif;
+  font: 800 25px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
   margin: 7px 0 5px;
 }
 
@@ -307,7 +307,7 @@ button {
 }
 
 .voice-card h2 {
-  font: 800 25px Manrope, sans-serif;
+  font: 800 25px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
   margin: 15px 0;
 }
 

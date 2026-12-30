@@ -531,7 +531,7 @@ export function PatientDashboard({ user, patient, token, onNavigate, language = 
           className="cv-card cv-onboarding-banner"
           role="region"
           aria-label={isHindi ? "प्रारंभिक स्वास्थ्य प्रोफ़ाइल सेटअप" : "Complete your health profile"}
-          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "16px", borderLeft: "4px solid var(--cv-accent, #059669)" }}
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "16px", borderLeft: "4px solid var(--cv-accent)" }}
         >
           <div>
             <strong>{isHindi ? "1-चरण सेटअप: अपनी स्वास्थ्य प्रोफ़ाइल पूरी करें" : "1-Step Setup: Complete Your Health Profile"}</strong>

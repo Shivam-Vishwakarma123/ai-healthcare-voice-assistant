@@ -18,6 +18,7 @@ export default function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef(null);
+  const dialogRef = useRef(null);
 
   const items = useMemo(() => {
     const navItems = getNavigationForRole(user?.role).map((nav) => ({
@@ -73,10 +74,14 @@ export default function CommandPalette({
 
   useEffect(() => {
     if (!isOpen) return undefined;
+    const previouslyFocused = document.activeElement;
     setQuery("");
     setActiveIndex(0);
     const t = window.setTimeout(() => inputRef.current?.focus(), 20);
-    return () => window.clearTimeout(t);
+    return () => {
+      window.clearTimeout(t);
+      previouslyFocused?.focus?.({ preventScroll: true });
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -97,6 +102,21 @@ export default function CommandPalette({
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
         setActiveIndex((prev) => (filtered.length ? (prev - 1 + filtered.length) % filtered.length : 0));
+      } else if (event.key === "Tab" && dialogRef.current) {
+        const focusables = [
+          ...dialogRef.current.querySelectorAll(
+            "button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex='-1'])"
+          ),
+        ];
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus?.({ preventScroll: true });
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus?.({ preventScroll: true });
+        }
       } else if (event.key === "Enter" && filtered[activeIndex]) {
         event.preventDefault();
         filtered[activeIndex].action();
@@ -119,6 +139,7 @@ export default function CommandPalette({
         }}
       >
         <div
+          ref={dialogRef}
           className="cv-cmdk-dialog"
           role="dialog"
           aria-modal="true"

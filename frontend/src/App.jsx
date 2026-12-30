@@ -1100,7 +1100,7 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
               {trustPopover === "profile" && (
                 <div className="cv-trust-popover" role="region" aria-label={hi ? "प्रोफ़ाइल गोपनीयता विवरण" : "Profile isolation details"}>
                   <strong>{hi ? "सख्त खाता अलगाव (RBAC)" : "Strict account-scoped isolation"}</strong>
-                  <p>{hi ? "प्रत्येक स्वास्थ्य प्रोफ़ाइल आपके `owner_user_id` से सर्वर स्तर पर सुरक्षित है। आपकी सहमति DPDP सहमति लेज़र में दर्ज होती है और आप कभी भी वापस ले सकते हैं।" : "Every health profile is isolated server-side by owner_user_id and role-based access control. Optional AI storage and recording consents live in your revocable consent ledger."}</p>
+                  <p>{hi ? "प्रत्येक स्वास्थ्य प्रोफ़ाइल आपके खाते (owner_user_id) से सर्वर स्तर पर सुरक्षित है। आपकी सहमति DPDP सहमति लेज़र में दर्ज होती है और आप कभी भी वापस ले सकते हैं।" : "Every health profile is isolated server-side by owner_user_id and role-based access control. Optional AI storage and recording consents live in your revocable consent ledger."}</p>
                 </div>
               )}
             </div>
@@ -1249,7 +1249,7 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
             <span className="cv-hero-kicker"><i aria-hidden="true" /> {hi ? "आपका सुरक्षित पोर्टल" : "YOUR PERSONAL CARE PORTAL"}</span>
             <h1>{isRegister ? (hi ? "अपनी देखभाल यात्रा शुरू करें।" : "Make space for better care.") : (hi ? "वापसी पर स्वागत है।" : "Welcome back to your care space.")}</h1>
             <p>{hi ? "आपकी देखभाल से जुड़ी सुविधाएँ एक ही खाते में।" : "Access your profile, appointments, and care directory through your clinic account."}</p>
-            <div className="cv-auth-side-note"><span aria-hidden="true">♡</span><p>For your privacy, use only information you intend to store in this development portal. Never delay emergency care.</p></div>
+            <div className="cv-auth-side-note"><span aria-hidden="true">♡</span><p>{hi ? "आपकी गोपनीयता के लिए, इस विकास पोर्टल में केवल सिंथेटिक जानकारी दर्ज करें। आपातकालीन देखभाल में कभी देरी न करें।" : "For your privacy, use only information you intend to store in this development portal. Never delay emergency care."}</p></div>
           </div>
           <form className="cv-auth-card" onSubmit={formSubmit}>
             <span className="eyebrow">{isRegister ? (hi ? "खाता पंजीकरण" : "ACCOUNT REGISTRATION") : isBootstrap ? (hi ? "एक बार का व्यवस्थापक सेटअप" : "ONE-TIME ADMINISTRATOR SETUP") : isResetRequest || isResetConfirm ? (hi ? "पासवर्ड रिकवरी" : "PASSWORD RECOVERY") : (hi ? "सुरक्षित साइन इन" : "SECURE SIGN IN")}</span>
@@ -1262,10 +1262,10 @@ function AuthScreen({ mode, setMode, auth, setAuth, setError, setNotice, busy, e
             {error && <div className="cv-error" role="alert">{error}</div>}
             {notice && <div className="cv-success" role="status">{notice}</div>}
             {(isRegister || isBootstrap) && <label>{hi ? "पूरा नाम" : "Full name"}<input autoComplete="name" required minLength={2} maxLength={120} value={auth.full_name} onChange={(event) => setAuth({ ...auth, full_name: event.target.value })} placeholder={hi ? "आपका पूरा नाम" : "Your full name"} /></label>}
-            {!isResetConfirm && <label>{isLogin ? (hi ? "उपयोगकर्ता नाम या ईमेल" : "Username or email") : (hi ? "ईमेल पता" : "Email address")}<input type={isLogin ? "text" : "email"} autoComplete={isLogin ? "username" : "email"} required maxLength={254} value={auth.email} onChange={(event) => setAuth({ ...auth, email: event.target.value })} placeholder={isLogin ? "Username or email address" : "you@example.com"} /></label>}
+            {!isResetConfirm && <label>{isLogin ? (hi ? "उपयोगकर्ता नाम या ईमेल" : "Username or email") : (hi ? "ईमेल पता" : "Email address")}<input type={isLogin ? "text" : "email"} autoComplete={isLogin ? "username" : "email"} required maxLength={254} value={auth.email} onChange={(event) => setAuth({ ...auth, email: event.target.value })} placeholder={isLogin ? (hi ? "उपयोगकर्ता नाम या ईमेल पता" : "Username or email address") : "you@example.com"} /></label>}
             {isBootstrap && <label>{hi ? "सेटअप टोकन" : "Setup token"}<input type="password" autoComplete="off" required minLength={32} maxLength={256} value={auth.bootstrap_token} onChange={(event) => setAuth({ ...auth, bootstrap_token: event.target.value })} /></label>}
             {isResetConfirm && !resetToken && <p className="cv-error" role="alert">{hi ? "रीसेट लिंक में टोकन नहीं है। कृपया नया लिंक माँगें।" : "The reset link has no token. Please request a new link."}</p>}
-            {(isLogin || isRegister || isResetConfirm || isBootstrap) && <label>{isResetConfirm ? (hi ? "नया पासवर्ड" : "New password") : (hi ? "पासवर्ड" : "Password")}<input type="password" autoComplete={isLogin ? "current-password" : "new-password"} required minLength={isBootstrap ? 12 : isRegister || isResetConfirm ? 10 : 1} maxLength={128} value={auth.password} onChange={(event) => setAuth({ ...auth, password: event.target.value })} placeholder={isLogin ? "Enter your password" : isBootstrap ? "12+ characters with upper/lowercase, number, and symbol" : (hi ? "कम से कम 10 अक्षर" : "At least 10 characters")} /></label>}
+            {(isLogin || isRegister || isResetConfirm || isBootstrap) && <label>{isResetConfirm ? (hi ? "नया पासवर्ड" : "New password") : (hi ? "पासवर्ड" : "Password")}<input type="password" autoComplete={isLogin ? "current-password" : "new-password"} required minLength={isBootstrap ? 12 : isRegister || isResetConfirm ? 10 : 1} maxLength={128} value={auth.password} onChange={(event) => setAuth({ ...auth, password: event.target.value })} placeholder={isLogin ? (hi ? "अपना पासवर्ड दर्ज करें" : "Enter your password") : isBootstrap ? (hi ? "12+ अक्षर, बड़े/छोटे अक्षर, अंक व चिह्न" : "12+ characters with upper/lowercase, number, and symbol") : (hi ? "कम से कम 10 अक्षर" : "At least 10 characters")} /></label>}
             {isBootstrap && <label>{hi ? "पासवर्ड की पुष्टि करें" : "Confirm password"}<input type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={auth.password_confirmation} onChange={(event) => setAuth({ ...auth, password_confirmation: event.target.value })} /></label>}
             {isLogin && auth._needsTotp && (
               <label>
@@ -1324,7 +1324,7 @@ function LanguageToggle({ language, setLanguage }) {
   return (
     <div className="cv-language-toggle" role="group" aria-label="Interface language">
       <button type="button" aria-pressed={language === "en"} onClick={() => setLanguage("en")}>EN</button>
-      <button type="button" aria-pressed={language === "hi"} onClick={() => setLanguage("hi")}>हि</button>
+      <button type="button" aria-pressed={language === "hi"} onClick={() => setLanguage("hi")}>हिं</button>
     </div>
   );
 }
@@ -1340,9 +1340,9 @@ function ThemeSelector({ theme, setTheme, language }) {
         value={theme}
         onChange={(event) => setTheme(event.target.value)}
       >
-        <option value="system">{hi ? "🌓 सिस्टम" : "🌓 Auto"}</option>
-        <option value="light">{hi ? "☀️ लाइट" : "☀️ Light"}</option>
-        <option value="dark">{hi ? "🌙 डार्क" : "🌙 Dark"}</option>
+        <option value="system">{hi ? "सिस्टम" : "Auto"}</option>
+        <option value="light">{hi ? "लाइट" : "Light"}</option>
+        <option value="dark">{hi ? "डार्क" : "Dark"}</option>
       </select>
     </label>
   );

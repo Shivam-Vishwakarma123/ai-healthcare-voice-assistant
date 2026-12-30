@@ -280,7 +280,12 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                   : "routine"
               }`}
             >
-              {result.urgency === "emergency" ? "🚨 Emergency" : result.urgency === "urgent" ? "⚠️ Urgent" : "ℹ️ Routine"}
+              <CareIcon name={result.urgency === "emergency" ? "alert" : result.urgency === "urgent" ? "alert" : "info"} size={13} />{" "}
+              {result.urgency === "emergency"
+                ? (hi ? "आपातकालीन" : "Emergency")
+                : result.urgency === "urgent"
+                ? (hi ? "अतिशीघ्र" : "Urgent")
+                : (hi ? "सामान्य" : "Routine")}
             </span>
             <strong>
               {result.urgency === "emergency"
@@ -344,7 +349,7 @@ export default function PublicTriage({ language = "en", onNavigate, onExploreSpe
                     href={`tel:${String(number).replace(/\D/g, "")}`}
                     className="cv-emergency-pill"
                   >
-                    📞 {number}
+                    <CareIcon name="phone" size={14} /> {number}
                   </a>
                 ))}
               </div>

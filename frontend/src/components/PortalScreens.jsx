@@ -1386,7 +1386,7 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                                   padding: "1rem 1.2rem",
                                   borderRadius: "8px",
                                   border: "1px solid var(--cv-border-soft)",
-                                  background: "var(--cv-surface-card)",
+                                  background: "var(--cv-surface)",
                                   flexWrap: "wrap",
                                   gap: "0.8rem",
                                 }}
@@ -1394,10 +1394,10 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                                 <div>
                                   <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
                                     <span style={{ fontWeight: "700", fontSize: "1rem" }}>
-                                      Visit #{appt.id}
+                                      {hi ? `विज़िट #${appt.id}` : `Visit #${appt.id}`}
                                     </span>
                                     <span style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)" }}>
-                                      {appt.scheduled_for ? new Date(appt.scheduled_for).toLocaleString() : "Date TBD"}
+                                      {appt.scheduled_for ? formatAppointmentDateTime(appt.scheduled_for, language) : (hi ? "तिथि तय नहीं" : "Date TBD")}
                                     </span>
                                     <span className={`cv-badge ${isConfirmed ? "cv-badge-signed-pill" : isScheduled ? "cv-badge-draft-pill" : "cv-badge-routine"}`}>
                                       {appt.status.toUpperCase()}
@@ -1408,16 +1408,16 @@ export function ProviderDashboardPage({ user, token, onUserUpdated, onQueueUpdat
                                   </div>
 
                                   <div style={{ marginTop: "0.3rem", fontSize: "0.88rem" }}>
-                                    <span><b>Patient:</b> Patient #{appt.patient_user_id}</span>
+                                    <span><b>{hi ? "रोगी:" : "Patient:"}</b> {hi ? `रोगी #${appt.patient_user_id}` : `Patient #${appt.patient_user_id}`}</span>
                                     <span style={{ margin: "0 0.5rem", color: "var(--cv-border-soft)" }}>|</span>
-                                    <span><b>Doctor:</b> Dr. {appt.doctor_name || "Assigned Doctor"} ({appt.specialty || "Clinic"})</span>
+                                    <span><b>{hi ? "डॉक्टर:" : "Doctor:"}</b> {appt.doctor_name ? (/^dr\.?\s/i.test(appt.doctor_name) ? appt.doctor_name : `Dr. ${appt.doctor_name}`) : (hi ? "नियुक्त डॉक्टर" : "Assigned Doctor")} ({appt.specialty || (hi ? "क्लिनिक" : "Clinic")})</span>
                                     <span style={{ margin: "0 0.5rem", color: "var(--cv-border-soft)" }}>|</span>
-                                    <span><b>Fee:</b> {formatMoney(appt.fee_minor || 0)}</span>
+                                    <span><b>{hi ? "शुल्क:" : "Fee:"}</b> {formatMoney(appt.fee_minor || 0)}</span>
                                   </div>
 
                                   {appt.invoice_id && (
                                     <div style={{ marginTop: "0.2rem", fontSize: "0.8rem", color: "var(--cv-success-text)" }}>
-                                      ✓ Invoiced (Invoice #{appt.invoice_id} • Status: {appt.invoice_status || "issued"})
+                                      {hi ? `इनवॉइस जारी (#${appt.invoice_id} • स्थिति: ${appt.invoice_status || "issued"})` : `Invoiced (Invoice #${appt.invoice_id} • Status: ${appt.invoice_status || "issued"})`}
                                     </div>
                                   )}
                                 </div>

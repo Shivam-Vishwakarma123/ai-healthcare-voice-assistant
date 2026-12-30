@@ -229,7 +229,7 @@
 .voice-layout .chat-card { padding: 20px; }
 
 .voice-card h2 {
-  font: 800 22px Manrope;
+  font: 800 22px var(--font-display, Manrope, "Noto Sans Devanagari", sans-serif);
   margin: 14px 0;
 }
 
@@ -1054,15 +1054,15 @@
   max-height: 38px;
   padding: 3px 10px 3px 14px;
   border-bottom: 1px solid var(--cv-border-soft);
-  background: var(--cv-surface-card);
-  color: var(--cv-text);
+  background: var(--cv-surface);
+  color: var(--cv-text-primary);
   font-size: 12px;
   line-height: 1.25;
   overflow: hidden;
 }
 
 .cv-prechat-chip.active {
-  background: color-mix(in srgb, var(--cv-accent, #0f766e) 8%, var(--cv-surface-card));
+  background: color-mix(in srgb, var(--cv-accent, #0f766e) 8%, var(--cv-surface));
 }
 
 .cv-prechat-chip-icon {
@@ -1097,7 +1097,7 @@
   border: 1px solid var(--cv-border-soft);
   border-radius: 999px;
   background: var(--cv-surface-soft);
-  color: var(--cv-text);
+  color: var(--cv-text-primary);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -1108,7 +1108,7 @@
 .cv-prechat-btn.on,
 .cv-prechat-btn-prep {
   border-color: var(--cv-accent, #0f766e);
-  background: color-mix(in srgb, var(--cv-accent, #0f766e) 14%, var(--cv-surface-card));
+  background: color-mix(in srgb, var(--cv-accent, #0f766e) 14%, var(--cv-surface));
   color: var(--cv-accent-text);
 }
 
@@ -1133,7 +1133,7 @@
 
 .cv-prechat-dismiss:hover {
   background: var(--cv-surface-soft);
-  color: var(--cv-text);
+  color: var(--cv-text-primary);
 }
 
 @media (max-width: 520px) {
@@ -1178,7 +1178,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px clamp(14px, 2.5vw, 28px);
+  padding: 10px clamp(12px, 2vw, 22px);
   display: flex;
   flex-direction: column;
 }
@@ -1192,8 +1192,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 2px 0;
+  gap: 8px;
+  padding: 0;
 }
 
 .cv-welcome-orb-row {
@@ -1201,36 +1201,36 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .voice-orb-stage.cv-orb-compact {
-  width: 72px;
-  height: 72px;
+  width: 56px;
+  height: 56px;
   margin: 0 auto;
 }
 
 .voice-orb-stage.cv-orb-compact .voice-orb {
-  width: 48px;
-  height: 48px;
+  width: 38px;
+  height: 38px;
 }
 
 .voice-orb-stage.cv-orb-compact .voice-orb-ring-mid {
-  inset: 7px;
+  inset: 5px;
 }
 
 .voice-orb-stage.cv-orb-compact .voice-eq-bars {
-  height: 20px;
-  gap: 2.5px;
+  height: 16px;
+  gap: 2px;
 }
 
 .voice-orb-stage.cv-orb-compact .voice-eq-bars span {
-  width: 3px;
+  width: 2.5px;
 }
 
 .cv-welcome-heading h2 {
-  margin: 4px 0 3px;
-  font: 800 clamp(18px, 2vw, 22px)/1.2 var(--font-display);
+  margin: 2px 0 2px;
+  font: 800 clamp(16.5px, 1.8vw, 19.5px)/1.18 var(--font-display);
   letter-spacing: -0.02em;
   color: var(--cv-text-primary);
 }
@@ -1238,15 +1238,15 @@
 .cv-welcome-heading p {
   margin: 0 auto;
   max-width: 620px;
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 11.5px;
+  line-height: 1.38;
   color: var(--cv-text-muted);
 }
 
 .cv-welcome-heading .voice-state-pill {
   margin: 0 auto;
-  padding: 3px 10px;
-  font-size: 10.5px;
+  padding: 2px 9px;
+  font-size: 10px;
 }
 
 /* Single Unified Starter Grid (6 clean workflow cards, zero clutter) */
@@ -1254,16 +1254,16 @@
   width: 100%;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .cv-starter-card {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
-  padding: 9px 11px;
-  border-radius: 11px;
+  padding: 7px 9px;
+  border-radius: 10px;
   border: 1px solid var(--cv-border);
   background: var(--cv-surface-soft);
   color: var(--cv-text-primary);

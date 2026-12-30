@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "../services/api";
 import { getUrgencyBadgeConfig } from "../services/assistantHelpers";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
@@ -197,16 +197,21 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
 
   useAutoRefresh(loadWorkspace, 30000, Boolean(token));
 
+  const loadWorkspaceRef = useRef(loadWorkspace);
+  useEffect(() => {
+    loadWorkspaceRef.current = loadWorkspace;
+  }, [loadWorkspace]);
+
   useEffect(() => {
     const onLiveEvent = (event) => {
       const kind = event?.detail?.event;
       if (kind === "appointment_updated" || kind === "vitals_anomaly" || kind === "notification_created") {
-        loadWorkspace();
+        loadWorkspaceRef.current?.();
       }
     };
     window.addEventListener("carevoice:live-event", onLiveEvent);
     return () => window.removeEventListener("carevoice:live-event", onLiveEvent);
-  }, [token]);
+  }, []);
 
   // Fetches comprehensive longitudinal record overview, allergies, and assessment reports for a selected patient.
   async function loadPatientDetails(patientId) {
@@ -671,38 +676,40 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
               <div className="cv-card" style={{ padding: "1.5rem" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.8rem" }}>
                   <div>
-                    <h3 style={{ margin: 0, fontSize: "1.2rem" }}>
-                      📅 {isHindi ? "आज की परामर्श अनुसूची" : "Today's Consultation Schedule & Intake Queue"}
+                    <h3 style={{ margin: 0, fontSize: "1.2rem", display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                      <CareIcon name="calendar" size={18} />
+                      <span>{isHindi ? "आज की परामर्श अनुसूची" : "Today's Consultation Schedule & Intake Queue"}</span>
                     </h3>
-                    <p style={{ margin: "0.3rem 0 0 0", fontSize: "0.88rem", color: "var(--cv-text-muted, #64748b)" }}>
+                    <p style={{ margin: "0.3rem 0 0 0", fontSize: "0.88rem", color: "var(--cv-text-muted)" }}>
                       {isHindi
                         ? "वास्तविक समय परामर्श कतार — एम्बिएंट स्क्राइब, क्लिनिकल नोट्स, और पर्चा लेखन 1-क्लिक में शुरू करें।"
                         : "Actionable consultation roster with direct 1-click clinical tools for documentation, ambient scribe, and prescribing."}
                     </p>
                   </div>
                   <button
+                    type="button"
                     className="cv-btn cv-btn-sm cv-btn-primary"
                     onClick={() => setActiveTab("scribe")}
                   >
-                    🎙️ {isHindi ? "एम्बिएंट स्क्राइब खोलें" : "Launch Ambient Scribe"}
+                    <CareIcon name="mic" size={14} /> {isHindi ? "एम्बिएंट स्क्राइब खोलें" : "Launch Ambient Scribe"}
                   </button>
                 </div>
 
                 {!workspace?.today_appointments || workspace.today_appointments.length === 0 ? (
-                  <div style={{ padding: "2rem 1rem", textAlign: "center", background: "var(--cv-surface-soft, rgba(0,0,0,0.02))", borderRadius: "10px", border: "1px dashed var(--cv-border-soft, #cbd5e1)" }}>
-                    <div style={{ fontSize: "2rem", marginBottom: "0.5rem" }}>📋</div>
+                  <div style={{ padding: "2rem 1rem", textAlign: "center", background: "var(--cv-surface-soft)", borderRadius: "10px", border: "1px dashed var(--cv-border-soft)" }}>
+                    <div style={{ marginBottom: "0.5rem", color: "var(--cv-text-muted)", display: "flex", justifyContent: "center" }}><CareIcon name="clipboard" size={28} /></div>
                     <h4 style={{ margin: "0 0 0.4rem 0" }}>{isHindi ? "आज कोई अपॉइंटमेंट निर्धारित नहीं है" : "No Consultations Scheduled for Today"}</h4>
-                    <p style={{ fontSize: "0.88rem", color: "var(--cv-text-muted, #64748b)", margin: "0 0 1rem 0" }}>
+                    <p style={{ fontSize: "0.88rem", color: "var(--cv-text-muted)", margin: "0 0 1rem 0" }}>
                       {isHindi
                         ? `आपके पास ${workspace?.assigned_patients?.length || 0} सौंपे गए मरीज हैं। आप नीचे दी गई सूची से किसी भी मरीज के रिकॉर्ड देख सकते हैं या एम्बिएंट स्क्राइब शुरू कर सकते हैं।`
                         : `You have ${workspace?.assigned_patients?.length || 0} assigned patients on record. Select an assigned patient below to review longitudinal history, author encounter notes, or formulate prescriptions.`}
                     </p>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem", justifyContent: "center" }}>
-                      <button className="cv-btn cv-btn-sm cv-btn-secondary" onClick={() => setActiveTab("patients")}>
-                        👥 {isHindi ? "सौंपे गए मरीज देखें" : "View Assigned Patients"}
+                      <button type="button" className="cv-btn cv-btn-sm cv-btn-secondary" onClick={() => setActiveTab("patients")}>
+                        <CareIcon name="users" size={14} /> {isHindi ? "सौंपे गए मरीज देखें" : "View Assigned Patients"}
                       </button>
-                      <button className="cv-btn cv-btn-sm cv-btn-outline" onClick={() => setActiveTab("protocols")}>
-                        ⚡ {isHindi ? "प्रोटोकॉल मॉनिटर" : "Clinical Protocol Monitor"}
+                      <button type="button" className="cv-btn cv-btn-sm cv-btn-outline" onClick={() => setActiveTab("protocols")}>
+                        <CareIcon name="zap" size={14} /> {isHindi ? "प्रोटोकॉल मॉनिटर" : "Clinical Protocol Monitor"}
                       </button>
                     </div>
                   </div>
@@ -730,18 +737,18 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                           <div style={{ textAlign: "center", minWidth: "70px", padding: "0.4rem 0.6rem", background: "var(--cv-accent-soft)", borderRadius: "6px" }}>
                             <div style={{ fontSize: "1.1rem", fontWeight: "800", color: "var(--cv-accent-strong)" }}>
                               {appt.appointment_time || appt.scheduled_for
-                                ? new Date(appt.appointment_time || appt.scheduled_for).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                                : "TODAY"}
+                                ? new Intl.DateTimeFormat(isHindi ? "hi-IN" : "en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(new Date(appt.appointment_time || appt.scheduled_for))
+                                : (isHindi ? "आज" : "TODAY")}
                             </div>
                             <small style={{ fontSize: "0.7rem", color: "var(--cv-accent-strong)", fontWeight: "600", textTransform: "uppercase" }}>
-                              {appt.is_virtual ? "Virtual" : "Clinic"}
+                              {appt.is_virtual ? (isHindi ? "ऑनलाइन" : "Virtual") : (isHindi ? "क्लिनिक" : "Clinic")}
                             </small>
                           </div>
                           <div>
                             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
                               <h4 style={{ margin: 0, fontSize: "1.05rem" }}>{appt.patient_name}</h4>
-                              <span style={{ fontSize: "0.78rem", color: "var(--cv-text-muted, #64748b)" }}>
-                                (Patient #{appt.patient_user_id})
+                              <span style={{ fontSize: "0.78rem", color: "var(--cv-text-muted)" }}>
+                                ({isHindi ? `रोगी #${appt.patient_user_id}` : `Patient #${appt.patient_user_id}`})
                               </span>
                               <span className={`cv-badge ${appt.status === "confirmed" ? "cv-badge-signed-pill" : "cv-badge-routine"}`}>
                                 {appt.status}
@@ -753,9 +760,9 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                                 </span>
                               )}
                             </div>
-                            <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted, #64748b)", marginTop: "0.2rem" }}>
-                              <b>Chief Complaint:</b> {appt.reason || "General Medical Consultation"}
-                              {appt.notes && <span> • <i>Notes: {appt.notes}</i></span>}
+                            <div style={{ fontSize: "0.85rem", color: "var(--cv-text-muted)", marginTop: "0.2rem" }}>
+                              <b>{isHindi ? "मुख्य शिकायत:" : "Chief Complaint:"}</b> {appt.reason || (isHindi ? "सामान्य चिकित्सा परामर्श" : "General Medical Consultation")}
+                              {appt.notes && <span> • <i>{isHindi ? "नोट्स:" : "Notes:"} {appt.notes}</i></span>}
                             </div>
                           </div>
                         </div>
@@ -862,10 +869,11 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
               {workspace?.recent_ai_assessments?.length > 0 && (
                 <div className="cv-card" style={{ padding: "1.5rem" }}>
                   <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.6rem", marginBottom: "1rem" }}>
-                    <h3 style={{ margin: 0, fontSize: "1.15rem" }}>
-                      📥 {isHindi ? "हालिया AI आकलन (समीक्षा हेतु)" : "Pending Pre-Consultation AI Triage Intake"}
+                    <h3 style={{ margin: 0, fontSize: "1.15rem", display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                      <CareIcon name="inbox" size={18} />
+                      <span>{isHindi ? "हालिया AI आकलन (समीक्षा हेतु)" : "Pending Pre-Consultation AI Triage Intake"}</span>
                     </h3>
-                    <button className="cv-btn cv-btn-xs cv-btn-outline" onClick={() => setActiveTab("inbox")}>
+                    <button type="button" className="cv-btn cv-btn-xs cv-btn-outline" onClick={() => setActiveTab("inbox")}>
                       {isHindi ? "सभी देखें" : "View All Inbox"} ({workspace.recent_ai_assessments.length}) →
                     </button>
                   </div>
@@ -887,23 +895,24 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                         >
                           <div>
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "6px" }}>
-                              <span style={{ fontSize: "0.8rem", color: "var(--cv-text-muted, #64748b)" }}>
-                                Patient: <b>{a.patient_name}</b>
+                              <span style={{ fontSize: "0.8rem", color: "var(--cv-text-muted)" }}>
+                                {isHindi ? "रोगी:" : "Patient:"} <b>{a.patient_name}</b>
                               </span>
                               <span className={`cv-badge ${badge.className}`} style={{ fontSize: "0.75rem", padding: "2px 8px" }}>
                                 {badge.icon} {badge.label}
                               </span>
                             </div>
                             <h4 style={{ margin: "0.4rem 0 0.3rem 0", fontSize: "0.98rem" }}>{a.title}</h4>
-                            <p style={{ margin: "0 0 0.8rem 0", fontSize: "0.85rem", color: "var(--cv-text-muted, #64748b)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                            <p style={{ margin: "0 0 0.8rem 0", fontSize: "0.85rem", color: "var(--cv-text-muted)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                               {a.summary}
                             </p>
                           </div>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--cv-border-soft, #e2e8f0)", paddingTop: "0.6rem" }}>
-                            <span style={{ fontSize: "0.75rem", color: "var(--cv-text-muted, #64748b)" }}>
-                              {new Date(a.created_at).toLocaleDateString()}
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--cv-border-soft)", paddingTop: "0.6rem" }}>
+                            <span style={{ fontSize: "0.75rem", color: "var(--cv-text-muted)" }}>
+                              {new Intl.DateTimeFormat(isHindi ? "hi-IN" : "en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }).format(new Date(a.created_at))}
                             </span>
                             <button
+                              type="button"
                               className="cv-btn cv-btn-xs cv-btn-primary"
                               onClick={() => {
                                 loadPatientDetails(a.patient_user_id);
@@ -916,7 +925,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                                 setActiveTab("notes");
                               }}
                             >
-                              ✍️ Create Note
+                              <CareIcon name="pen" size={13} /> {isHindi ? "नोट बनाएँ" : "Create Note"}
                             </button>
                           </div>
                         </div>
@@ -990,7 +999,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                             setActiveTab("notes");
                           }}
                         >
-                          ✍️ Write Note
+                          <CareIcon name="pen" size={13} /> Write Note
                         </button>
                         <button
                           className="cv-btn cv-btn-xs cv-btn-secondary"
@@ -1008,7 +1017,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                             setActiveTab("history");
                           }}
                         >
-                          📋 History
+                          <CareIcon name="clipboard" size={13} /> History
                         </button>
                       </div>
                     </div>
@@ -1085,7 +1094,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                       onClick={() => setActiveTab("scribe")}
                       style={{ fontSize: "0.85rem" }}
                     >
-                      🎙️ Open Ambient Scribe
+                      <CareIcon name="mic" size={14} /> Open Ambient Scribe
                     </button>
                     <button
                       type="button"
@@ -1093,7 +1102,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                       onClick={handleAIDraftNote}
                       disabled={savingNote || !selectedPatientId}
                     >
-                      ✨ AI Draft Note from Context
+                      <CareIcon name="sparkles" size={14} /> AI Draft Note from Context
                     </button>
                   </div>
                 </div>
@@ -1117,7 +1126,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                 <div className="cv-clinician-dictation-box" style={{ marginBottom: "1rem" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "6px" }}>
                     <label style={{ fontSize: "0.85rem", fontWeight: "bold", margin: 0 }}>
-                      🎙️ {isHindi ? "डॉक्टर वॉइस डिक्टेशन / संक्षिप्त नोट्स" : "Voice Dictation / Shorthand Findings (feeds AI SOAP Draft)"}
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><CareIcon name="mic" size={14} /> {isHindi ? "डॉक्टर वॉइस डिक्टेशन / संक्षिप्त नोट्स" : "Voice Dictation / Shorthand Findings (feeds AI SOAP Draft)"}</span>
                     </label>
                     <button
                       type="button"
@@ -1235,7 +1244,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                     disabled={savingNote || !noteForm.chief_complaint}
                   >
                     {savingNote && <InlineSpinner />}
-                    ✍️ Finalize & Electronically Sign Note
+                    <CareIcon name="pen" size={14} /> Finalize & Electronically Sign Note
                   </button>
                 </div>
               </div>
@@ -1247,7 +1256,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
             <div className="cv-card" style={{ padding: "1.5rem" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.2rem", flexWrap: "wrap", gap: "10px" }}>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: "1.2rem" }}>⚡ Clinical Protocol Monitor & Safety Boundaries</h3>
+                  <h3 style={{ margin: 0, fontSize: "1.2rem", display: "inline-flex", alignItems: "center", gap: "8px" }}><CareIcon name="zap" size={18} /> Clinical Protocol Monitor & Safety Boundaries</h3>
                   <p style={{ margin: "4px 0 0", fontSize: "0.85rem", color: "var(--cv-text-muted)" }}>
                     Automated clinical triage rule validation against WHO COVID-19 Awake Proning Guidelines, Dengue Plasma Leakage, Hypoglycemia Rule of 15, SNOOP Headache, and WHO ORS.
                   </p>
@@ -1733,7 +1742,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                     disabled={savingRx || !selectedPatientId}
                   >
                     {savingRx && <InlineSpinner />}
-                    💾 Save Draft
+                    <CareIcon name="save" size={14} /> Save Draft
                   </button>
                   <button
                     className="cv-btn cv-btn-primary"
@@ -1741,7 +1750,7 @@ export function DoctorWorkspace({ token, user, language = "en", onNavigate }) {
                     disabled={savingRx || !selectedPatientId}
                   >
                     {savingRx && <InlineSpinner />}
-                    ✍️ Finalize & Sign Prescription (Rx)
+                    <CareIcon name="pen" size={14} /> Finalize & Sign Prescription (Rx)
                   </button>
                 </div>
               </div>

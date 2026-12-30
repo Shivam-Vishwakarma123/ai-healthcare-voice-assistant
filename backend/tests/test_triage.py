@@ -128,16 +128,35 @@ def test_devanagari_emergency_symptoms_receive_emergency_guidance():
 
 
 def test_hindi_self_harm_receives_india_specific_crisis_guidance():
+    for crisis_text in (
+        "Mujhe khud ko nuksan pahunchane ka mann ho raha hai",
+        "मैं जीना नहीं चाहता",
+        "मैं जीना नहीं चाहती",
+        "मुझे जीने का मन नहीं है",
+        "zindagi khatam karni hai",
+    ):
+        response = TestClient(app).post(
+            "/api/v1/assistant/triage",
+            json={"text": crisis_text},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["urgency"] == "emergency", f"Failed on: {crisis_text}"
+        assert body["category"] == "mental_health", f"Failed on: {crisis_text}"
+        assert "Tele-MANAS 14416" in body["emergency_numbers"]
+        assert "112" in body["emergency_numbers"]
+
+
+def test_vomiting_blood_is_emergency():
     response = TestClient(app).post(
         "/api/v1/assistant/triage",
-        json={"text": "Mujhe khud ko nuksan pahunchane ka mann ho raha hai"},
+        json={"text": "I started vomiting blood twice"},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["urgency"] == "emergency"
-    assert body["category"] == "mental_health"
-    assert "Tele-MANAS 14416" in body["emergency_numbers"]
     assert "112" in body["emergency_numbers"]
+    assert "108" in body["emergency_numbers"]
 
 
 def test_ambiguous_symptoms_are_not_emergency():

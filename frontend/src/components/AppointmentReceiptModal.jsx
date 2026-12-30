@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
 import Modal from "./Modal";
-import { formatMoney, apiRequest } from "../services/api";
+import { formatMoney, apiDownloadBlob, apiRequest } from "../services/api";
+import { safeDownloadName } from "../services/roleAccess";
+import CareIcon from "./CareIcons";
 import { InlineSpinner } from "./Loaders";
-
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 // Accessible in-page receipt dialog displaying consultation fees, clinician/patient info, and download/print actions.
 export default function AppointmentReceiptModal({
@@ -84,27 +84,21 @@ export default function AppointmentReceiptModal({
     setDownloading(true);
     setDownloadError("");
     try {
-      // Primary: receipt PDF endpoint
-      let resp = await fetch(`${API_BASE}/billing/receipts/${invoiceId}/pdf`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      // Fallback: invoice PDF endpoint if receipt specific endpoint 404s
-      if (!resp.ok && resp.status === 404) {
-        resp = await fetch(`${API_BASE}/billing/invoices/${invoiceId}/pdf`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+      let result;
+      try {
+        result = await apiDownloadBlob(`/billing/receipts/${invoiceId}/pdf`, token);
+      } catch (err) {
+        if (err?.status === 404) {
+          result = await apiDownloadBlob(`/billing/invoices/${invoiceId}/pdf`, token);
+        } else {
+          throw err;
+        }
       }
 
-      if (!resp.ok) {
-        throw new Error(hi ? `डाउनलोड विफल रहा (${resp.status})` : `Download failed with status ${resp.status}`);
-      }
-
-      const blob = await resp.blob();
-      const objUrl = window.URL.createObjectURL(blob);
+      const objUrl = window.URL.createObjectURL(result.blob);
       const anchor = document.createElement("a");
       anchor.href = objUrl;
-      anchor.download = `receipt-${receiptId}.pdf`;
+      anchor.download = safeDownloadName(result.filename, `receipt-${receiptId}.pdf`);
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -209,7 +203,7 @@ export default function AppointmentReceiptModal({
             onClick={handleDownloadPdf}
             title={hi ? "सत्यापित PDF रसीद डाउनलोड करें" : "Download verified PDF receipt"}
           >
-            {downloading ? <InlineSpinner /> : "📥"} {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "PDF रसीद डाउनलोड" : "Download PDF receipt")}
+            {downloading ? <InlineSpinner /> : <CareIcon name="download" size={14} />} {downloading ? (hi ? "डाउनलोड हो रहा है…" : "Downloading…") : (hi ? "PDF रसीद डाउनलोड" : "Download PDF receipt")}
           </button>
 
           <button
@@ -219,7 +213,7 @@ export default function AppointmentReceiptModal({
             onClick={handlePrint}
             title={hi ? "रसीद प्रिंट करें" : "Print receipt"}
           >
-            🖨️ {hi ? "रसीद प्रिंट करें" : "Print receipt"}
+            <CareIcon name="printer" size={14} /> {hi ? "रसीद प्रिंट करें" : "Print receipt"}
           </button>
 
           <button

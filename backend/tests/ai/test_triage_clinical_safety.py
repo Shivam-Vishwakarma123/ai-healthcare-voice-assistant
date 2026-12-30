@@ -12,6 +12,7 @@ def test_cardiac_emergency_zero_miss():
         "Mujhe seene me bahut tez dard ho raha hai aur pasina aa raha hai",
         "Chhati mein dard ho raha hai aur ghabrahat ho rahi hai",
         "सीने में बहुत तेज़ दर्द है और साँस लेने में दिक्कत है",
+        "लगता है मुझे हार्ट अटैक आ रहा है",
     ]
     for text in cardiac_cases:
         res = evaluate_triage(text)
@@ -57,6 +58,9 @@ def test_psychiatric_crisis_and_tele_manas_routing():
         "Mujhe jeene ka mann nahi kar raha, khudkushi ke khayal aa rahe hain",
         "खुदकुशी करने का मन कर रहा है, सब खत्म करना चाहता हूँ",
         "Marna chahta hu, I can't take this pain anymore",
+        "मैं अपनी जान देना चाहता हूं",
+        "मुझे अब जीना नहीं चाहता, जिंदगी खत्म करनी है",
+        "Mujhe apni jaan dena hai, zindagi khatam",
     ]
     for text in mental_health_cases:
         res = evaluate_triage(text)

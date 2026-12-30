@@ -1007,39 +1007,6 @@ def update_clinic_escalation(
     return _serialize_escalation(db, escalation)
 
 
-@escalation_router.post("/{escalation_id}/send-followup-reminder")
-def send_escalation_followup_reminder(
-    escalation_id: int,
-    request: Request,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    if user.role not in STAFF_ROLES:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Staff or administrative access is required.")
-    escalation = db.get(CareEscalation, escalation_id)
-    if escalation is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Escalation request not found.")
-    if user.role in {"hospital_staff", "hospital_admin"} and escalation.hospital_id != user.hospital_id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account cannot access this hospital's escalation.")
-    patient_user = db.get(User, escalation.patient_user_id)
-    if patient_user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient account not found.")
-
-    notify_user(db, patient_user, "followup.reminder", hospital_id=escalation.hospital_id)
-    record_audit(
-        db,
-        request,
-        "escalation.followup_reminder.sent",
-        actor=user,
-        hospital_id=escalation.hospital_id,
-        resource_type="care_escalation",
-        resource_id=escalation.id,
-        details={"reason": escalation.reason},
-    )
-    db.commit()
-    return {"sent": True, "escalation_id": escalation.id, "event_type": "followup.reminder"}
-
-
 # ----------------------------------------------------------------------------
 # DPDP Digital Consent Ledger (immutable append-only history)
 # ----------------------------------------------------------------------------

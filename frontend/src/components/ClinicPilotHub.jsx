@@ -253,7 +253,7 @@ export function EscalationQueuePanel({ token, user, language = "en" }) {
                   }}
                 >
                   {busyId === `${item.id}-remind` && <InlineSpinner />}
-                  🔔 {hi ? "फ़ॉलो-अप रिमाइंडर" : "Send follow-up reminder"}
+                  <CareIcon name="bell" size={14} /> {hi ? "फ़ॉलो-अप रिमाइंडर" : "Send follow-up reminder"}
                 </button>
               </div>
             </article>
